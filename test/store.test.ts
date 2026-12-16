@@ -146,3 +146,24 @@ describe("projects", () => {
     expect(() => s.resolveProject("nope")).toThrow(/known: a, b/);
   });
 });
+
+describe("canvas", () => {
+  it("returns an empty document when none is stored", () => {
+    const s = new Store(":memory:");
+    const p = s.addProject("app", "/tmp/app");
+    expect(s.getCanvas(p.id)).toEqual({ project_id: p.id, document: {}, updated_at: null });
+    expect(() => s.getCanvas("nope")).toThrow(/not found/);
+  });
+
+  it("put replaces the whole document", () => {
+    const s = new Store(":memory:");
+    const p = s.addProject("app", "/tmp/app");
+    const first = s.putCanvas(p.id, { nodes: [{ id: "a" }], edges: [] });
+    expect(first.document).toEqual({ nodes: [{ id: "a" }], edges: [] });
+    expect(first.updated_at).toBeTruthy();
+    const second = s.putCanvas(p.id, { nodes: [] });
+    expect(second.document).toEqual({ nodes: [] });
+    expect(s.getCanvas(p.id).document).toEqual({ nodes: [] });
+    expect(() => s.putCanvas(p.id, [] as never)).toThrow(StoreError);
+  });
+});

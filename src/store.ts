@@ -18,6 +18,14 @@ export interface Project {
   created_at: string;
 }
 
+export type CanvasDocument = Record<string, unknown>;
+
+export interface Canvas {
+  project_id: string;
+  document: CanvasDocument;
+  updated_at: string | null;
+}
+
 export interface Task {
   id: string;
   title: string;
@@ -115,6 +123,11 @@ CREATE TABLE IF NOT EXISTS sessions (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
+CREATE TABLE IF NOT EXISTS canvases (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id),
+  document TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
 
 const now = () => new Date().toISOString();
@@ -160,6 +173,24 @@ export class Store {
     const p = this.findProject(ref);
     if (!p) throw new StoreError(`project ${ref} not found; known: ${this.projects().map((x) => x.name).join(", ") || "none"}`);
     return p;
+  }
+
+  getCanvas(projectId: string): Canvas {
+    this.getProject(projectId);
+    const row = this.db.prepare("SELECT document, updated_at FROM canvases WHERE project_id = ?").get(projectId) as
+      | { document: string; updated_at: string } | undefined;
+    if (!row) return { project_id: projectId, document: {}, updated_at: null };
+    return { project_id: projectId, document: JSON.parse(row.document) as CanvasDocument, updated_at: row.updated_at };
+  }
+
+  putCanvas(projectId: string, document: CanvasDocument): Canvas {
+    this.getProject(projectId);
+    if (document === null || typeof document !== "object" || Array.isArray(document)) throw new StoreError("canvas document must be a JSON object");
+    this.db.prepare(
+      `INSERT INTO canvases (project_id, document, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET document = excluded.document, updated_at = excluded.updated_at`,
+    ).run(projectId, JSON.stringify(document), now());
+    return this.getCanvas(projectId);
   }
 
   close() {
