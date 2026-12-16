@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Store, StoreError, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
@@ -60,6 +60,7 @@ export class SessionManager {
         this.store.setSessionStatus(id, "exited", null);
         const t = this.store.get(s.task_id);
         if (t.assignee === `agent:${id}` && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        this.releaseWorktree(s);
         this.onChange();
       }
     }
@@ -90,6 +91,7 @@ export class SessionManager {
         resumed = true;
       } else {
         cwd = join(this.cfg.worktreeDir, `${project.name}-${task.id}`);
+        if (existsSync(cwd) && readdirSync(cwd).length) throw new StoreError(`worktree directory ${cwd} already exists but is not registered with git; move or delete it and relaunch`);
         try {
           execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "pipe" });
           execFileSync("git", ["worktree", "add", ...(branchExists(repo, branch) ? [] : ["-b", branch]), cwd, ...(branchExists(repo, branch) ? [branch] : [])], { cwd: repo, stdio: "pipe" });
@@ -124,6 +126,7 @@ export class SessionManager {
       if (t.assignee === `agent:${session.id}` && t.status === "in_progress") {
         this.store.update("system", taskId, `agent session exited with code ${code ?? "?"} before finishing`);
       }
+      this.releaseWorktree(session);
       this.onChange();
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
@@ -152,6 +155,17 @@ export class SessionManager {
     const active = this.store.activeSessions();
     for (const s of active) this.signal(s.id, "stop");
     return active.length;
+  }
+
+  // The branch keeps the work; a clean worktree is only a checkout and would block the next launch.
+  private releaseWorktree(s: Session) {
+    if (!s.cwd.startsWith(this.cfg.worktreeDir + "/") || !existsSync(s.cwd)) return;
+    try {
+      if (git(s.cwd, ["status", "--porcelain"]) !== "") return;
+      execFileSync("git", ["worktree", "remove", "--force", s.cwd], { cwd: git(s.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), stdio: "pipe" });
+    } catch (e) {
+      this.store.update("system", s.task_id, `could not remove worktree ${s.cwd}: ${(e as { stderr?: Buffer }).stderr?.toString().trim() || String(e)}`);
+    }
   }
 
   logPath(id: string) {

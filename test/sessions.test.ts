@@ -118,11 +118,10 @@ describe("SessionManager", () => {
     await until(() => store.getSession(s.id).status === "exited");
     const wt = join(realpathSync(dir), "wt", `demo-${t.id}`);
     expect(store.getSession(s.id).cwd).toBe(wt);
-    expect(existsSync(wt)).toBe(true);
     const out = readFileSync(argsFile, "utf8");
     expect(out.split("\n")[0]).toMatch(new RegExp(`demo-${t.id}$`));
     expect(out).toContain(`branch task/${t.id}`);
-    expect(execFileSync("git", ["-C", wt, "branch", "--show-current"]).toString().trim()).toBe(`task/${t.id}`);
+    expect(execFileSync("git", ["-C", repo, "branch", "--list", `task/${t.id}`]).toString()).toContain(`task/${t.id}`);
     expect(() => mgr.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
   });
 
@@ -145,6 +144,55 @@ describe("SessionManager", () => {
     expect(store.getSession(second.id).cwd).toBe(store.getSession(first.id).cwd);
     expect(readFileSync(argsFile, "utf8")).toContain("previous session already worked on this branch");
     expect(store.get(t.id).last_update).toMatch(/continuing earlier work/);
+  });
+
+  it("removes a clean worktree on exit and recreates it from the branch on relaunch", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${argsFile}; git commit -q --allow-empty -m work`);
+    store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "x" });
+    const first = mgr.launch(t.id);
+    await until(() => store.getSession(first.id).status === "exited");
+    const wt = store.getSession(first.id).cwd;
+    expect(existsSync(wt)).toBe(false);
+    expect(execFileSync("git", ["-C", repo, "worktree", "list"]).toString()).not.toContain(wt);
+    const second = mgr.launch(t.id);
+    await until(() => store.getSession(second.id).status === "exited");
+    expect(store.getSession(second.id).cwd).toBe(wt);
+    expect(readFileSync(argsFile, "utf8")).toContain("previous session already worked on this branch");
+    expect(execFileSync("git", ["-C", repo, "log", "--oneline", `task/${t.id}`]).toString().trim().split("\n")).toHaveLength(3);
+  });
+
+  it("keeps a worktree with uncommitted changes and reuses it", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    fakeClaude(dir, "echo draft > notes.txt");
+    store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "x" });
+    const first = mgr.launch(t.id);
+    await until(() => store.getSession(first.id).status === "exited");
+    const wt = store.getSession(first.id).cwd;
+    expect(existsSync(join(wt, "notes.txt"))).toBe(true);
+    const second = mgr.launch(t.id);
+    await until(() => store.getSession(second.id).status === "exited");
+    expect(store.getSession(second.id).cwd).toBe(wt);
+  });
+
+  it("explains an unregistered leftover worktree directory", () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "x" });
+    execFileSync("mkdir", ["-p", join(dir, "wt", `demo-${t.id}`, "junk")]);
+    expect(() => mgr.launch(t.id)).toThrow(/not registered with git/);
   });
 
   it("rejects a missing project path", () => {
