@@ -62,7 +62,7 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string): Session {
+  launch(taskId: string, parentSessionId: string | null = null): Session {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
@@ -76,7 +76,7 @@ export class SessionManager {
     const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
 
-    const sessionId = this.store.createSession(taskId, repo).id;
+    const sessionId = this.store.createSession(taskId, repo, parentSessionId).id;
     const branch = isGitRepo(repo) ? `task/${task.id}` : null;
     let cwd = repo;
     if (branch && project) {
@@ -115,7 +115,8 @@ export class SessionManager {
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
-    this.store.update("system", taskId, branch ? `launched agent session ${session.id} on branch ${branch}` : `launched agent session ${session.id}`);
+    const by = parentSessionId ? ` from agent session ${parentSessionId}` : "";
+    this.store.update("system", taskId, branch ? `launched agent session ${session.id}${by} on branch ${branch}` : `launched agent session ${session.id}${by}`);
     return this.store.getSession(session.id);
   }
 

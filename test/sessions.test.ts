@@ -58,6 +58,17 @@ describe("SessionManager", () => {
     expect(out).toContain(`claim_task for ${t.id}`);
   });
 
+  it("links a session to the agent session that launched it", async () => {
+    const { store, mgr } = setup("true");
+    const g = store.create("human:a", { title: "g" });
+    const c = store.create("human:a", { title: "c", parent_id: g.id });
+    const parent = mgr.launch(g.id);
+    const child = mgr.launch(c.id, parent.id);
+    expect(child.parent_id).toBe(parent.id);
+    expect(store.events(c.id).map((e) => e.body)).toContain(`launched agent session ${child.id} from agent session ${parent.id}`);
+    await until(() => store.activeSessions().length === 0);
+  });
+
   it("notes an unfinished exit on the task", async () => {
     const { store, mgr } = setup(`exit 3`);
     const t = store.create("human:a", { title: "x" });
