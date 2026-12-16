@@ -41,7 +41,7 @@ npm run serve
 
 Cards show the project, who holds a task, the latest update, artifacts, and any open question. `▶ Agent` starts a Claude Code session on the task in its project's worktree; Pause, Resume, Stop, and Stop all control sessions. Log shows the session transcript.
 
-The chat panel runs a Claude Code session with only the tracker's tools. Describe a goal and it creates the task tree and launches agents; ask it what is going on; answer blocked tasks.
+The chat panel runs a Claude Code session with only the tracker's tools. Describe a goal and it creates the task tree; agents never start on their own, so run them with `▶ Run agent` or by telling the chat to start one; ask it what is going on; answer blocked tasks.
 
 ## CLI
 
