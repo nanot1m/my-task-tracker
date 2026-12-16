@@ -28,12 +28,18 @@ const COLUMNS: { status: Status; title: string }[] = [
   { status: "done", title: "Done" },
 ];
 
-const post = async (path: string, body: object = {}) => {
-  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  if (!r.ok) alert((await r.json().catch(() => ({ error: r.statusText }))).error);
+const post = async (path: string, body: object = {}): Promise<string | null> => {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) return null;
+    const d = (await r.json().catch(() => ({}))) as { error?: string };
+    return d.error ?? `${r.status} ${r.statusText}`;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
 };
-const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body);
-const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`);
+const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body).then((err) => { if (err) alert(err); });
+const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`).then((err) => { if (err) alert(err); });
 
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -73,6 +79,15 @@ function Log({ id, live }: { id: string; live: boolean }) {
 function Card({ task: t, parents, project }: { task: Task; parents: Map<string, Task>; project: Project | undefined }) {
   const [answer, setAnswer] = useState("");
   const [showLog, setShowLog] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [launching, setLaunching] = useState(false);
+  const launch = async () => {
+    setError(null);
+    setLaunching(true);
+    const err = await post(`/api/tasks/${t.id}/launch`);
+    setLaunching(false);
+    if (err) setError(`Launch failed: ${err}`);
+  };
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
@@ -99,13 +114,14 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
           <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer…" />
         </form>
       )}
+      {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
       {showLog && s && <Log id={s.id} live={live} />}
       <div className="actions">
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && t.status !== "done" && t.status !== "cancelled" && (
-          <button className="primary" onClick={() => task(t.id, "launch")}>▶ Run agent</button>
+          <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : "▶ Run agent"}</button>
         )}
         {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}

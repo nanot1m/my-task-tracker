@@ -106,6 +106,7 @@ h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
 .artifacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; }
 .artifacts a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; background: var(--surface); }
 .artifacts a:hover { border-color: var(--accent); }
+.card .error { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--danger-soft); color: var(--danger); font-size: 13px; cursor: pointer; }
 .question { margin-top: 10px; padding: 10px; border-radius: 8px; background: var(--warn-soft); }
 .q { font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
 .question input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); }
