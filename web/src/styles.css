@@ -151,3 +151,26 @@ button.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--t
 .chat-input textarea { flex: 1; resize: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13.5px; line-height: 1.4; }
 .chat-input textarea:focus { outline: none; border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 .chat-input button { align-self: flex-end; height: 32px; padding: 0 14px; }
+
+/* git page */
+.git { grid-column: 2 / -1; overflow: auto; padding: 20px 24px; }
+.git-head { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.git-head h2 { margin: 0; font-size: 18px; }
+.git-head button:last-child { margin-left: auto; }
+.git section { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 16px; box-shadow: var(--shadow); }
+.git h3 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.git-branch { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.git table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.git td { padding: 5px 8px; border-top: 1px solid var(--line); vertical-align: top; }
+.git tr:first-child td { border-top: none; }
+.git .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+.git .muted { color: var(--muted); font-size: 13px; }
+.git .ref { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 6px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--accent-soft); color: var(--accent); }
+.git .ref.task { background: var(--warn-soft); color: var(--warn); }
+.git .pill { padding: 1px 8px; border-radius: 999px; font-size: 12px; }
+.git .pill.ok { background: var(--ok-soft); color: var(--ok); }
+.git .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.git .st { width: 80px; font-size: 12px; color: var(--muted); }
+.git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
+.git .err { color: var(--danger); margin-bottom: 12px; }
+.nav { font-size: 13px; color: var(--accent); text-decoration: none; padding: 4px 10px; border-radius: 6px; background: var(--accent-soft); }
