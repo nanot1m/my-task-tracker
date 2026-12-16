@@ -172,6 +172,7 @@ export function App() {
     <>
       <header>
         <h1>Tasks</h1>
+        <nav className="nav"><a href="/" className="on">Board</a><a href="/agents">Agents</a></nav>
         {active && <span className="path" title={active.path}>{active.name}</span>}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />

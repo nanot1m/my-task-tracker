@@ -151,3 +151,22 @@ button.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--t
 .chat-input textarea { flex: 1; resize: none; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 13.5px; line-height: 1.4; }
 .chat-input textarea:focus { outline: none; border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
 .chat-input button { align-self: flex-end; height: 32px; padding: 0 14px; }
+
+/* nav */
+.nav { display: flex; gap: 2px; }
+.nav a { padding: 5px 10px; border-radius: 7px; font-size: 13px; color: var(--muted); text-decoration: none; }
+.nav a:hover { background: var(--surface-2); color: var(--text); }
+.nav a.on { background: var(--accent-soft); color: var(--accent); }
+
+/* agent graph */
+.graph { height: calc(100% - 52px); overflow: auto; padding: 8px; }
+.graph .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; opacity: .7; }
+.node > rect:first-of-type { fill: var(--surface); stroke: var(--line); }
+.node.running > rect:first-of-type { stroke: var(--ok); }
+.node.paused > rect:first-of-type { stroke: var(--warn); }
+.node.exited { opacity: .7; }
+.node text { fill: var(--text); font-size: 12.5px; }
+.node .nid { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.node .ntitle { fill: var(--muted); }
+.node .nstatus { font-size: 11px; }
+.node.running circle { animation: pulse 1.6s infinite; }
