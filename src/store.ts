@@ -50,12 +50,16 @@ export interface CreateInput {
   assignee?: string | null;
 }
 
+export const AGENTS = ["claude", "codex"] as const;
+export type Agent = (typeof AGENTS)[number];
+
 export const SESSION_STATUSES = ["running", "paused", "exited"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
 export interface Session {
   id: string;
   task_id: string;
+  agent: Agent;
   pid: number | null;
   status: SessionStatus;
   cwd: string;
@@ -107,6 +111,7 @@ CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id),
+  agent TEXT NOT NULL DEFAULT 'claude',
   pid INTEGER,
   status TEXT NOT NULL DEFAULT 'running',
   cwd TEXT NOT NULL,
@@ -128,8 +133,9 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
-    const cols = (this.db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
-    if (!cols.includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
   }
 
   addProject(name: string, path: string): Project {
@@ -316,10 +322,11 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string): Session {
+  createSession(taskId: string, cwd: string, agent: Agent = "claude"): Session {
     this.get(taskId);
+    if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, status, cwd, started_at) VALUES (?, ?, 'running', ?, ?)").run(id, taskId, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, agent, status, cwd, started_at) VALUES (?, ?, ?, 'running', ?, ?)").run(id, taskId, agent, cwd, now());
     return this.getSession(id);
   }
 

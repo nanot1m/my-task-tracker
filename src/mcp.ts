@@ -2,7 +2,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { Store, StoreError, STATUSES } from "./store.js";
+import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { readSessionLog } from "./log.js";
 
@@ -82,10 +82,10 @@ server.registerTool("ask_human", {
 }, ({ id, question }) => run(() => store.needsHuman(actor, id, question)));
 
 const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
-const board = async (path: string) => {
+const board = async (path: string, payload: object = {}) => {
   let r: Response;
   try {
-    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
   } catch {
     return { isError: true, content: [{ type: "text" as const, text: `board server not reachable at ${serverUrl}; start it with tt-serve` }] };
   }
@@ -114,9 +114,9 @@ server.registerTool("unassign_task", {
 }, ({ id }) => run(() => store.unassign(actor, id)));
 
 server.registerTool("launch_agent", {
-  description: "Start a Claude Code agent session on a task. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
-  inputSchema: { id: z.string() },
-}, ({ id }) => board(`/api/tasks/${id}/launch`));
+  description: "Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
+  inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional() },
+}, ({ id, agent }) => board(`/api/tasks/${id}/launch`, agent ? { agent } : {}));
 
 server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",

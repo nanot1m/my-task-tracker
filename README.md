@@ -22,7 +22,7 @@ tt project list
 tt create "Add dark mode" -P my-task-tracker
 ```
 
-When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
+Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`codex` on PATH, or `TT_CODEX_BIN`; extra flags via `TT_CODEX_ARGS`). When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
 
 ## Develop
 

@@ -97,6 +97,11 @@ h1 { font-size: 15px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
 .actor { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actor.agent { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .actor.unassigned { color: var(--muted); border-style: dashed; }
+.agent-type { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+.agent-type.codex { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.launch { display: inline-flex; }
+.launch button { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.launch select { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: 0; font-size: 12px; padding: 0 4px; background: var(--surface-2); border: 1px solid var(--line); color: inherit; }
 .session { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: var(--surface-2); color: var(--muted); }
 .session.running { background: var(--ok-soft); color: var(--ok); animation: pulse 1.6s infinite; }
 .session.paused { background: var(--warn-soft); color: var(--warn); }

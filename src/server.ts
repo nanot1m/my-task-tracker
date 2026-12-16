@@ -4,7 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
-import { Store, StoreError, STATUSES, type Status } from "./store.js";
+import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./store.js";
 import { SessionManager } from "./sessions.js";
 import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
@@ -30,6 +30,8 @@ const sessions = new SessionManager(store, {
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
+  codexBin: process.env.TT_CODEX_BIN ?? "codex",
+  codexArgs: process.env.TT_CODEX_ARGS?.split(" ").filter(Boolean) ?? [],
 }, () => broadcast());
 const chat = new ChatManager({
   dir: join(homedir(), ".my-task-tracker", "chat"),
@@ -141,7 +143,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
-    case "launch": return json(res, 200, sessions.launch(id));
+    case "launch": {
+      const agent = (body.agent ?? "claude") as Agent;
+      if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
+      return json(res, 200, sessions.launch(id, agent));
+    }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
       if (!s) throw new StoreError(`task ${id} has no running session`);
