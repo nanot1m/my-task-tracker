@@ -42,6 +42,15 @@ describe("Store", () => {
     expect(s.release(agent, t.id)).toMatchObject({ assignee: null, status: "todo" });
   });
 
+  it("unassign by anyone clears a wrongly claimed task", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    expect(() => s.unassign(human, t.id)).toThrow(/not assigned/);
+    s.claim(human, t.id);
+    expect(s.unassign(agent, t.id)).toMatchObject({ assignee: null, status: "todo" });
+    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "released", actor: agent, body: `unassigned ${human}` });
+  });
+
   it("ask_human blocks and shows in inbox", () => {
     const s = new Store(":memory:");
     const t = s.create(human, { title: "x" });

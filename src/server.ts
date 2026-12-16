@@ -150,6 +150,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     }
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
+    case "unassign": return json(res, 200, store.unassign(actor, id));
     default: return json(res, 404, { error: "not found" });
   }
 };
