@@ -126,3 +126,23 @@ describe("sessions", () => {
     expect(s.rootOf(g.id)).toBe(g.id);
   });
 });
+
+describe("projects", () => {
+  it("root tasks take the only project, inherit from parent, and require one when ambiguous", () => {
+    const s = new Store(":memory:");
+    expect(s.create(human, { title: "legacy" }).project_id).toBeNull();
+    const a = s.addProject("a", "/tmp/a/");
+    expect(a.path).toBe("/tmp/a");
+    const t = s.create(human, { title: "x" });
+    expect(t.project_id).toBe(a.id);
+    const b = s.addProject("b", "/tmp/b");
+    expect(() => s.create(human, { title: "y" })).toThrow(/project is required/);
+    const y = s.create(human, { title: "y", project: "b" });
+    expect(y.project_id).toBe(b.id);
+    expect(s.create(agent, { title: "sub", parent_id: y.id }).project_id).toBe(b.id);
+    expect(s.list({ project_id: b.id }).map((x) => x.title)).toEqual(["y", "sub"]);
+    expect(() => s.addProject("a", "/tmp/c")).toThrow(/exists/);
+    expect(() => s.addProject("c", "rel")).toThrow(/absolute/);
+    expect(() => s.resolveProject("nope")).toThrow(/known: a, b/);
+  });
+});

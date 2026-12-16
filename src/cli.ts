@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, type Status, type Task } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 
@@ -34,14 +35,23 @@ const fmt = (t: Task) =>
 const out = (opts: Opts, data: unknown, text: () => string) =>
   console.log(opts.json ? JSON.stringify(data, null, 2) : text());
 
+const project = program.command("project").description("manage projects");
+project.command("add <name> <path>").description("register a repository as a project")
+  .action((name: string, path: string) =>
+    withStore((s, _actor, opts) => { const p = s.addProject(name, resolve(path)); out(opts, p, () => `${p.id}  ${p.name}  ${p.path}`); })());
+project.command("list").description("list projects")
+  .action(() =>
+    withStore((s, _actor, opts) => { const ps = s.projects(); out(opts, ps, () => ps.map((p) => `${p.id}  ${p.name.padEnd(20)} ${p.path}`).join("\n") || "no projects"); })());
+
 program.command("create <title>")
   .description("create a task")
   .option("-d, --description <text>")
+  .option("-P, --project <name>")
   .option("-p, --parent <id>")
   .option("-a, --assignee <actor>")
-  .action((title: string, o: { description?: string; parent?: string; assignee?: string }) =>
+  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string }) =>
     withStore((s, actor, opts) => {
-      const t = s.create(actor, { title, description: o.description, parent_id: o.parent, assignee: o.assignee });
+      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee });
       out(opts, t, () => fmt(t));
     })());
 
@@ -49,10 +59,11 @@ program.command("list")
   .description("list tasks")
   .option("-s, --status <status>", `one of ${STATUSES.join(", ")}`)
   .option("-a, --assignee <actor>")
+  .option("-P, --project <name>")
   .option("--mine", "tasks assigned to the current actor")
-  .action((o: { status?: Status; assignee?: string; mine?: boolean }) =>
+  .action((o: { status?: Status; assignee?: string; project?: string; mine?: boolean }) =>
     withStore((s, actor, opts) => {
-      const tasks = s.list({ status: o.status, assignee: o.mine ? actor : o.assignee });
+      const tasks = s.list({ status: o.status, assignee: o.mine ? actor : o.assignee, project_id: o.project ? s.resolveProject(o.project).id : undefined });
       out(opts, tasks, () => tasks.map(fmt).join("\n") || "no tasks");
     })());
 

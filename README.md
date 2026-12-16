@@ -12,13 +12,25 @@ npm link        # exposes `tt` and `tt-mcp`
 
 Data lives in `~/.my-task-tracker/tasks.db`. Override with `TT_DB`.
 
+## Projects
+
+A project is a repository on disk. Every root task belongs to one; subtasks inherit it.
+
+```sh
+tt project add my-task-tracker ~/dev/my-task-tracker
+tt project list
+tt create "Add dark mode" -P my-task-tracker
+```
+
+When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
+
 ## Develop
 
 ```sh
 npm run dev     # API + board with hot reload on http://localhost:4747
 ```
 
-Environment: `PORT`, `TT_DB`, `TT_WORKDIR` (where agents run, default cwd), `TT_MAX_SESSIONS` (3), `TT_MAX_PER_GOAL` (2), `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS`.
+Environment: `PORT`, `TT_DB`, `TT_MAX_SESSIONS` (3), `TT_MAX_PER_GOAL` (2), `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS`, `TT_WORKDIR` (fallback for tasks without a project).
 
 ## Board
 
@@ -27,7 +39,7 @@ npm run build && npm run build:web
 npm run serve
 ```
 
-Cards show who holds a task, the latest update, artifacts, and any open question. `▶ Agent` starts a Claude Code session on the task in `TT_WORKDIR`; Pause, Resume, Stop, and Stop all control sessions. Log shows the session transcript.
+Cards show the project, who holds a task, the latest update, artifacts, and any open question. `▶ Agent` starts a Claude Code session on the task in its project's worktree; Pause, Resume, Stop, and Stop all control sessions. Log shows the session transcript.
 
 The chat panel runs a Claude Code session with only the tracker's tools. Describe a goal and it creates the task tree and launches agents; ask it what is going on; answer blocked tasks.
 
@@ -50,7 +62,7 @@ Actor defaults to `human:$USER`. Override with `--as` or `TT_ACTOR`. Agents use 
 
 ## MCP
 
-`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`.
+`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `launch_agent`, `stop_agent` (the last two need the board server running).
 
 To use from another project:
 

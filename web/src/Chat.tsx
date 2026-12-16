@@ -14,7 +14,7 @@ const toolLabel = (e: Extract<ChatEvent, { type: "tool" }>) => {
   return `${e.name}${id}${title}`;
 };
 
-export function Chat() {
+export function Chat({ project }: { project: string | null }) {
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -38,7 +38,7 @@ export function Chat() {
     if (!text || busy) return;
     setInput("");
     setBusy(true);
-    const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text }) });
+    const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, project }) });
     if (!r.ok) { const err = (await r.json()) as { error: string }; setBusy(false); setEvents((p) => [...p, { type: "error", text: err.error }]); }
   };
 
@@ -51,7 +51,7 @@ export function Chat() {
   return (
     <aside className="chat">
       <div className="chat-head">
-        <span>Chat</span>
+        <span>Chat{project && <span className="scope"> · {project}</span>}</span>
         <button className="quiet" onClick={reset}>New chat</button>
       </div>
       <div className="chat-log">
@@ -71,7 +71,7 @@ export function Chat() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-          placeholder={busy ? "Working…" : "Tell me what you want done"}
+          placeholder={busy ? "Working…" : project ? `What should happen in ${project}?` : "Tell me what you want done"}
           rows={2}
           disabled={busy}
         />

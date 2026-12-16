@@ -19,10 +19,15 @@ const run = (fn: () => unknown) => {
   }
 };
 
+server.registerTool("list_projects", {
+  description: "List projects. Each project is a repository on disk; every root task belongs to one and agents run inside it.",
+  inputSchema: {},
+}, () => run(() => store.projects()));
+
 server.registerTool("list_tasks", {
-  description: "List tasks. Filter by status or assignee. Use mine=true for tasks assigned to you.",
-  inputSchema: { status: z.enum(STATUSES).optional(), assignee: z.string().optional(), mine: z.boolean().optional() },
-}, ({ status, assignee, mine }) => run(() => store.list({ status, assignee: mine ? actor : assignee })));
+  description: "List tasks. Filter by status, assignee, or project (name or id). Use mine=true for tasks assigned to you.",
+  inputSchema: { status: z.enum(STATUSES).optional(), assignee: z.string().optional(), mine: z.boolean().optional(), project: z.string().optional() },
+}, ({ status, assignee, mine, project }) => run(() => store.list({ status, assignee: mine ? actor : assignee, project_id: project ? store.resolveProject(project).id : undefined })));
 
 server.registerTool("get_task", {
   description: "Get a task with its full event log.",
@@ -35,10 +40,11 @@ server.registerTool("task_tree", {
 }, ({ root_id }) => run(() => store.tree(root_id)));
 
 server.registerTool("create_task", {
-  description: "Create a task. Set parent_id when the task is follow-up or a subtask of the one you are working on, so it shows under that goal. Leave assignee empty unless you intend to do it yourself.",
+  description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself.",
   inputSchema: {
     title: z.string(),
     description: z.string().optional(),
+    project: z.string().optional(),
     parent_id: z.string().optional(),
     assignee: z.string().optional(),
   },

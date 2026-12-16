@@ -1,11 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Store, StoreError, type Session, type Task } from "./store.js";
+import { mcpCommand } from "./config.js";
 
 export interface SessionConfig {
   logDir: string;
+  worktreeDir: string;
+  fallbackCwd: string;
   dbPath: string;
   maxSessions: number;
   maxPerGoal: number;
@@ -13,9 +15,7 @@ export interface SessionConfig {
   extraArgs: string[];
 }
 
-const MCP_ENTRY = fileURLToPath(new URL("./mcp.js", import.meta.url));
-
-const prompt = (task: Task, sessionId: string) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
+const prompt = (task: Task, sessionId: string, branch: string | null) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
 
 # Task
 ${task.title}
@@ -24,7 +24,10 @@ ${task.description || "(no further description)"}
 
 # Rules
 - First call claim_task for ${task.id}. Call post_update after every meaningful step so humans can follow along.
-- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link.
+${branch
+  ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. Never merge and never push to the default branch. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; otherwise call add_artifact with the branch name.
+- Dependencies may not be installed in this worktree; install them if you need them.`
+  : "- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link."}
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
 - If you need a decision only a human can make, call ask_human and stop. Do not guess.
 - When finished call set_status with status done and a one-line summary.`;
@@ -41,11 +44,13 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string, cwd: string): Session {
+  launch(taskId: string): Session {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
-    if (!existsSync(cwd)) throw new StoreError(`cwd ${cwd} does not exist`);
+    const project = task.project_id ? this.store.getProject(task.project_id) : null;
+    const repo = project?.path ?? this.cfg.fallbackCwd;
+    if (!existsSync(repo)) throw new StoreError(`project path ${repo} does not exist`);
     const active = this.store.activeSessions();
     if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
     if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
@@ -53,10 +58,23 @@ export class SessionManager {
     const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
 
-    const session = this.store.createSession(taskId, cwd);
-    const mcp = JSON.stringify({ mcpServers: { tasks: { command: process.execPath, args: [MCP_ENTRY], env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
+    const sessionId = this.store.createSession(taskId, repo).id;
+    const branch = isGitRepo(repo) ? `task/${task.id}` : null;
+    let cwd = repo;
+    if (branch && project) {
+      cwd = join(this.cfg.worktreeDir, `${project.name}-${sessionId}`);
+      try {
+        execFileSync("git", ["worktree", "add", "-B", branch, cwd], { cwd: repo, stdio: "pipe" });
+      } catch (e) {
+        this.store.setSessionStatus(sessionId, "exited", null);
+        throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
+      }
+      this.store.setSessionCwd(sessionId, cwd);
+    }
+    const session = this.store.getSession(sessionId);
+    const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
     const args = [
-      "-p", prompt(task, session.id),
+      "-p", prompt(task, session.id, branch),
       "--output-format", "stream-json", "--verbose",
       "--mcp-config", mcp, "--strict-mcp-config",
       "--permission-mode", "auto",
@@ -79,7 +97,7 @@ export class SessionManager {
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
-    this.store.update("system", taskId, `launched agent session ${session.id}`);
+    this.store.update("system", taskId, branch ? `launched agent session ${session.id} on branch ${branch}` : `launched agent session ${session.id}`);
     return this.store.getSession(session.id);
   }
 
@@ -134,6 +152,10 @@ const parseLine = (raw: string): LogLine | null => {
 const summarize = (input: unknown) => {
   const s = JSON.stringify(input) ?? "";
   return s.length > 160 ? s.slice(0, 157) + "…" : s;
+};
+
+const isGitRepo = (dir: string) => {
+  try { execFileSync("git", ["rev-parse", "--git-dir"], { cwd: dir, stdio: "pipe" }); return true; } catch { return false; }
 };
 
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

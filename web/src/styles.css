@@ -5,9 +5,28 @@ body { margin: 0; background: var(--bg); }
 header { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
 h1 { font-size: 18px; margin: 0; }
 .stat { color: var(--muted); font-size: 13px; }
+.parent:empty { display: none; }
+.path { color: var(--muted); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick { flex: 1; max-width: 420px; }
+.quick input { width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; }
+.scope { color: var(--muted); font-weight: normal; }
 .dot { width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
 .dot.on { background: #2fbf71; } .dot.off { background: #d33; }
-.layout { display: grid; grid-template-columns: 1fr 340px; height: calc(100vh - 49px); }
+.layout { display: grid; grid-template-columns: 220px 1fr 340px; height: calc(100vh - 49px); }
+.sidebar { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--line); background: var(--card); overflow: auto; }
+.side-head { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 4px 8px 8px; }
+.proj { display: grid; grid-template-columns: 1fr auto; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: transparent; font-size: 14px; color: inherit; }
+.proj:hover { background: var(--bg); }
+.proj.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.proj .name { font-weight: 500; }
+.proj .sub { grid-column: 1 / -1; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 11px; color: var(--muted); align-self: center; }
+.badge .run { color: #2fbf71; }
+.add { text-align: left; margin-top: 6px; border: 0; background: transparent; }
+.add-proj { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px; border: 1px dashed var(--line); border-radius: 8px; }
+.add-proj input { padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; }
+.add-proj .row { display: flex; gap: 6px; }
+.err { color: #d33; font-size: 12px; }
 .board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 16px; padding: 16px 20px; align-items: start; overflow: auto; }
 .chat { display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--card); min-height: 0; }
 .chat-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }

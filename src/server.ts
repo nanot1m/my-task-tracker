@@ -24,6 +24,8 @@ const actor = defaultActor();
 const clients = new Set<ServerResponse>();
 const sessions = new SessionManager(store, {
   logDir: join(homedir(), ".my-task-tracker", "sessions"),
+  worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
+  fallbackCwd: WORKDIR,
   dbPath: DB_PATH,
   maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
@@ -68,6 +70,20 @@ setInterval(() => {
 
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "GET" && path === "/api/board") return json(res, 200, store.board());
+  if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
+  if (req.method === "POST" && path === "/api/projects") {
+    const body = await readBody(req);
+    return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
+  }
+  if (req.method === "POST" && path === "/api/tasks") {
+    const body = await readBody(req);
+    return json(res, 200, store.create(actor, {
+      title: String(body.title ?? ""),
+      description: typeof body.description === "string" ? body.description : undefined,
+      project: typeof body.project === "string" ? body.project : undefined,
+      parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
+    }));
+  }
   if (req.method === "GET" && path === "/api/stream") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     res.write(`data: ${JSON.stringify(store.board())}\n\n`);
@@ -85,7 +101,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (path === "/api/chat" && req.method === "GET") return json(res, 200, chat.history());
   if (path === "/api/chat" && req.method === "POST") {
     const body = await readBody(req);
-    chat.send(typeof body.message === "string" ? body.message : "");
+    chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined);
     return json(res, 202, { ok: true });
   }
   if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
@@ -108,6 +124,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
   switch (action) {
+    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id }));
     case "status": {
       const status = body.status as Status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
@@ -116,7 +133,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
-    case "launch": return json(res, 200, sessions.launch(id, typeof body.cwd === "string" && body.cwd ? body.cwd : WORKDIR));
+    case "launch": return json(res, 200, sessions.launch(id));
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
       if (!s) throw new StoreError(`task ${id} has no running session`);
@@ -129,7 +146,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
 };
 
 const vite = DEV
-  ? await (await import("vite")).createServer({ root: WEB_ROOT, configFile: join(WEB_ROOT, "vite.config.ts"), server: { middlewareMode: true } })
+  ? await (await import("vite")).createServer({ root: WEB_ROOT, configFile: join(WEB_ROOT, "vite.config.ts"), server: { middlewareMode: true, hmr: { port: PORT + 1 } } })
   : null;
 
 const serveStatic = async (res: ServerResponse, path: string) => {
@@ -162,6 +179,6 @@ createServer(async (req, res) => {
     if (e instanceof StoreError) json(res, 400, { error: e.message });
     else { console.error(e); json(res, 500, { error: "internal error" }); }
   }
-}).listen(PORT, () => console.log(`board: http://localhost:${PORT}${DEV ? " (dev, hot reload)" : ""}\nagents run in: ${WORKDIR}`));
+}).listen(PORT, () => console.log(`board: http://localhost:${PORT}${DEV ? " (dev, hot reload)" : ""}\nprojects: ${store.projects().map((p) => `${p.name} (${p.path})`).join(", ") || "none yet, add one with: tt project add <name> <path>"}`));
 
 process.on("SIGINT", () => { store.close(); process.exit(0); });

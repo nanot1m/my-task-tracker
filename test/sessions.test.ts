@@ -1,4 +1,5 @@
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,7 +25,7 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
   const store = new Store(join(dir, "t.db"));
   let changes = 0;
   const mgr = new SessionManager(store, {
-    logDir: join(dir, "logs"), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
+    logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
     claudeBin: fakeClaude(dir, body), extraArgs: [], ...opts,
   }, () => changes++);
   return { dir, store, mgr, changes: () => changes };
@@ -34,7 +35,7 @@ describe("SessionManager", () => {
   it("launches, logs stdout, and marks exit", async () => {
     const { store, mgr, changes } = setup(`echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}'; echo '{"type":"result","subtype":"success"}'; exit 0`);
     const t = store.create("human:a", { title: "x" });
-    const s = mgr.launch(t.id, tmpdir());
+    const s = mgr.launch(t.id);
     expect(s.status).toBe("running");
     await until(() => store.getSession(s.id).status === "exited");
     expect(store.getSession(s.id).exit_code).toBe(0);
@@ -48,7 +49,7 @@ describe("SessionManager", () => {
     const argsFile = join(dir, "args.txt");
     fakeClaude(dir, `printf '%s\\n' "$TT_ACTOR" "$@" > ${argsFile}`);
     const t = store.create("human:a", { title: "x" });
-    const s = mgr.launch(t.id, tmpdir());
+    const s = mgr.launch(t.id);
     await until(() => store.getSession(s.id).status === "exited");
     const out = readFileSync(argsFile, "utf8");
     expect(out).toContain(`agent:${s.id}`);
@@ -60,7 +61,7 @@ describe("SessionManager", () => {
   it("notes an unfinished exit on the task", async () => {
     const { store, mgr } = setup(`exit 3`);
     const t = store.create("human:a", { title: "x" });
-    const s = mgr.launch(t.id, tmpdir());
+    const s = mgr.launch(t.id);
     store.claim(`agent:${s.id}`, t.id);
     await until(() => store.getSession(s.id).status === "exited");
     expect(store.get(t.id).last_update).toMatch(/exited with code 3/);
@@ -71,13 +72,12 @@ describe("SessionManager", () => {
     const g = store.create("human:a", { title: "g" });
     const c = store.create("human:a", { title: "c", parent_id: g.id });
     const other = store.create("human:a", { title: "o" });
-    mgr.launch(g.id, tmpdir());
-    expect(() => mgr.launch(g.id, tmpdir())).toThrow(/already has/);
-    expect(() => mgr.launch(c.id, tmpdir())).toThrow(/per goal/);
-    mgr.launch(other.id, tmpdir());
+    mgr.launch(g.id);
+    expect(() => mgr.launch(g.id)).toThrow(/already has/);
+    expect(() => mgr.launch(c.id)).toThrow(/per goal/);
+    mgr.launch(other.id);
     const third = store.create("human:a", { title: "t" });
-    expect(() => mgr.launch(third.id, tmpdir())).toThrow(/concurrent/);
-    expect(() => mgr.launch(g.id, "/definitely/not/here")).toThrow(StoreError);
+    expect(() => mgr.launch(third.id)).toThrow(/concurrent/);
     expect(mgr.stopAll()).toBe(2);
     await until(() => store.activeSessions().length === 0);
   });
@@ -85,12 +85,41 @@ describe("SessionManager", () => {
   it("pause and resume change status", async () => {
     const { store, mgr } = setup(`sleep 5`);
     const t = store.create("human:a", { title: "x" });
-    const s = mgr.launch(t.id, tmpdir());
+    const s = mgr.launch(t.id);
     await wait(100);
     expect(mgr.signal(s.id, "pause").status).toBe("paused");
     expect(mgr.signal(s.id, "resume").status).toBe("running");
     mgr.signal(s.id, "stop");
     await until(() => store.getSession(s.id).status === "exited");
+  });
+
+  it("runs project tasks in a worktree on a task branch", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `pwd > ${argsFile}; printf '%s\\n' "$@" >> ${argsFile}`);
+    store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "x" });
+    expect(t.project_id).toBe(store.findProject("demo")?.id);
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    const wt = join(dir, "wt", `demo-${s.id}`);
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    expect(existsSync(wt)).toBe(true);
+    const out = readFileSync(argsFile, "utf8");
+    expect(out.split("\n")[0]).toMatch(new RegExp(`demo-${s.id}$`));
+    expect(out).toContain(`branch task/${t.id}`);
+    expect(execFileSync("git", ["-C", wt, "branch", "--show-current"]).toString().trim()).toBe(`task/${t.id}`);
+    expect(() => mgr.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
+  });
+
+  it("rejects a missing project path", () => {
+    const { store, mgr } = setup("true");
+    store.addProject("ghost", "/definitely/not/here");
+    const t = store.create("human:a", { title: "x" });
+    expect(() => mgr.launch(t.id)).toThrow(StoreError);
   });
 
   it("marks orphaned sessions exited on startup", () => {
@@ -100,7 +129,7 @@ describe("SessionManager", () => {
     const t = store.create("human:a", { title: "x" });
     const s = store.createSession(t.id, "/tmp");
     store.setSessionPid(s.id, 999999);
-    new SessionManager(store, { logDir: join(dir, "logs"), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [] }, () => {});
+    new SessionManager(store, { logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [] }, () => {});
     expect(store.getSession(s.id).status).toBe("exited");
   });
 });

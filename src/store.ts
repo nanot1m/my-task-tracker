@@ -11,11 +11,19 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
 
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  created_at: string;
+}
+
 export interface Task {
   id: string;
   title: string;
   description: string;
   status: Status;
+  project_id: string | null;
   parent_id: string | null;
   depth: number;
   created_by: string;
@@ -37,6 +45,7 @@ export interface Event {
 export interface CreateInput {
   title: string;
   description?: string;
+  project?: string | null;
   parent_id?: string | null;
   assignee?: string | null;
 }
@@ -64,11 +73,18 @@ export interface BoardTask extends Task {
 export class StoreError extends Error {}
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  path TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'todo',
+  project_id TEXT REFERENCES projects(id),
   parent_id TEXT REFERENCES tasks(id),
   depth INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL,
@@ -112,6 +128,38 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
+    const cols = (this.db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
+    if (!cols.includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+  }
+
+  addProject(name: string, path: string): Project {
+    const n = name.trim();
+    if (!n) throw new StoreError("project name is required");
+    if (!path.startsWith("/")) throw new StoreError("project path must be absolute");
+    if (this.findProject(n)) throw new StoreError(`project ${n} already exists`);
+    const id = newId();
+    this.db.prepare("INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)").run(id, n, path.replace(/\/+$/, ""), now());
+    return this.getProject(id);
+  }
+
+  projects(): Project[] {
+    return this.db.prepare("SELECT * FROM projects ORDER BY name").all() as unknown as Project[];
+  }
+
+  getProject(id: string): Project {
+    const row = this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as Project | undefined;
+    if (!row) throw new StoreError(`project ${id} not found`);
+    return row;
+  }
+
+  findProject(ref: string): Project | null {
+    return (this.db.prepare("SELECT * FROM projects WHERE id = ? OR name = ?").get(ref, ref) as Project | undefined) ?? null;
+  }
+
+  resolveProject(ref: string): Project {
+    const p = this.findProject(ref);
+    if (!p) throw new StoreError(`project ${ref} not found; known: ${this.projects().map((x) => x.name).join(", ") || "none"}`);
+    return p;
   }
 
   close() {
@@ -124,10 +172,11 @@ export class Store {
     return row;
   }
 
-  list(filter: { status?: Status; assignee?: string; parent_id?: string | null } = {}): Task[] {
+  list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] {
     const where: string[] = [];
     const args: (string | null)[] = [];
     if (filter.status) { where.push("status = ?"); args.push(filter.status); }
+    if (filter.project_id) { where.push("project_id = ?"); args.push(filter.project_id); }
     if (filter.assignee) { where.push("assignee = ?"); args.push(filter.assignee); }
     if (filter.parent_id !== undefined) {
       if (filter.parent_id === null) where.push("parent_id IS NULL");
@@ -146,17 +195,23 @@ export class Store {
     const title = input.title.trim();
     if (!title) throw new StoreError("title is required");
     let depth = 0;
+    let projectId: string | null = input.project ? this.resolveProject(input.project).id : null;
     if (input.parent_id) {
       const parent = this.get(input.parent_id);
       depth = parent.depth + 1;
       if (depth > MAX_DEPTH) throw new StoreError(`max task depth ${MAX_DEPTH} exceeded`);
+      projectId ??= parent.project_id;
+    } else if (!projectId) {
+      const all = this.projects();
+      if (all.length === 1) projectId = all[0]!.id;
+      else if (all.length > 1) throw new StoreError(`project is required; known: ${all.map((x) => x.name).join(", ")}`);
     }
     const id = newId();
     const ts = now();
     this.db.prepare(
-      `INSERT INTO tasks (id, title, description, status, parent_id, depth, created_by, assignee, created_at, updated_at)
-       VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?)`,
-    ).run(id, title, input.description ?? "", input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
+      `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, created_at, updated_at)
+       VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, title, input.description ?? "", projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
     this.log(id, actor, "created", title);
     return this.get(id);
   }
@@ -262,6 +317,10 @@ export class Store {
 
   activeSessions(): Session[] {
     return this.db.prepare("SELECT * FROM sessions WHERE status != 'exited' ORDER BY started_at").all() as unknown as Session[];
+  }
+
+  setSessionCwd(id: string, cwd: string) {
+    this.db.prepare("UPDATE sessions SET cwd = ? WHERE id = ?").run(cwd, id);
   }
 
   setSessionPid(id: string, pid: number) {

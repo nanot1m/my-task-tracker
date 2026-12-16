@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Chat } from "./Chat";
+import { Sidebar, type Project } from "./Sidebar";
 
 type Status = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -7,6 +8,7 @@ interface Task {
   title: string;
   description: string;
   status: Status;
+  project_id: string | null;
   parent_id: string | null;
   depth: number;
   created_by: string;
@@ -68,7 +70,7 @@ function Log({ id, live }: { id: string; live: boolean }) {
   );
 }
 
-function Card({ task: t, parents }: { task: Task; parents: Map<string, Task> }) {
+function Card({ task: t, parents, project }: { task: Task; parents: Map<string, Task>; project: Project | undefined }) {
   const [answer, setAnswer] = useState("");
   const [showLog, setShowLog] = useState(false);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
@@ -76,7 +78,7 @@ function Card({ task: t, parents }: { task: Task; parents: Map<string, Task> }) 
   const live = s !== null && s.status !== "exited";
   return (
     <div className={`card ${t.status}`}>
-      {parent && <div className="parent">{parent.title}</div>}
+      <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
       <div className="title">{t.title}</div>
       <div className="meta">
         <Actor id={t.assignee} />
@@ -117,41 +119,78 @@ function Card({ task: t, parents }: { task: Task; parents: Map<string, Task> }) 
 }
 
 export function App() {
-  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [all, setAll] = useState<Task[] | null>(null);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
+  const [quick, setQuick] = useState("");
   const [connected, setConnected] = useState(false);
+  const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
+
+  const onCreated = (p: Project) => {
+    setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
+    setFilter(p.id);
+  };
+
+  const quickAdd = async () => {
+    const title = quick.trim();
+    if (!title) return;
+    const r = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, project: filter || undefined }) });
+    if (!r.ok) return alert((await r.json()).error);
+    setQuick("");
+  };
 
   useEffect(() => {
     const es = new EventSource("/api/stream");
-    es.onmessage = (e) => { setTasks(JSON.parse(e.data)); setConnected(true); };
+    es.onmessage = (e) => {
+      setAll(JSON.parse(e.data));
+      setConnected(true);
+      fetch("/api/projects").then((r) => r.json()).then(setProjects);
+    };
     es.onerror = () => setConnected(false);
     return () => es.close();
   }, []);
 
-  if (!tasks) return <div className="empty">{connected ? "No tasks" : "Connecting…"}</div>;
-  const parents = new Map(tasks.map((t) => [t.id, t]));
-  const running = tasks.filter((t) => t.session && t.session.status !== "exited").length;
+  if (!all) return <div className="empty">{connected ? "No tasks" : "Connecting…"}</div>;
+  const parents = new Map(all.map((t) => [t.id, t]));
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const active = byId.get(filter);
+  const tasks = active ? all.filter((t) => t.project_id === filter) : all;
+  const running = all.filter((t) => t.session && t.session.status !== "exited").length;
+  const counts = new Map<string, { open: number; running: number }>();
+  for (const t of all) {
+    const key = t.project_id ?? "";
+    const c = counts.get(key) ?? { open: 0, running: 0 };
+    if (t.status !== "done" && t.status !== "cancelled") c.open++;
+    if (t.session && t.session.status !== "exited") c.running++;
+    counts.set(key, c);
+  }
 
   return (
     <>
       <header>
         <h1>Tasks</h1>
+        {active && <span className="path" title={active.path}>{active.name}</span>}
+        <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
+          <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
+        </form>
         <span className="stat">{running} agent{running === 1 ? "" : "s"} running</span>
         {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
       </header>
       <div className="layout">
+      <Sidebar projects={projects} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
       <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           return (
             <section key={col.status} className="column">
               <h2>{col.title} <span className="count">{items.length}</span></h2>
-              {items.map((t) => <Card key={t.id} task={t} parents={parents} />)}
+              {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} />)}
             </section>
           );
         })}
       </main>
-      <Chat />
+      <Chat project={active?.name ?? null} />
       </div>
     </>
   );

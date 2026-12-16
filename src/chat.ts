@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { StoreError } from "./store.js";
+import { mcpCommand } from "./config.js";
 
 export interface ChatConfig {
   dir: string;
@@ -21,10 +21,9 @@ export type ChatEvent =
   | { type: "done" }
   | { type: "error"; text: string };
 
-const MCP_ENTRY = fileURLToPath(new URL("./mcp.js", import.meta.url));
-
 const SYSTEM = `You are the planning assistant for a small team's task board. Humans and Claude Code agents both work tasks there.
 
+Every root task belongs to a project, which is a repository on disk. Call list_projects when you need to know them. If the user names a project or only one exists, use it; otherwise ask which project.
 When the user describes a goal: create one root task for the goal, break it into concrete subtasks with parent_id set to the root, then call launch_agent on each subtask that an autonomous coding agent can do unaided in the repository. Leave tasks that need a human unassigned. Do not ask for confirmation first; the user reviews on the board afterwards.
 When the user asks about status, use list_tasks or task_tree and answer in a few lines.
 When the user answers a blocked task's question, call set_status with status in_progress and the answer as the message.
@@ -62,15 +61,16 @@ export class ChatManager {
     writeFileSync(this.historyPath(), "");
   }
 
-  send(message: string) {
+  send(message: string, project?: string) {
     if (this.busy) throw new StoreError("chat is busy, wait for the current reply");
     const text = message.trim();
     if (!text) throw new StoreError("message is required");
     this.busy = true;
     this.emit({ type: "user", text });
-    const mcp = JSON.stringify({ mcpServers: { tasks: { command: process.execPath, args: [MCP_ENTRY], env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
+    const prompt = project ? `(The user has project "${project}" selected on the board. Use it for new root tasks and status questions unless they say otherwise.)\n\n${text}` : text;
+    const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
     const args = [
-      "-p", text, "--output-format", "stream-json", "--verbose",
+      "-p", prompt, "--output-format", "stream-json", "--verbose",
       "--tools", "", "--mcp-config", mcp, "--strict-mcp-config",
       "--permission-mode", "auto", "--append-system-prompt", SYSTEM,
       ...(this.started ? ["--resume", this.sessionId] : ["--session-id", this.sessionId]),

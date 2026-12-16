@@ -1,0 +1,67 @@
+import { useState } from "react";
+
+export interface Project { id: string; name: string; path: string }
+
+interface Props {
+  projects: Project[];
+  active: string;
+  counts: Map<string, { open: number; running: number }>;
+  onSelect: (id: string) => void;
+  onCreated: (p: Project) => void;
+}
+
+const short = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
+
+export function Sidebar({ projects, active, counts, onSelect, onCreated }: Props) {
+  const [adding, setAdding] = useState(projects.length === 0);
+  const [name, setName] = useState("");
+  const [path, setPath] = useState("");
+  const [error, setError] = useState("");
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError("");
+    const r = await fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, path }) });
+    const body = await r.json();
+    if (!r.ok) return setError(body.error);
+    onCreated(body);
+    setName(""); setPath(""); setAdding(false);
+  };
+
+  const total = [...counts.values()].reduce((a, c) => ({ open: a.open + c.open, running: a.running + c.running }), { open: 0, running: 0 });
+
+  return (
+    <nav className="sidebar">
+      <div className="side-head">Projects</div>
+      <button className={`proj ${active === "" ? "on" : ""}`} onClick={() => onSelect("")}>
+        <span className="name">All projects</span>
+        <Badge c={total} />
+      </button>
+      {projects.map((p) => (
+        <button key={p.id} className={`proj ${active === p.id ? "on" : ""}`} onClick={() => onSelect(p.id)} title={p.path}>
+          <span className="name">{p.name}</span>
+          <Badge c={counts.get(p.id)} />
+          <span className="sub">{short(p.path)}</span>
+        </button>
+      ))}
+      {adding ? (
+        <form className="add-proj" onSubmit={submit}>
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/absolute/path/to/repo" />
+          {error && <div className="err">{error}</div>}
+          <div className="row">
+            <button className="primary" type="submit" disabled={!name.trim() || !path.trim()}>Create</button>
+            {projects.length > 0 && <button type="button" className="quiet" onClick={() => { setAdding(false); setError(""); }}>Cancel</button>}
+          </div>
+        </form>
+      ) : (
+        <button className="quiet add" onClick={() => setAdding(true)}>+ New project</button>
+      )}
+    </nav>
+  );
+}
+
+function Badge({ c }: { c: { open: number; running: number } | undefined }) {
+  if (!c || (c.open === 0 && c.running === 0)) return null;
+  return <span className="badge">{c.running > 0 && <span className="run">●{c.running} </span>}{c.open}</span>;
+}
