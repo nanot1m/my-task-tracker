@@ -134,7 +134,7 @@ describe("sessions", () => {
     const spawned = s.createSession(child.id, "/tmp", { parentId: root.id });
     expect(spawned.parent_id).toBe(root.id);
     expect(root.parent_id).toBeNull();
-    expect(() => s.createSession(child.id, "/tmp", "nope")).toThrow(/session nope not found/);
+    expect(() => s.createSession(child.id, "/tmp", { parentId: "nope" })).toThrow(/session nope not found/);
     s.setSessionStatus(spawned.id, "exited", 0);
     const g = s.agentGraph();
     expect(g.nodes.map((n) => n.id)).toEqual([root.id, spawned.id]);

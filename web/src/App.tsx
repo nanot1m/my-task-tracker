@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
+import { Divider, useLayout } from "./layout";
 
 type Status = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -161,6 +162,7 @@ export function App() {
     return () => removeEventListener("hashchange", h);
   }, []);
   const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
+  const layout = useLayout();
 
   const onCreated = (p: Project) => {
     setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -206,6 +208,7 @@ export function App() {
   return (
     <>
       <header>
+        <button className={`quiet toggle ${layout.hidden.sidebar ? "" : "on"}`} onClick={() => layout.toggle("sidebar")} title="Toggle projects (⌘B)" aria-pressed={!layout.hidden.sidebar}>▤</button>
         <h1>Tasks</h1>
         {active && <span className="path" title={active.path}>{active.name}</span>}
         {active && <a className="nav" href={`#/git/${active.id}`}>Git</a>}
@@ -215,9 +218,15 @@ export function App() {
         <span className="stat">{running} agent{running === 1 ? "" : "s"} running{byAgent.length > 1 && ` (${byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ")})`}</span>
         {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
+        <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
       </header>
-      <div className="layout">
-      <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
+      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--chat-w": `${layout.widths.chat}px` } as React.CSSProperties}>
+      {!layout.hidden.sidebar && (
+        <div className="pane sidebar-pane">
+          <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
+          <Divider panel="sidebar" side="left" width={layout.widths.sidebar} onResize={layout.resize} onReset={layout.reset} />
+        </div>
+      )}
       {active && page === `#/git/${active.id}` ? <GitPage project={active} onBack={() => { location.hash = ""; }} /> : <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
@@ -231,7 +240,15 @@ export function App() {
           );
         })}
       </main>}
-      <Chat project={active?.name ?? null} />
+      {!layout.hidden.chat && (
+        <div className="pane chat-pane">
+          <Divider panel="chat" side="right" width={layout.widths.chat} onResize={layout.resize} onReset={layout.reset} />
+          <Chat project={active?.name ?? null} />
+        </div>
+      )}
+      {layout.overlay && (!layout.hidden.sidebar || !layout.hidden.chat) && (
+        <div className="scrim" onClick={() => { if (!layout.hidden.sidebar) layout.toggle("sidebar"); if (!layout.hidden.chat) layout.toggle("chat"); }} />
+      )}
       </div>
     </>
   );

@@ -65,7 +65,7 @@ describe("SessionManager", () => {
     const parent = mgr.launch(g.id);
     const child = mgr.launch(c.id, { parent: parent.id });
     expect(child.parent_id).toBe(parent.id);
-    expect(store.events(c.id).map((e) => e.body)).toContain(`launched agent session ${child.id} from agent session ${parent.id}`);
+    expect(store.events(c.id).map((e) => e.body)).toContain(`launched Claude Code session ${child.id} from agent session ${parent.id}`);
     await until(() => store.activeSessions().length === 0);
   });
 
