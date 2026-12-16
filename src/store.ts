@@ -41,9 +41,24 @@ export interface CreateInput {
   assignee?: string | null;
 }
 
+export const SESSION_STATUSES = ["running", "paused", "exited"] as const;
+export type SessionStatus = (typeof SESSION_STATUSES)[number];
+
+export interface Session {
+  id: string;
+  task_id: string;
+  pid: number | null;
+  status: SessionStatus;
+  cwd: string;
+  exit_code: number | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
 export interface BoardTask extends Task {
   artifacts: { label: string | null; url: string }[];
   question: string | null;
+  session: Session | null;
 }
 
 export class StoreError extends Error {}
@@ -73,6 +88,17 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  pid INTEGER,
+  status TEXT NOT NULL DEFAULT 'running',
+  cwd TEXT NOT NULL,
+  exit_code INTEGER,
+  started_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
 `;
 
 const now = () => new Date().toISOString();
@@ -205,7 +231,49 @@ export class Store {
       byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), entry]);
     }
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
-    return tasks.map((t) => ({ ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null }));
+    const sessions = new Map<string, Session>();
+    for (const s of this.db.prepare("SELECT * FROM sessions ORDER BY started_at").all() as unknown as Session[]) {
+      const prev = sessions.get(s.task_id);
+      if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
+    }
+    return tasks.map((t) => ({
+      ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null, session: sessions.get(t.id) ?? null,
+    }));
+  }
+
+  rootOf(id: string): string {
+    let t = this.get(id);
+    while (t.parent_id) t = this.get(t.parent_id);
+    return t.id;
+  }
+
+  createSession(taskId: string, cwd: string): Session {
+    this.get(taskId);
+    const id = newId();
+    this.db.prepare("INSERT INTO sessions (id, task_id, status, cwd, started_at) VALUES (?, ?, 'running', ?, ?)").run(id, taskId, cwd, now());
+    return this.getSession(id);
+  }
+
+  getSession(id: string): Session {
+    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined;
+    if (!row) throw new StoreError(`session ${id} not found`);
+    return row;
+  }
+
+  activeSessions(): Session[] {
+    return this.db.prepare("SELECT * FROM sessions WHERE status != 'exited' ORDER BY started_at").all() as unknown as Session[];
+  }
+
+  setSessionPid(id: string, pid: number) {
+    this.db.prepare("UPDATE sessions SET pid = ? WHERE id = ?").run(pid, id);
+  }
+
+  setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null): Session {
+    this.getSession(id);
+    const ended = status === "exited" ? now() : null;
+    this.db.prepare("UPDATE sessions SET status = ?, exit_code = COALESCE(?, exit_code), ended_at = COALESCE(?, ended_at) WHERE id = ?")
+      .run(status, exitCode ?? null, ended, id);
+    return this.getSession(id);
   }
 
   dataVersion(): number {

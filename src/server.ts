@@ -3,18 +3,46 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import { Store, StoreError, STATUSES, type Status } from "./store.js";
+import { SessionManager } from "./sessions.js";
+import { ChatManager, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
-const WEB_DIR = fileURLToPath(new URL("../web/dist/", import.meta.url));
+const DB_PATH = defaultDbPath();
+const WORKDIR = process.env.TT_WORKDIR ?? process.cwd();
+const WEB_ROOT = fileURLToPath(new URL("../web/", import.meta.url));
+const WEB_DIR = join(WEB_ROOT, "dist");
+const DEV = process.env.TT_DEV === "1";
 const MIME: Record<string, string> = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon",
 };
 
-const store = new Store(defaultDbPath());
+const store = new Store(DB_PATH);
 const actor = defaultActor();
 const clients = new Set<ServerResponse>();
+const sessions = new SessionManager(store, {
+  logDir: join(homedir(), ".my-task-tracker", "sessions"),
+  dbPath: DB_PATH,
+  maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
+  maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
+  claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
+  extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
+}, () => broadcast());
+const chat = new ChatManager({
+  dir: join(homedir(), ".my-task-tracker", "chat"),
+  dbPath: DB_PATH,
+  cwd: WORKDIR,
+  serverUrl: `http://localhost:${PORT}`,
+  claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
+  actor: "agent:planner",
+});
+const chatClients = new Set<ServerResponse>();
+chat.subscribe((e: ChatEvent) => {
+  const payload = `data: ${JSON.stringify(e)}\n\n`;
+  for (const c of chatClients) c.write(payload);
+});
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -47,6 +75,31 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     req.on("close", () => clients.delete(res));
     return;
   }
+  if (path === "/api/chat/stream" && req.method === "GET") {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    res.write(": ok\n\n");
+    chatClients.add(res);
+    req.on("close", () => chatClients.delete(res));
+    return;
+  }
+  if (path === "/api/chat" && req.method === "GET") return json(res, 200, chat.history());
+  if (path === "/api/chat" && req.method === "POST") {
+    const body = await readBody(req);
+    chat.send(typeof body.message === "string" ? body.message : "");
+    return json(res, 202, { ok: true });
+  }
+  if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
+  if (req.method === "POST" && path === "/api/sessions/stop-all") return json(res, 200, { stopped: sessions.stopAll() });
+  const sm = /^\/api\/sessions\/([^/]+)\/(\w+)$/.exec(path);
+  if (sm) {
+    const [, sid = "", action] = sm;
+    if (req.method === "GET" && action === "log") {
+      const after = Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? 0);
+      return json(res, 200, sessions.log(sid, after));
+    }
+    if (req.method === "POST" && (action === "pause" || action === "resume" || action === "stop")) return json(res, 200, sessions.signal(sid, action));
+    return json(res, 404, { error: "not found" });
+  }
   const m = /^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/.exec(path);
   if (!m) return json(res, 404, { error: "not found" });
   const [, id = "", action] = m;
@@ -63,11 +116,21 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
+    case "launch": return json(res, 200, sessions.launch(id, typeof body.cwd === "string" && body.cwd ? body.cwd : WORKDIR));
+    case "stop": {
+      const s = store.activeSessions().find((x) => x.task_id === id);
+      if (!s) throw new StoreError(`task ${id} has no running session`);
+      return json(res, 200, sessions.signal(s.id, "stop"));
+    }
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
     default: return json(res, 404, { error: "not found" });
   }
 };
+
+const vite = DEV
+  ? await (await import("vite")).createServer({ root: WEB_ROOT, configFile: join(WEB_ROOT, "vite.config.ts"), server: { middlewareMode: true } })
+  : null;
 
 const serveStatic = async (res: ServerResponse, path: string) => {
   const rel = normalize(path === "/" ? "/index.html" : path).replace(/^(\.\.[/\\])+/, "");
@@ -93,11 +156,12 @@ createServer(async (req, res) => {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
       if (req.method === "POST") broadcast();
-    } else await serveStatic(res, path);
+    } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
+    else await serveStatic(res, path);
   } catch (e) {
     if (e instanceof StoreError) json(res, 400, { error: e.message });
     else { console.error(e); json(res, 500, { error: "internal error" }); }
   }
-}).listen(PORT, () => console.log(`board: http://localhost:${PORT}`));
+}).listen(PORT, () => console.log(`board: http://localhost:${PORT}${DEV ? " (dev, hot reload)" : ""}\nagents run in: ${WORKDIR}`));
 
 process.on("SIGINT", () => { store.close(); process.exit(0); });

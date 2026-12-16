@@ -12,6 +12,25 @@ npm link        # exposes `tt` and `tt-mcp`
 
 Data lives in `~/.my-task-tracker/tasks.db`. Override with `TT_DB`.
 
+## Develop
+
+```sh
+npm run dev     # API + board with hot reload on http://localhost:4747
+```
+
+Environment: `PORT`, `TT_DB`, `TT_WORKDIR` (where agents run, default cwd), `TT_MAX_SESSIONS` (3), `TT_MAX_PER_GOAL` (2), `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS`.
+
+## Board
+
+```sh
+npm run build && npm run build:web
+npm run serve
+```
+
+Cards show who holds a task, the latest update, artifacts, and any open question. `▶ Agent` starts a Claude Code session on the task in `TT_WORKDIR`; Pause, Resume, Stop, and Stop all control sessions. Log shows the session transcript.
+
+The chat panel runs a Claude Code session with only the tracker's tools. Describe a goal and it creates the task tree and launches agents; ask it what is going on; answer blocked tasks.
+
 ## CLI
 
 ```sh

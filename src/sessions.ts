@@ -1,0 +1,139 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Store, StoreError, type Session, type Task } from "./store.js";
+
+export interface SessionConfig {
+  logDir: string;
+  dbPath: string;
+  maxSessions: number;
+  maxPerGoal: number;
+  claudeBin: string;
+  extraArgs: string[];
+}
+
+const MCP_ENTRY = fileURLToPath(new URL("./mcp.js", import.meta.url));
+
+const prompt = (task: Task, sessionId: string) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
+
+# Task
+${task.title}
+
+${task.description || "(no further description)"}
+
+# Rules
+- First call claim_task for ${task.id}. Call post_update after every meaningful step so humans can follow along.
+- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link.
+- If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
+- If you need a decision only a human can make, call ask_human and stop. Do not guess.
+- When finished call set_status with status done and a one-line summary.`;
+
+export class SessionManager {
+  private procs = new Map<string, ChildProcess>();
+  readonly onChange: () => void;
+
+  constructor(private store: Store, private cfg: SessionConfig, onChange: () => void) {
+    this.onChange = onChange;
+    mkdirSync(cfg.logDir, { recursive: true });
+    for (const s of store.activeSessions()) {
+      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null);
+    }
+  }
+
+  launch(taskId: string, cwd: string): Session {
+    const task = this.store.get(taskId);
+    if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
+    if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
+    if (!existsSync(cwd)) throw new StoreError(`cwd ${cwd} does not exist`);
+    const active = this.store.activeSessions();
+    if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
+    if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
+    const root = this.store.rootOf(taskId);
+    const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
+    if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
+
+    const session = this.store.createSession(taskId, cwd);
+    const mcp = JSON.stringify({ mcpServers: { tasks: { command: process.execPath, args: [MCP_ENTRY], env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
+    const args = [
+      "-p", prompt(task, session.id),
+      "--output-format", "stream-json", "--verbose",
+      "--mcp-config", mcp, "--strict-mcp-config",
+      "--permission-mode", "auto",
+      ...this.cfg.extraArgs,
+    ];
+    const log = createWriteStream(this.logPath(session.id), { flags: "a" });
+    const child = spawn(this.cfg.claudeBin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } });
+    child.stdout?.pipe(log, { end: false });
+    child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
+    child.on("error", (e) => log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n"));
+    child.on("exit", (code) => {
+      log.end();
+      this.procs.delete(session.id);
+      this.store.setSessionStatus(session.id, "exited", code);
+      const t = this.store.get(taskId);
+      if (t.assignee === `agent:${session.id}` && t.status === "in_progress") {
+        this.store.update("system", taskId, `agent session exited with code ${code ?? "?"} before finishing`);
+      }
+      this.onChange();
+    });
+    if (child.pid) this.store.setSessionPid(session.id, child.pid);
+    this.procs.set(session.id, child);
+    this.store.update("system", taskId, `launched agent session ${session.id}`);
+    return this.store.getSession(session.id);
+  }
+
+  signal(id: string, action: "pause" | "resume" | "stop"): Session {
+    const s = this.store.getSession(id);
+    if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
+    const proc = this.procs.get(id);
+    const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
+    if (proc) proc.kill(sig);
+    else if (s.pid && alive(s.pid)) process.kill(s.pid, sig);
+    else return this.store.setSessionStatus(id, "exited", null);
+    if (action === "stop") {
+      setTimeout(() => { if (this.procs.has(id)) this.procs.get(id)?.kill("SIGKILL"); }, 5000).unref();
+      return s;
+    }
+    return this.store.setSessionStatus(id, action === "pause" ? "paused" : "running");
+  }
+
+  stopAll(): number {
+    const active = this.store.activeSessions();
+    for (const s of active) this.signal(s.id, "stop");
+    return active.length;
+  }
+
+  logPath(id: string) {
+    return join(this.cfg.logDir, `${id}.jsonl`);
+  }
+
+  log(id: string, after = 0): { lines: LogLine[]; next: number } {
+    this.store.getSession(id);
+    const path = this.logPath(id);
+    if (!existsSync(path)) return { lines: [], next: 0 };
+    const raw = readFileSync(path, "utf8").split("\n").filter(Boolean);
+    return { lines: raw.slice(after).map(parseLine).filter((l): l is LogLine => l !== null), next: raw.length };
+  }
+}
+
+export interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
+
+const parseLine = (raw: string): LogLine | null => {
+  let m: Record<string, unknown>;
+  try { m = JSON.parse(raw); } catch { return { kind: "stderr", text: raw }; }
+  if (m.type === "stderr") return { kind: "stderr", text: String(m.text).trim() };
+  if (m.type === "result") return { kind: "result", text: `finished: ${String(m.subtype)}${m.total_cost_usd ? ` ($${Number(m.total_cost_usd).toFixed(2)})` : ""}` };
+  if (m.type !== "assistant") return null;
+  const content = (m.message as { content?: { type: string; text?: string; name?: string; input?: unknown }[] })?.content ?? [];
+  const parts = content.map((c) => c.type === "text" ? { kind: "text" as const, text: c.text ?? "" } : c.type === "tool_use" ? { kind: "tool" as const, text: `${c.name} ${summarize(c.input)}` } : null);
+  const first = parts.find((p) => p && p.text.trim());
+  return first ?? null;
+};
+
+const summarize = (input: unknown) => {
+  const s = JSON.stringify(input) ?? "";
+  return s.length > 160 ? s.slice(0, 157) + "…" : s;
+};
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

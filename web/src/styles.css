@@ -7,7 +7,21 @@ h1 { font-size: 18px; margin: 0; }
 .stat { color: var(--muted); font-size: 13px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
 .dot.on { background: #2fbf71; } .dot.off { background: #d33; }
-.board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 16px; padding: 16px 20px; align-items: start; }
+.layout { display: grid; grid-template-columns: 1fr 340px; height: calc(100vh - 49px); }
+.board { display: grid; grid-template-columns: repeat(4, minmax(220px, 1fr)); gap: 16px; padding: 16px 20px; align-items: start; overflow: auto; }
+.chat { display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--card); min-height: 0; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+.chat-log { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.hint { color: var(--muted); font-size: 13px; }
+.msg { padding: 8px 10px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; max-width: 95%; }
+.msg.user { align-self: flex-end; background: var(--accent); color: #fff; }
+.msg.bot { align-self: flex-start; background: var(--bg); }
+.msg.tool { align-self: flex-start; font-size: 12px; color: var(--muted); padding: 2px 0; }
+.msg.error { align-self: stretch; background: color-mix(in srgb, #d33 12%, transparent); color: #d33; font-size: 13px; }
+.thinking { color: var(--muted); }
+.chat-input { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.chat-input textarea { flex: 1; resize: none; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 14px; }
+.chat-input button { align-self: flex-end; padding: 8px 14px; }
 .column h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
 .count { font-weight: normal; margin-left: 4px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 14px; }
@@ -31,3 +45,13 @@ button { font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px sol
 button:hover { border-color: var(--accent); }
 button.quiet { color: var(--muted); }
 .empty { padding: 40px; text-align: center; color: var(--muted); }
+button.primary { border-color: var(--accent); color: var(--accent); }
+button.danger { color: #d33; }
+.session { padding: 1px 6px; border-radius: 10px; font-size: 11px; background: var(--bg); color: var(--muted); }
+.session.running { color: #2fbf71; animation: pulse 1.6s infinite; }
+.session.paused { color: var(--warn); }
+@keyframes pulse { 50% { opacity: .4; } }
+.log { margin: 8px 0 0; padding: 8px; max-height: 240px; overflow: auto; font-size: 11px; line-height: 1.4; background: var(--bg); border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+.log .tool { color: var(--accent); }
+.log .stderr { color: #d33; }
+.log .result { color: var(--muted); font-style: italic; }

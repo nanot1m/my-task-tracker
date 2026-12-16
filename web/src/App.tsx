@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Chat } from "./Chat";
 
 type Status = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -14,7 +15,9 @@ interface Task {
   updated_at: string;
   artifacts: { label: string | null; url: string }[];
   question: string | null;
+  session: { id: string; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
 }
+interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 
 const COLUMNS: { status: Status; title: string }[] = [
   { status: "todo", title: "Todo" },
@@ -23,8 +26,12 @@ const COLUMNS: { status: Status; title: string }[] = [
   { status: "done", title: "Done" },
 ];
 
-const post = (id: string, action: string, body: object = {}) =>
-  fetch(`/api/tasks/${id}/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const post = async (path: string, body: object = {}) => {
+  const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!r.ok) alert((await r.json().catch(() => ({ error: r.statusText }))).error);
+};
+const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body);
+const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`);
 
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -40,36 +47,69 @@ function Actor({ id }: { id: string | null }) {
   return <span className={`actor ${kind}`}>{kind === "agent" ? "🤖" : "👤"} {name ?? id}</span>;
 }
 
-function Card({ task, parents }: { task: Task; parents: Map<string, Task> }) {
-  const [answer, setAnswer] = useState("");
-  const parent = task.parent_id ? parents.get(task.parent_id) : null;
+function Log({ id, live }: { id: string; live: boolean }) {
+  const [lines, setLines] = useState<LogLine[]>([]);
+  useEffect(() => {
+    let next = 0;
+    let stop = false;
+    const tick = async () => {
+      const r = await fetch(`/api/sessions/${id}/log?after=${next}`);
+      if (!r.ok || stop) return;
+      const d = (await r.json()) as { lines: LogLine[]; next: number };
+      next = d.next;
+      if (d.lines.length) setLines((l) => [...l, ...d.lines].slice(-200));
+    };
+    tick();
+    const h = live ? setInterval(tick, 2000) : undefined;
+    return () => { stop = true; if (h) clearInterval(h); };
+  }, [id, live]);
   return (
-    <div className={`card ${task.status}`}>
+    <pre className="log">{lines.length ? lines.map((l, i) => <div key={i} className={l.kind}>{l.text}</div>) : "no output yet"}</pre>
+  );
+}
+
+function Card({ task: t, parents }: { task: Task; parents: Map<string, Task> }) {
+  const [answer, setAnswer] = useState("");
+  const [showLog, setShowLog] = useState(false);
+  const parent = t.parent_id ? parents.get(t.parent_id) : null;
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  return (
+    <div className={`card ${t.status}`}>
       {parent && <div className="parent">{parent.title}</div>}
-      <div className="title">{task.title}</div>
+      <div className="title">{t.title}</div>
       <div className="meta">
-        <Actor id={task.assignee} />
-        <span className="time">{ago(task.updated_at)}</span>
+        <Actor id={t.assignee} />
+        {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+        <span className="time">{ago(t.updated_at)}</span>
       </div>
-      {task.last_update && task.status !== "blocked" && <div className="update">{task.last_update}</div>}
-      {task.artifacts.length > 0 && (
+      {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
+      {t.artifacts.length > 0 && (
         <div className="artifacts">
-          {task.artifacts.map((a) => (
+          {t.artifacts.map((a) => (
             <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>
           ))}
         </div>
       )}
-      {task.question && (
-        <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { post(task.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>
-          <div className="q">❓ {task.question}</div>
+      {t.question && (
+        <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { task(t.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>
+          <div className="q">❓ {t.question}</div>
           <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer…" />
         </form>
       )}
+      {showLog && s && <Log id={s.id} live={live} />}
       <div className="actions">
-        {task.status === "todo" && !task.assignee && <button onClick={() => post(task.id, "claim")}>Take</button>}
-        {task.status !== "done" && <button onClick={() => post(task.id, "status", { status: "done" })}>Done</button>}
-        {task.status !== "done" && task.status !== "cancelled" && (
-          <button className="quiet" onClick={() => post(task.id, "status", { status: "cancelled" })}>Cancel</button>
+        {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
+        {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
+        {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
+        {!live && t.status !== "done" && t.status !== "cancelled" && (
+          <button className="primary" onClick={() => task(t.id, "launch")}>▶ Agent</button>
+        )}
+        {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
+        {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
+        {t.status !== "done" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+        {t.status !== "done" && t.status !== "cancelled" && (
+          <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
         )}
       </div>
     </div>
@@ -89,15 +129,17 @@ export function App() {
 
   if (!tasks) return <div className="empty">{connected ? "No tasks" : "Connecting…"}</div>;
   const parents = new Map(tasks.map((t) => [t.id, t]));
-  const agents = new Set(tasks.filter((t) => t.status === "in_progress" && t.assignee?.startsWith("agent:")).map((t) => t.assignee));
+  const running = tasks.filter((t) => t.session && t.session.status !== "exited").length;
 
   return (
     <>
       <header>
         <h1>Tasks</h1>
-        <span className="stat">{agents.size} agent{agents.size === 1 ? "" : "s"} working</span>
+        <span className="stat">{running} agent{running === 1 ? "" : "s"} running</span>
+        {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
       </header>
+      <div className="layout">
       <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
@@ -109,6 +151,8 @@ export function App() {
           );
         })}
       </main>
+      <Chat />
+      </div>
     </>
   );
 }

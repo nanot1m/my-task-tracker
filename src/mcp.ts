@@ -74,6 +74,28 @@ server.registerTool("ask_human", {
   inputSchema: { id: z.string(), question: z.string() },
 }, ({ id, question }) => run(() => store.needsHuman(actor, id, question)));
 
+const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
+const board = async (path: string) => {
+  let r: Response;
+  try {
+    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  } catch {
+    return { isError: true, content: [{ type: "text" as const, text: `board server not reachable at ${serverUrl}; start it with tt-serve` }] };
+  }
+  const body = await r.text();
+  return { isError: !r.ok, content: [{ type: "text" as const, text: body }] };
+};
+
+server.registerTool("launch_agent", {
+  description: "Start a Claude Code agent session on a task. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => board(`/api/tasks/${id}/launch`));
+
+server.registerTool("stop_agent", {
+  description: "Stop the agent session running on a task.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => board(`/api/tasks/${id}/stop`));
+
 const transport = new StdioServerTransport();
 await server.connect(transport);
 process.on("SIGINT", () => { store.close(); process.exit(0); });

@@ -101,3 +101,28 @@ describe("board", () => {
     a.close(); b.close();
   });
 });
+
+describe("sessions", () => {
+  it("tracks sessions and surfaces the latest on the board", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    const a = s.createSession(t.id, "/tmp");
+    s.setSessionPid(a.id, 123);
+    expect(s.activeSessions().map((x) => x.id)).toEqual([a.id]);
+    expect(s.board()[0]?.session?.id).toBe(a.id);
+    s.setSessionStatus(a.id, "exited", 0);
+    expect(s.activeSessions()).toEqual([]);
+    expect(s.board()[0]?.session).toMatchObject({ id: a.id, status: "exited", exit_code: 0 });
+    const b = s.createSession(t.id, "/tmp");
+    expect(s.board()[0]?.session?.id).toBe(b.id);
+  });
+
+  it("rootOf walks to the goal", () => {
+    const s = new Store(":memory:");
+    const g = s.create(human, { title: "g" });
+    const c = s.create(agent, { title: "c", parent_id: g.id });
+    const gc = s.create(agent, { title: "gc", parent_id: c.id });
+    expect(s.rootOf(gc.id)).toBe(g.id);
+    expect(s.rootOf(g.id)).toBe(g.id);
+  });
+});
