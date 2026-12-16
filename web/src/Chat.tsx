@@ -4,8 +4,12 @@ type ChatEvent =
   | { type: "user"; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: Record<string, unknown> }
+  | { type: "queued"; id: string; text: string; files?: string[] }
+  | { type: "unqueued"; id: string }
   | { type: "done" }
   | { type: "error"; text: string };
+
+type Queued = Extract<ChatEvent, { type: "queued" }>;
 
 const toolLabel = (e: Extract<ChatEvent, { type: "tool" }>) => {
   const i = e.input;
@@ -31,6 +35,7 @@ export function Chat({ project }: { project: string | null }) {
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
   const [busy, setBusy] = useState(false);
+  const [queue, setQueue] = useState<Queued[]>([]);
   const [drag, setDrag] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -43,27 +48,34 @@ export function Chat({ project }: { project: string | null }) {
 
   useEffect(() => {
     fetch("/api/chat").then((r) => r.json()).then(setEvents);
+    fetch("/api/chat/queue").then((r) => r.json()).then((q: Queued[]) => { setQueue(q); if (q.length) setBusy(true); });
     const es = new EventSource("/api/chat/stream");
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as ChatEvent;
       if (e.type === "done") setBusy(false);
-      else setEvents((prev) => [...prev, e]);
+      else if (e.type === "queued") setQueue((q) => [...q, e]);
+      else if (e.type === "unqueued") setQueue((q) => q.filter((x) => x.id !== e.id));
+      else {
+        if (e.type === "user") setBusy(true);
+        setEvents((prev) => [...prev, e]);
+      }
     };
     return () => es.close();
   }, []);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [events, busy]);
+  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [events, busy, queue]);
 
   const send = async () => {
     const text = input.trim();
-    if ((!text && files.length === 0) || busy) return;
+    if (!text && files.length === 0) return;
     setInput("");
     const payload = files.map(({ name, type, data }) => ({ name, type, data }));
     setFiles([]);
-    setBusy(true);
     const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, project, files: payload }) });
-    if (!r.ok) { const err = (await r.json()) as { error: string }; setBusy(false); setEvents((p) => [...p, { type: "error", text: err.error }]); }
+    if (!r.ok) { const err = (await r.json()) as { error: string }; setEvents((p) => [...p, { type: "error", text: err.error }]); }
   };
+
+  const unqueue = (id: string) => fetch(`/api/chat/queue/${id}`, { method: "DELETE" });
 
   const reset = async () => {
     if (busy || !confirm("Start a new chat? The board is unaffected.")) return;
@@ -92,6 +104,13 @@ export function Chat({ project }: { project: string | null }) {
           : null,
         )}
         {busy && <div className="msg bot thinking">…</div>}
+        {queue.map((q) => (
+          <div key={q.id} className="msg user queued" title="Queued until the current reply finishes">
+            {q.text}
+            {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
+            <button type="button" className="x" title="Remove from queue" onClick={() => unqueue(q.id)}>×</button>
+          </div>
+        ))}
         <div ref={bottom} />
       </div>
       <form
@@ -112,18 +131,17 @@ export function Chat({ project }: { project: string | null }) {
           </div>
         )}
         <div className="row">
-          <button type="button" className="quiet attach" title="Attach files" onClick={() => picker.current?.click()} disabled={busy}>📎</button>
+          <button type="button" className="quiet attach" title="Attach files" onClick={() => picker.current?.click()}>📎</button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
-            placeholder={busy ? "Working…" : project ? `What should happen in ${project}?` : "Tell me what you want done"}
+            placeholder={busy ? "Working… messages you send now are queued" : project ? `What should happen in ${project}?` : "Tell me what you want done"}
             rows={2}
-            disabled={busy}
           />
-          <button className="primary" type="submit" disabled={busy || (!input.trim() && files.length === 0)}>Send</button>
+          <button className="primary" type="submit" disabled={!input.trim() && files.length === 0}>{busy ? "Queue" : "Send"}</button>
         </div>
       </form>
     </aside>

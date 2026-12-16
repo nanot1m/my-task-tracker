@@ -24,8 +24,13 @@ export type ChatEvent =
   | { type: "user"; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: unknown }
+  | { type: "queued"; id: string; text: string; files?: string[] }
+  | { type: "unqueued"; id: string }
   | { type: "done" }
   | { type: "error"; text: string };
+
+export interface QueuedMessage { id: string; text: string; files?: string[] }
+type Turn = QueuedMessage & { project?: string; blocks: Record<string, unknown>[] };
 
 const SYSTEM = `You are the planning assistant for a small team's task board. Humans and Claude Code agents both work tasks there.
 
@@ -38,6 +43,7 @@ Reply in plain short sentences. No markdown headers. Mention task ids so the use
 export class ChatManager {
   private listeners = new Set<(e: ChatEvent) => void>();
   private busy = false;
+  private queue: Turn[] = [];
   private sessionId: string;
   private started: boolean;
 
@@ -67,8 +73,18 @@ export class ChatManager {
     writeFileSync(this.historyPath(), "");
   }
 
-  send(message: string, project?: string, files: Attachment[] = []) {
-    if (this.busy) throw new StoreError("chat is busy, wait for the current reply");
+  queued(): QueuedMessage[] {
+    return this.queue.map(({ id, text, files }) => ({ id, text, files }));
+  }
+
+  remove(id: string) {
+    const i = this.queue.findIndex((q) => q.id === id);
+    if (i < 0) throw new StoreError(`no queued message ${id}`);
+    this.queue.splice(i, 1);
+    this.emit({ type: "unqueued", id });
+  }
+
+  send(message: string, project?: string, files: Attachment[] = []): { queued: boolean; id?: string } {
     const text = message.trim();
     if (!text && files.length === 0) throw new StoreError("message is required");
     const total = files.reduce((n, f) => n + f.data.length, 0);
@@ -84,10 +100,21 @@ export class ChatManager {
       else if (isText(f)) blocks.push({ type: "text", text: `Attached file ${name}:\n\n${Buffer.from(f.data, "base64").toString("utf8").slice(0, 200_000)}` });
       else blocks.push({ type: "text", text: `(The user attached ${name} of type ${f.type || "unknown"}; its contents cannot be shown here.)` });
     }
-    this.busy = true;
-    this.emit({ type: "user", text, files: saved.length ? saved : undefined });
     const lead = project ? `(The user has project "${project}" selected on the board. Use it for new root tasks and status questions unless they say otherwise.)\n\n` : "";
     blocks.push({ type: "text", text: lead + (text || "See the attached files.") });
+    const turn: Turn = { id: randomUUID(), text, files: saved.length ? saved : undefined, project, blocks };
+    if (this.busy) {
+      this.queue.push(turn);
+      this.emit({ type: "queued", id: turn.id, text, files: turn.files });
+      return { queued: true, id: turn.id };
+    }
+    this.run(turn);
+    return { queued: false };
+  }
+
+  private run({ text, files, blocks }: Turn) {
+    this.busy = true;
+    this.emit({ type: "user", text, files });
     const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
     const args = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -138,10 +165,15 @@ export class ChatManager {
     if (error) this.emit({ type: "error", text: error });
     this.busy = false;
     this.emit({ type: "done" });
+    const next = this.queue.shift();
+    if (next) {
+      this.emit({ type: "unqueued", id: next.id });
+      this.run(next);
+    }
   }
 
   private emit(e: ChatEvent) {
-    if (e.type !== "done") appendFileSync(this.historyPath(), JSON.stringify(e) + "\n");
+    if (e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") appendFileSync(this.historyPath(), JSON.stringify(e) + "\n");
     for (const l of this.listeners) l(e);
   }
 
