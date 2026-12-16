@@ -96,6 +96,9 @@ program.command("claim <id>").description("take a task and mark it in progress")
 program.command("release <id>").description("give a task back")
   .action((id: string) => withStore((s, actor, opts) => { const t = s.release(actor, id); out(opts, t, () => fmt(t)); })());
 
+program.command("unassign <id>").description("clear the assignee")
+  .action((id: string) => withStore((s, actor, opts) => { const t = s.unassign(actor, id); out(opts, t, () => fmt(t)); })());
+
 program.command("update <id> <message>").description("post a progress update")
   .action((id: string, message: string) =>
     withStore((s, actor, opts) => { const t = s.update(actor, id, message); out(opts, t, () => fmt(t)); })());

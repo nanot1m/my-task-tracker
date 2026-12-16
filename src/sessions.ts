@@ -1,11 +1,11 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { createWriteStream, existsSync, mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { Store, StoreError, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
+import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
 export interface SessionConfig {
-  logDir: string;
   worktreeDir: string;
   fallbackCwd: string;
   dbPath: string;
@@ -15,7 +15,7 @@ export interface SessionConfig {
   extraArgs: string[];
 }
 
-const prompt = (task: Task, sessionId: string, branch: string | null) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
+const prompt = (task: Task, sessionId: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
 
 # Task
 ${task.title}
@@ -25,8 +25,9 @@ ${task.description || "(no further description)"}
 # Rules
 - First call claim_task for ${task.id}. Call post_update after every meaningful step so humans can follow along.
 ${branch
-  ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. Never merge and never push to the default branch. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; otherwise call add_artifact with the branch name.
-- Dependencies may not be installed in this worktree; install them if you need them.`
+  ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. Never merge and never push to the default branch. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; otherwise call add_artifact with the branch name.${resumed ? `
+- A previous session already worked on this branch. Run git log and git status first and continue from where it stopped.` : ""}
+- node_modules is linked from the main checkout; do not run installs unless a dependency is genuinely missing.`
   : "- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link."}
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
 - If you need a decision only a human can make, call ask_human and stop. Do not guess.
@@ -38,7 +39,9 @@ export class SessionManager {
 
   constructor(private store: Store, private cfg: SessionConfig, onChange: () => void) {
     this.onChange = onChange;
-    mkdirSync(cfg.logDir, { recursive: true });
+    mkdirSync(dirname(sessionLogPath("x")), { recursive: true });
+    mkdirSync(cfg.worktreeDir, { recursive: true });
+    this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
     for (const s of store.activeSessions()) {
       if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null);
       else this.adopted.add(s.id);
@@ -67,8 +70,9 @@ export class SessionManager {
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
-    const repo = project?.path ?? this.cfg.fallbackCwd;
-    if (!existsSync(repo)) throw new StoreError(`project path ${repo} does not exist`);
+    const rawRepo = project?.path ?? this.cfg.fallbackCwd;
+    if (!existsSync(rawRepo)) throw new StoreError(`project path ${rawRepo} does not exist`);
+    const repo = realpathSync(rawRepo);
     const active = this.store.activeSessions();
     if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
     if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
@@ -76,23 +80,32 @@ export class SessionManager {
     const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
 
-    const sessionId = this.store.createSession(taskId, repo).id;
     const branch = isGitRepo(repo) ? `task/${task.id}` : null;
     let cwd = repo;
+    let resumed = false;
     if (branch && project) {
-      cwd = join(this.cfg.worktreeDir, `${project.name}-${sessionId}`);
-      try {
-        execFileSync("git", ["worktree", "add", "-B", branch, cwd], { cwd: repo, stdio: "pipe" });
-      } catch (e) {
-        this.store.setSessionStatus(sessionId, "exited", null);
-        throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
+      const existing = worktreeFor(repo, branch);
+      if (existing && existsSync(existing)) {
+        cwd = existing;
+        resumed = true;
+      } else {
+        cwd = join(this.cfg.worktreeDir, `${project.name}-${task.id}`);
+        try {
+          execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "pipe" });
+          execFileSync("git", ["worktree", "add", ...(branchExists(repo, branch) ? [] : ["-b", branch]), cwd, ...(branchExists(repo, branch) ? [branch] : [])], { cwd: repo, stdio: "pipe" });
+          resumed = branchExists(repo, branch) && execFileSync("git", ["rev-list", "--count", `${defaultBranch(repo)}..${branch}`], { cwd: repo, stdio: "pipe" }).toString().trim() !== "0";
+        } catch (e) {
+          throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
+        }
       }
-      this.store.setSessionCwd(sessionId, cwd);
+      const mods = join(repo, "node_modules");
+      if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
     }
+    const sessionId = this.store.createSession(taskId, cwd).id;
     const session = this.store.getSession(sessionId);
     const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
     const args = [
-      "-p", prompt(task, session.id, branch),
+      "-p", prompt(task, session.id, branch, resumed),
       "--output-format", "stream-json", "--verbose",
       "--mcp-config", mcp, "--strict-mcp-config",
       "--permission-mode", "auto",
@@ -115,7 +128,7 @@ export class SessionManager {
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
-    this.store.update("system", taskId, branch ? `launched agent session ${session.id} on branch ${branch}` : `launched agent session ${session.id}`);
+    this.store.update("system", taskId, branch ? `launched agent session ${session.id} on branch ${branch}${resumed ? " (continuing earlier work)" : ""}` : `launched agent session ${session.id}`);
     return this.store.getSession(session.id);
   }
 
@@ -141,35 +154,34 @@ export class SessionManager {
   }
 
   logPath(id: string) {
-    return join(this.cfg.logDir, `${id}.jsonl`);
+    return sessionLogPath(id);
   }
 
   log(id: string, after = 0): { lines: LogLine[]; next: number } {
     this.store.getSession(id);
-    const path = this.logPath(id);
-    if (!existsSync(path)) return { lines: [], next: 0 };
-    const raw = readFileSync(path, "utf8").split("\n").filter(Boolean);
-    return { lines: raw.slice(after).map(parseLine).filter((l): l is LogLine => l !== null), next: raw.length };
+    return readSessionLog(id, after);
   }
 }
 
-export interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 
-const parseLine = (raw: string): LogLine | null => {
-  let m: Record<string, unknown>;
-  try { m = JSON.parse(raw); } catch { return { kind: "stderr", text: raw }; }
-  if (m.type === "stderr") return { kind: "stderr", text: String(m.text).trim() };
-  if (m.type === "result") return { kind: "result", text: `finished: ${String(m.subtype)}${m.total_cost_usd ? ` ($${Number(m.total_cost_usd).toFixed(2)})` : ""}` };
-  if (m.type !== "assistant") return null;
-  const content = (m.message as { content?: { type: string; text?: string; name?: string; input?: unknown }[] })?.content ?? [];
-  const parts = content.map((c) => c.type === "text" ? { kind: "text" as const, text: c.text ?? "" } : c.type === "tool_use" ? { kind: "tool" as const, text: `${c.name} ${summarize(c.input)}` } : null);
-  const first = parts.find((p) => p && p.text.trim());
-  return first ?? null;
+const branchExists = (repo: string, branch: string) => {
+  try { git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); return true; } catch { return false; }
 };
 
-const summarize = (input: unknown) => {
-  const s = JSON.stringify(input) ?? "";
-  return s.length > 160 ? s.slice(0, 157) + "…" : s;
+const defaultBranch = (repo: string) => {
+  try { return git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, ""); } catch { /* no remote */ }
+  return branchExists(repo, "main") ? "main" : "master";
+};
+
+const worktreeFor = (repo: string, branch: string): string | null => {
+  const out = git(repo, ["worktree", "list", "--porcelain"]);
+  let path: string | null = null;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice(9);
+    else if (line === `branch refs/heads/${branch}` && path && path !== repo) return path;
+  }
+  return null;
 };
 
 const isGitRepo = (dir: string) => {

@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { Store, StoreError, STATUSES } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
+import { readSessionLog } from "./log.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -91,6 +92,26 @@ const board = async (path: string) => {
   const body = await r.text();
   return { isError: !r.ok, content: [{ type: "text" as const, text: body }] };
 };
+
+server.registerTool("list_sessions", {
+  description: "Agent sessions for a task, oldest first: status, pid, exit code, working directory.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => run(() => store.sessionsForTask(id)));
+
+server.registerTool("agent_log", {
+  description: "Read the transcript of a task's latest agent session: what it said, which tools it called, errors, and how it finished. Use this to diagnose a silent or stuck agent.",
+  inputSchema: { id: z.string(), tail: z.number().int().min(1).max(200).optional() },
+}, ({ id, tail }) => run(() => {
+  const s = store.sessionsForTask(id).at(-1);
+  if (!s) throw new StoreError(`task ${id} has no agent sessions`);
+  const { lines } = readSessionLog(s.id);
+  return { session: s, lines: lines.slice(-(tail ?? 40)) };
+}));
+
+server.registerTool("unassign_task", {
+  description: "Clear a task's assignee so it can be taken or launched again. Use when the assignee's session is dead.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => run(() => store.unassign(actor, id)));
 
 server.registerTool("launch_agent", {
   description: "Start a Claude Code agent session on a task. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",

@@ -109,6 +109,7 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
         )}
         {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
+        {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
         {t.status !== "done" && t.status !== "cancelled" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
         {t.status !== "done" && t.status !== "cancelled" && (
           <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>

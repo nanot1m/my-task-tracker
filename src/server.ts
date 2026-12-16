@@ -23,7 +23,6 @@ const store = new Store(DB_PATH);
 const actor = defaultActor();
 const clients = new Set<ServerResponse>();
 const sessions = new SessionManager(store, {
-  logDir: join(homedir(), ".my-task-tracker", "sessions"),
   worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
   fallbackCwd: WORKDIR,
   dbPath: DB_PATH,
@@ -150,6 +149,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     }
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
+    case "unassign": return json(res, 200, store.unassign(actor, id));
     default: return json(res, 404, { error: "not found" });
   }
 };

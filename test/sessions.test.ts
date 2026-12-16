@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +25,7 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
   const store = new Store(join(dir, "t.db"));
   let changes = 0;
   const mgr = new SessionManager(store, {
-    logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
+    worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
     claudeBin: fakeClaude(dir, body), extraArgs: [], ...opts,
   }, () => changes++);
   return { dir, store, mgr, changes: () => changes };
@@ -105,14 +105,35 @@ describe("SessionManager", () => {
     expect(t.project_id).toBe(store.findProject("demo")?.id);
     const s = mgr.launch(t.id);
     await until(() => store.getSession(s.id).status === "exited");
-    const wt = join(dir, "wt", `demo-${s.id}`);
+    const wt = join(realpathSync(dir), "wt", `demo-${t.id}`);
     expect(store.getSession(s.id).cwd).toBe(wt);
     expect(existsSync(wt)).toBe(true);
     const out = readFileSync(argsFile, "utf8");
-    expect(out.split("\n")[0]).toMatch(new RegExp(`demo-${s.id}$`));
+    expect(out.split("\n")[0]).toMatch(new RegExp(`demo-${t.id}$`));
     expect(out).toContain(`branch task/${t.id}`);
     expect(execFileSync("git", ["-C", wt, "branch", "--show-current"]).toString().trim()).toBe(`task/${t.id}`);
     expect(() => mgr.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
+  });
+
+  it("relaunch reuses the worktree and tells the agent to continue", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+    execFileSync("mkdir", ["-p", join(repo, "node_modules")]);
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${argsFile}; git commit -q --allow-empty -m work`);
+    store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "x" });
+    const first = mgr.launch(t.id);
+    await until(() => store.getSession(first.id).status === "exited");
+    expect(readFileSync(argsFile, "utf8")).not.toContain("previous session");
+    expect(existsSync(join(store.getSession(first.id).cwd, "node_modules"))).toBe(true);
+    const second = mgr.launch(t.id);
+    await until(() => store.getSession(second.id).status === "exited");
+    expect(store.getSession(second.id).cwd).toBe(store.getSession(first.id).cwd);
+    expect(readFileSync(argsFile, "utf8")).toContain("previous session already worked on this branch");
+    expect(store.get(t.id).last_update).toMatch(/continuing earlier work/);
   });
 
   it("rejects a missing project path", () => {
@@ -127,7 +148,7 @@ describe("SessionManager", () => {
     const t = store.create("human:a", { title: "x" });
     const s = mgr.launch(t.id);
     await until(() => store.getSession(s.id).pid !== null);
-    const again = new SessionManager(store, { logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2, claudeBin: "true", extraArgs: [] }, () => {});
+    const again = new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2, claudeBin: "true", extraArgs: [] }, () => {});
     expect(store.getSession(s.id).status).toBe("running");
     expect(() => again.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
     again.signal(s.id, "stop");
@@ -141,7 +162,7 @@ describe("SessionManager", () => {
     const t = store.create("human:a", { title: "x" });
     const s = store.createSession(t.id, "/tmp");
     store.setSessionPid(s.id, 999999);
-    new SessionManager(store, { logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [] }, () => {});
+    new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [] }, () => {});
     expect(store.getSession(s.id).status).toBe("exited");
   });
 });

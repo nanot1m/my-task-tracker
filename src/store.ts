@@ -237,6 +237,20 @@ export class Store {
     return this.get(id);
   }
 
+  unassign(actor: string, id: string): Task {
+    const task = this.get(id);
+    if (!task.assignee) return task;
+    const status: Status = task.status === "in_progress" ? "todo" : task.status;
+    this.db.prepare("UPDATE tasks SET assignee = NULL, status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
+    this.log(id, actor, "released", `unassigned ${task.assignee}`);
+    return this.get(id);
+  }
+
+  sessionsForTask(taskId: string): Session[] {
+    this.get(taskId);
+    return this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY started_at").all(taskId) as unknown as Session[];
+  }
+
   update(actor: string, id: string, message: string): Task {
     this.get(id);
     this.db.prepare("UPDATE tasks SET last_update = ?, updated_at = ? WHERE id = ?").run(message, now(), id);
