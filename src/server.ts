@@ -104,6 +104,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
     }));
   }
+  const cm = /^\/api\/projects\/([^/]+)\/canvas$/.exec(path);
+  if (cm) {
+    const project = store.resolveProject(decodeURIComponent(cm[1] ?? ""));
+    if (req.method === "GET") return json(res, 200, store.getCanvas(project.id));
+    if (req.method === "PUT") return json(res, 200, store.putCanvas(project.id, await readBody(req, 30 << 20)));
+    return json(res, 405, { error: "method not allowed" });
+  }
   if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(store.board())}\n\n`);
   if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
   if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
