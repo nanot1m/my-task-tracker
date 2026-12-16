@@ -1,0 +1,33 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; --bg: #f4f4f6; --card: #fff; --muted: #777; --line: #e3e3e8; --accent: #4f6df5; --warn: #f0a020; }
+@media (prefers-color-scheme: dark) { :root { --bg: #16171b; --card: #22242a; --muted: #999; --line: #32343c; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); }
+header { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+h1 { font-size: 18px; margin: 0; }
+.stat { color: var(--muted); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; margin-left: auto; }
+.dot.on { background: #2fbf71; } .dot.off { background: #d33; }
+.board { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 16px; padding: 16px 20px; align-items: start; }
+.column h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+.count { font-weight: normal; margin-left: 4px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; font-size: 14px; }
+.card.blocked { border-color: var(--warn); }
+.card.done { opacity: .7; }
+.parent { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.title { font-weight: 600; }
+.meta { display: flex; justify-content: space-between; margin-top: 6px; font-size: 12px; }
+.actor { padding: 1px 6px; border-radius: 10px; background: var(--bg); }
+.actor.agent { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.actor.unassigned { color: var(--muted); }
+.time { color: var(--muted); }
+.update { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.artifacts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 12px; }
+.artifacts a { color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; }
+.question { margin-top: 8px; }
+.q { font-size: 13px; margin-bottom: 6px; }
+.question input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: inherit; }
+.actions { display: flex; gap: 6px; margin-top: 8px; }
+button { font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.quiet { color: var(--muted); }
+.empty { padding: 40px; text-align: center; color: var(--muted); }

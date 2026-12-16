@@ -66,3 +66,38 @@ describe("Store", () => {
     expect(() => s.get("nope")).toThrow(/not found/);
   });
 });
+
+describe("board", () => {
+  it("answer unblocks and returns to the assignee", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    expect(() => s.answer(human, t.id, "nope")).toThrow(/not blocked/);
+    s.claim(agent, t.id);
+    s.needsHuman(agent, t.id, "which DB?");
+    expect(s.answer(human, t.id, "sqlite")).toMatchObject({ status: "in_progress", last_update: "sqlite" });
+    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "answer", body: "sqlite" });
+  });
+
+  it("board joins artifacts and the latest open question", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    s.addArtifact(agent, t.id, "https://a/1", "PR");
+    s.addArtifact(agent, t.id, "https://a/2");
+    s.needsHuman(agent, t.id, "first?");
+    s.answer(human, t.id, "yes");
+    s.needsHuman(agent, t.id, "second?");
+    const [b] = s.board();
+    expect(b?.artifacts).toEqual([{ label: "PR", url: "https://a/1" }, { label: null, url: "https://a/2" }]);
+    expect(b?.question).toBe("second?");
+  });
+
+  it("dataVersion changes on writes from another connection", () => {
+    const path = `/tmp/tt-test-${process.pid}.db`;
+    const a = new Store(path);
+    const b = new Store(path);
+    const v = a.dataVersion();
+    b.create(human, { title: "x" });
+    expect(a.dataVersion()).not.toBe(v);
+    a.close(); b.close();
+  });
+});

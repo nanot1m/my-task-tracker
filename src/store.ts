@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 export const STATUSES = ["todo", "in_progress", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human"] as const;
+export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "answer"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -39,6 +39,11 @@ export interface CreateInput {
   description?: string;
   parent_id?: string | null;
   assignee?: string | null;
+}
+
+export interface BoardTask extends Task {
+  artifacts: { label: string | null; url: string }[];
+  question: string | null;
 }
 
 export class StoreError extends Error {}
@@ -180,10 +185,39 @@ export class Store {
     return this.get(id);
   }
 
+  answer(actor: string, id: string, message: string): Task {
+    const task = this.get(id);
+    if (task.status !== "blocked") throw new StoreError(`task ${id} is not blocked`);
+    const status: Status = task.assignee ? "in_progress" : "todo";
+    this.db.prepare("UPDATE tasks SET status = ?, last_update = ?, updated_at = ? WHERE id = ?").run(status, message, now(), id);
+    this.log(id, actor, "answer", message);
+    return this.get(id);
+  }
+
+  board(): BoardTask[] {
+    const tasks = this.list();
+    const artifacts = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'artifact' ORDER BY id")
+      .all() as unknown as { task_id: string; body: string }[];
+    const byTask = new Map<string, BoardTask["artifacts"]>();
+    for (const a of artifacts) {
+      const i = a.body.lastIndexOf(" ");
+      const entry = i === -1 ? { label: null, url: a.body } : { label: a.body.slice(0, i), url: a.body.slice(i + 1) };
+      byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), entry]);
+    }
+    const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
+    return tasks.map((t) => ({ ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null }));
+  }
+
+  dataVersion(): number {
+    return Number((this.db.prepare("PRAGMA data_version").get() as { data_version: number }).data_version);
+  }
+
   openQuestions(): Event[] {
     return this.db.prepare(
       `SELECT e.* FROM events e JOIN tasks t ON t.id = e.task_id
-       WHERE e.kind = 'needs_human' AND t.status = 'blocked' ORDER BY e.id`,
+       WHERE e.kind = 'needs_human' AND t.status = 'blocked'
+         AND e.id = (SELECT MAX(id) FROM events WHERE task_id = t.id AND kind = 'needs_human')
+       ORDER BY e.id`,
     ).all() as unknown as Event[];
   }
 

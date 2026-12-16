@@ -4,3 +4,5 @@ dist
 *.db-journal
 *.db-wal
 *.db-shm
+web/dist
+.claude/settings.local.json
