@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+import { Command } from "commander";
+import { Store, StoreError, STATUSES, type Status, type Task } from "./store.js";
+import { defaultActor, defaultDbPath } from "./config.js";
+
+const program = new Command()
+  .name("tt")
+  .description("Task tracker for humans and agents")
+  .option("--db <path>", "sqlite file", defaultDbPath())
+  .option("--as <actor>", "actor id, e.g. human:alice or agent:session-123", defaultActor())
+  .option("--json", "machine-readable output");
+
+type Opts = { db: string; as: string; json?: boolean };
+
+const withStore = (fn: (store: Store, actor: string, opts: Opts) => void) => () => {
+  const opts = program.opts<Opts>();
+  const store = new Store(opts.db);
+  try {
+    fn(store, opts.as, opts);
+  } catch (e) {
+    if (e instanceof StoreError) {
+      console.error(`error: ${e.message}`);
+      process.exitCode = 1;
+    } else throw e;
+  } finally {
+    store.close();
+  }
+};
+
+const fmt = (t: Task) =>
+  `${t.id}  ${t.status.padEnd(11)} ${(t.assignee ?? "-").padEnd(22)} ${"  ".repeat(t.depth)}${t.title}` +
+  (t.last_update ? `\n${" ".repeat(42)}${"  ".repeat(t.depth)}↳ ${t.last_update}` : "");
+
+const out = (opts: Opts, data: unknown, text: () => string) =>
+  console.log(opts.json ? JSON.stringify(data, null, 2) : text());
+
+program.command("create <title>")
+  .description("create a task")
+  .option("-d, --description <text>")
+  .option("-p, --parent <id>")
+  .option("-a, --assignee <actor>")
+  .action((title: string, o: { description?: string; parent?: string; assignee?: string }) =>
+    withStore((s, actor, opts) => {
+      const t = s.create(actor, { title, description: o.description, parent_id: o.parent, assignee: o.assignee });
+      out(opts, t, () => fmt(t));
+    })());
+
+program.command("list")
+  .description("list tasks")
+  .option("-s, --status <status>", `one of ${STATUSES.join(", ")}`)
+  .option("-a, --assignee <actor>")
+  .option("--mine", "tasks assigned to the current actor")
+  .action((o: { status?: Status; assignee?: string; mine?: boolean }) =>
+    withStore((s, actor, opts) => {
+      const tasks = s.list({ status: o.status, assignee: o.mine ? actor : o.assignee });
+      out(opts, tasks, () => tasks.map(fmt).join("\n") || "no tasks");
+    })());
+
+program.command("tree [id]")
+  .description("show tasks as a tree")
+  .action((id?: string) =>
+    withStore((s, _actor, opts) => {
+      const tree = s.tree(id);
+      const flat: Task[] = [];
+      const walk = (nodes: (Task & { children: Task[] })[]) =>
+        nodes.forEach((n) => { flat.push(n); walk(n.children as (Task & { children: Task[] })[]); });
+      walk(tree);
+      out(opts, tree, () => flat.map(fmt).join("\n") || "no tasks");
+    })());
+
+program.command("show <id>")
+  .description("show a task with its event log")
+  .action((id: string) =>
+    withStore((s, _actor, opts) => {
+      const t = s.get(id);
+      const events = s.events(id);
+      out(opts, { ...t, events }, () =>
+        [fmt(t), t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
+          .filter(Boolean).join("\n"));
+    })());
+
+program.command("claim <id>").description("take a task and mark it in progress")
+  .action((id: string) => withStore((s, actor, opts) => { const t = s.claim(actor, id); out(opts, t, () => fmt(t)); })());
+
+program.command("release <id>").description("give a task back")
+  .action((id: string) => withStore((s, actor, opts) => { const t = s.release(actor, id); out(opts, t, () => fmt(t)); })());
+
+program.command("update <id> <message>").description("post a progress update")
+  .action((id: string, message: string) =>
+    withStore((s, actor, opts) => { const t = s.update(actor, id, message); out(opts, t, () => fmt(t)); })());
+
+program.command("status <id> <status>").description(`set status: ${STATUSES.join(", ")}`)
+  .option("-m, --message <text>")
+  .action((id: string, status: string, o: { message?: string }) =>
+    withStore((s, actor, opts) => {
+      if (!STATUSES.includes(status as Status)) throw new StoreError(`invalid status ${status}`);
+      const t = s.setStatus(actor, id, status as Status, o.message);
+      out(opts, t, () => fmt(t));
+    })());
+
+program.command("done <id>").description("mark a task done")
+  .option("-m, --message <text>")
+  .action((id: string, o: { message?: string }) =>
+    withStore((s, actor, opts) => { const t = s.setStatus(actor, id, "done", o.message); out(opts, t, () => fmt(t)); })());
+
+program.command("artifact <id> <url>").description("attach a PR, branch, or file link")
+  .option("-l, --label <text>")
+  .action((id: string, url: string, o: { label?: string }) =>
+    withStore((s, actor, opts) => { const t = s.addArtifact(actor, id, url, o.label); out(opts, t, () => fmt(t)); })());
+
+program.command("ask <id> <question>").description("block a task on a human answer")
+  .action((id: string, question: string) =>
+    withStore((s, actor, opts) => { const t = s.needsHuman(actor, id, question); out(opts, t, () => fmt(t)); })());
+
+program.command("inbox").description("open questions from agents")
+  .action(() =>
+    withStore((s, _actor, opts) => {
+      const qs = s.openQuestions();
+      out(opts, qs, () => qs.map((q) => `${q.task_id}  ${q.actor}  ${q.body}`).join("\n") || "inbox empty");
+    })());
+
+program.parse();

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tasks": {
+      "command": "node",
+      "args": ["dist/mcp.js"],
+      "env": { "TT_ACTOR": "agent:claude-code" }
+    }
+  }
+}
