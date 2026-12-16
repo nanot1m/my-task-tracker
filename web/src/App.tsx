@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
+import { GitPage } from "./GitPage";
 
 type Status = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -143,6 +144,12 @@ export function App() {
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
   const [quick, setQuick] = useState("");
   const [connected, setConnected] = useState(false);
+  const [page, setPage] = useState(() => location.hash);
+  useEffect(() => {
+    const h = () => setPage(location.hash);
+    addEventListener("hashchange", h);
+    return () => removeEventListener("hashchange", h);
+  }, []);
   const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
 
   const onCreated = (p: Project) => {
@@ -189,6 +196,7 @@ export function App() {
       <header>
         <h1>Tasks</h1>
         {active && <span className="path" title={active.path}>{active.name}</span>}
+        {active && <a className="nav" href={`#/git/${active.id}`}>Git</a>}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
@@ -198,7 +206,7 @@ export function App() {
       </header>
       <div className="layout">
       <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
-      <main className="board">
+      {active && page === `#/git/${active.id}` ? <GitPage project={active} onBack={() => { location.hash = ""; }} /> : <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           return (
@@ -210,7 +218,7 @@ export function App() {
             </section>
           );
         })}
-      </main>
+      </main>}
       <Chat project={active?.name ?? null} />
       </div>
     </>

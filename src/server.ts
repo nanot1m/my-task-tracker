@@ -8,6 +8,7 @@ import { Store, StoreError, STATUSES, type Status } from "./store.js";
 import { SessionManager } from "./sessions.js";
 import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
+import { gitInfo } from "./git.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -92,6 +93,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const body = await readBody(req);
     return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
   }
+  const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
+  if (req.method === "GET" && gm) return json(res, 200, await gitInfo(store.getProject(gm[1]!).path));
   if (req.method === "POST" && path === "/api/tasks") {
     const body = await readBody(req);
     return json(res, 200, store.create(actor, {
