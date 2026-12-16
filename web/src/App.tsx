@@ -210,8 +210,9 @@ export function App() {
       <header>
         <button className={`quiet toggle ${layout.hidden.sidebar ? "" : "on"}`} onClick={() => layout.toggle("sidebar")} title="Toggle projects (⌘B)" aria-pressed={!layout.hidden.sidebar}>▤</button>
         <h1>Tasks</h1>
+        <nav className="nav"><a href="/" className="on">Board</a><a href="/agents">Agents</a></nav>
         {active && <span className="path" title={active.path}>{active.name}</span>}
-        {active && <a className="nav" href={`#/git/${active.id}`}>Git</a>}
+        {active && <a className="nav-link" href={`#/git/${active.id}`}>Git</a>}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
