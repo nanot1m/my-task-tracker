@@ -131,7 +131,7 @@ describe("sessions", () => {
     const t = s.create(human, { title: "x" });
     const child = s.create(agent, { title: "y", parent_id: t.id });
     const root = s.createSession(t.id, "/tmp");
-    const spawned = s.createSession(child.id, "/tmp", root.id);
+    const spawned = s.createSession(child.id, "/tmp", { parentId: root.id });
     expect(spawned.parent_id).toBe(root.id);
     expect(root.parent_id).toBeNull();
     expect(() => s.createSession(child.id, "/tmp", "nope")).toThrow(/session nope not found/);

@@ -58,6 +58,9 @@ export interface CreateInput {
   assignee?: string | null;
 }
 
+export const AGENTS = ["claude", "codex"] as const;
+export type Agent = (typeof AGENTS)[number];
+
 export const SESSION_STATUSES = ["running", "paused", "exited"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
@@ -65,6 +68,7 @@ export interface Session {
   id: string;
   task_id: string;
   parent_id: string | null;
+  agent: Agent;
   pid: number | null;
   status: SessionStatus;
   cwd: string;
@@ -122,6 +126,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id),
   parent_id TEXT REFERENCES sessions(id),
+  agent TEXT NOT NULL DEFAULT 'claude',
   pid INTEGER,
   status TEXT NOT NULL DEFAULT 'running',
   cwd TEXT NOT NULL,
@@ -148,10 +153,10 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
-    const cols = (this.db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
-    if (!cols.includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
-    const sessionCols = (this.db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name);
-    if (!sessionCols.includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
+    const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
+    if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
   }
 
   addProject(name: string, path: string): Project {
@@ -356,11 +361,14 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, parentId: string | null = null): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent } = {}): Session {
     this.get(taskId);
+    const parentId = opts.parentId ?? null;
+    const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
+    if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, status, cwd, started_at) VALUES (?, ?, ?, 'running', ?, ?)").run(id, taskId, parentId, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, status, cwd, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)").run(id, taskId, parentId, agent, cwd, now());
     return this.getSession(id);
   }
 

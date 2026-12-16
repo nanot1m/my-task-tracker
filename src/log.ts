@@ -21,12 +21,27 @@ const parseLine = (raw: string): LogLine | null => {
     const failed = ((m.mcp_servers as { name: string; status: string }[]) ?? []).filter((s) => s.status !== "connected").map((s) => s.name);
     return failed.length ? { kind: "stderr", text: `MCP servers failed to connect: ${failed.join(", ")}` } : null;
   }
+  if (m.type === "error") return { kind: "stderr", text: String(m.message) };
+  if (m.type === "turn.failed") return { kind: "result", text: `finished: failed` };
+  if (m.type === "turn.completed") return { kind: "result", text: "finished: success" };
+  if (m.type === "item.completed") return codexItem(m.item as Record<string, unknown>);
   if (m.type === "result") return { kind: "result", text: `finished: ${String(m.subtype)}${m.total_cost_usd ? ` ($${Number(m.total_cost_usd).toFixed(2)})` : ""}` };
   if (m.type !== "assistant") return null;
   const content = (m.message as { content?: { type: string; text?: string; name?: string; input?: unknown }[] })?.content ?? [];
   const parts = content.map((c) => c.type === "text" ? { kind: "text" as const, text: c.text ?? "" } : c.type === "tool_use" ? { kind: "tool" as const, text: `${c.name} ${summarize(c.input)}` } : null);
   const first = parts.find((p) => p && p.text.trim());
   return first ?? null;
+};
+
+const codexItem = (item: Record<string, unknown>): LogLine | null => {
+  switch (item.type) {
+    case "agent_message": return String(item.text ?? "").trim() ? { kind: "text", text: String(item.text) } : null;
+    case "command_execution": return { kind: "tool", text: `Bash ${String(item.command)}` };
+    case "mcp_tool_call": return { kind: "tool", text: `${String(item.tool)} ${summarize(item.arguments)}` };
+    case "file_change": return { kind: "tool", text: `Edit ${((item.changes as { path: string }[]) ?? []).map((c) => c.path).join(", ")}` };
+    case "error": return { kind: "stderr", text: String(item.message) };
+    default: return null;
+  }
 };
 
 const summarize = (input: unknown) => {

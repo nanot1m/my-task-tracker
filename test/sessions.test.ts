@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { Store, StoreError } from "../src/store.js";
 import { SessionManager } from "../src/sessions.js";
 
-const fakeClaude = (dir: string, body: string) => {
-  const bin = join(dir, "claude");
+const fakeClaude = (dir: string, body: string, name = "claude") => {
+  const bin = join(dir, name);
   writeFileSync(bin, `#!/bin/sh\n${body}\n`);
   chmodSync(bin, 0o755);
   return bin;
@@ -26,7 +26,7 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
   let changes = 0;
   const mgr = new SessionManager(store, {
     worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
-    claudeBin: fakeClaude(dir, body), extraArgs: [], ...opts,
+    claudeBin: fakeClaude(dir, body), extraArgs: [], codexBin: fakeClaude(dir, body).replace(/claude$/, "codex"), codexArgs: [], ...opts,
   }, () => changes++);
   return { dir, store, mgr, changes: () => changes };
 };
@@ -41,7 +41,7 @@ describe("SessionManager", () => {
     expect(store.getSession(s.id).exit_code).toBe(0);
     expect(mgr.log(s.id).lines).toEqual([{ kind: "text", text: "hello" }, { kind: "result", text: "finished: success" }]);
     expect(changes()).toBeGreaterThan(0);
-    expect(store.events(t.id).map((e) => e.body)).toContain(`launched agent session ${s.id}`);
+    expect(store.events(t.id).map((e) => e.body)).toContain(`launched Claude Code session ${s.id}`);
   });
 
   it("passes actor and mcp config to the child", async () => {
@@ -63,10 +63,29 @@ describe("SessionManager", () => {
     const g = store.create("human:a", { title: "g" });
     const c = store.create("human:a", { title: "c", parent_id: g.id });
     const parent = mgr.launch(g.id);
-    const child = mgr.launch(c.id, parent.id);
+    const child = mgr.launch(c.id, { parent: parent.id });
     expect(child.parent_id).toBe(parent.id);
     expect(store.events(c.id).map((e) => e.body)).toContain(`launched agent session ${child.id} from agent session ${parent.id}`);
     await until(() => store.activeSessions().length === 0);
+  });
+
+  it("launches codex with the same task prompt and MCP server", async () => {
+    const { dir, store, mgr } = setup("true");
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\n' "$@" > ${argsFile}; echo '{"type":"item.completed","item":{"type":"agent_message","text":"hi"}}'; echo '{"type":"item.completed","item":{"type":"mcp_tool_call","server":"tasks","tool":"claim_task","arguments":{"id":"1"}}}'; echo '{"type":"turn.completed","usage":{}}'`, "codex");
+    const t = store.create("human:a", { title: "x" });
+    const s = mgr.launch(t.id, { agent: "codex" });
+    expect(s.agent).toBe("codex");
+    await until(() => store.getSession(s.id).status === "exited");
+    const out = readFileSync(argsFile, "utf8");
+    expect(out.split("\n").slice(0, 2)).toEqual(["exec", "--json"]);
+    expect(out).toContain("--dangerously-bypass-approvals-and-sandbox");
+    expect(out).toContain(`mcp_servers.tasks.env={TT_ACTOR="agent:${s.id}",TT_DB=`);
+    expect(out).toContain(`claim_task for ${t.id}`);
+    expect(out).not.toContain("--mcp-config");
+    expect(mgr.log(s.id).lines).toEqual([{ kind: "text", text: "hi" }, { kind: "tool", text: 'claim_task {"id":"1"}' }, { kind: "result", text: "finished: success" }]);
+    expect(store.events(t.id).map((e) => e.body)).toContain(`launched Codex session ${s.id}`);
+    expect(store.getSession(mgr.launch(store.create("human:a", { title: "y" }).id).id).agent).toBe("claude");
   });
 
   it("notes an unfinished exit on the task", async () => {
@@ -207,7 +226,7 @@ describe("SessionManager", () => {
     const t = store.create("human:a", { title: "x" });
     const s = mgr.launch(t.id);
     await until(() => store.getSession(s.id).pid !== null);
-    const again = new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2, claudeBin: "true", extraArgs: [] }, () => {});
+    const again = new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2, claudeBin: "true", extraArgs: [], codexBin: "true", codexArgs: [] }, () => {});
     expect(store.getSession(s.id).status).toBe("running");
     expect(() => again.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
     again.signal(s.id, "stop");
@@ -221,7 +240,7 @@ describe("SessionManager", () => {
     const t = store.create("human:a", { title: "x" });
     const s = store.createSession(t.id, "/tmp");
     store.setSessionPid(s.id, 999999);
-    new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [] }, () => {});
+    new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: db, maxSessions: 1, maxPerGoal: 1, claudeBin: "true", extraArgs: [], codexBin: "true", codexArgs: [] }, () => {});
     expect(store.getSession(s.id).status).toBe("exited");
   });
 });

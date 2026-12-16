@@ -1,7 +1,7 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Store, StoreError, type Session, type Task } from "./store.js";
+import { Store, StoreError, type Agent, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -13,6 +13,8 @@ export interface SessionConfig {
   maxPerGoal: number;
   claudeBin: string;
   extraArgs: string[];
+  codexBin: string;
+  codexArgs: string[];
 }
 
 const prompt = (task: Task, sessionId: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
@@ -32,6 +34,10 @@ ${branch
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
 - If you need a decision only a human can make, call ask_human and stop. Do not guess.
 - When finished call set_status with status done and a one-line summary.`;
+
+export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
+
+const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
 export class SessionManager {
   private procs = new Map<string, ChildProcess>();
@@ -66,7 +72,9 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string, parentSessionId: string | null = null): Session {
+  launch(taskId: string, opts: { parent?: string | null; agent?: Agent } = {}): Session {
+    const parentSessionId = opts.parent ?? null;
+    const agent: Agent = opts.agent ?? "claude";
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
@@ -103,18 +111,12 @@ export class SessionManager {
       const mods = join(repo, "node_modules");
       if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
     }
-    const sessionId = this.store.createSession(taskId, cwd, parentSessionId).id;
+    const sessionId = this.store.createSession(taskId, cwd, { parentId: parentSessionId, agent }).id;
     const session = this.store.getSession(sessionId);
-    const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
-    const args = [
-      "-p", prompt(task, session.id, branch, resumed),
-      "--output-format", "stream-json", "--verbose",
-      "--mcp-config", mcp, "--strict-mcp-config",
-      "--permission-mode", "auto",
-      ...this.cfg.extraArgs,
-    ];
+    const env = { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath };
+    const [bin, args] = this.command(agent, prompt(task, session.id, branch, resumed), env);
     const log = createWriteStream(this.logPath(session.id), { flags: "a" });
-    const child = spawn(this.cfg.claudeBin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } });
+    const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
     child.stdout?.pipe(log, { end: false });
     child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
     child.on("error", (e) => log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n"));
@@ -132,8 +134,29 @@ export class SessionManager {
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
     const by = parentSessionId ? ` from agent session ${parentSessionId}` : "";
-    this.store.update("system", taskId, branch ? `launched agent session ${session.id}${by} on branch ${branch}${resumed ? " (continuing earlier work)" : ""}` : `launched agent session ${session.id}${by}`);
+    this.store.update("system", taskId, `launched ${AGENT_NAMES[agent]} session ${session.id}${by}${branch ? ` on branch ${branch}` : ""}${resumed ? " (continuing earlier work)" : ""}`);
     return this.store.getSession(session.id);
+  }
+
+  private command(agent: Agent, task: string, env: Record<string, string>): [string, string[]] {
+    const mcp = mcpCommand();
+    if (agent === "codex") {
+      return [this.cfg.codexBin, [
+        "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+        "-c", `mcp_servers.tasks.command=${JSON.stringify(mcp.command)}`,
+        "-c", `mcp_servers.tasks.args=${JSON.stringify(mcp.args)}`,
+        "-c", `mcp_servers.tasks.env=${toml(env)}`,
+        ...this.cfg.codexArgs,
+        task,
+      ]];
+    }
+    return [this.cfg.claudeBin, [
+      "-p", task,
+      "--output-format", "stream-json", "--verbose",
+      "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env } } }), "--strict-mcp-config",
+      "--permission-mode", "auto",
+      ...this.cfg.extraArgs,
+    ]];
   }
 
   signal(id: string, action: "pause" | "resume" | "stop"): Session {

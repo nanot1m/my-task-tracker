@@ -18,8 +18,10 @@ interface Task {
   updated_at: string;
   artifacts: { label: string | null; url: string }[];
   question: string | null;
-  session: { id: string; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
+  session: { id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
 }
+type Agent = "claude" | "codex";
+const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 
 const COLUMNS: { status: Status; title: string }[] = [
@@ -82,10 +84,12 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
   const [showLog, setShowLog] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
+  const [agent, setAgent] = useState<Agent>(() => (localStorage.getItem("tt.agent") as Agent | null) ?? "claude");
+  const pickAgent = (a: Agent) => { setAgent(a); localStorage.setItem("tt.agent", a); };
   const launch = async () => {
     setError(null);
     setLaunching(true);
-    const err = await post(`/api/tasks/${t.id}/launch`);
+    const err = await post(`/api/tasks/${t.id}/launch`, { agent });
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
@@ -98,6 +102,7 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
       <div className="title">{t.title}</div>
       <div className="meta">
         <Actor id={t.assignee} />
+        {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
         {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
         <span className="time">{ago(t.updated_at)}</span>
       </div>
@@ -122,7 +127,12 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && t.status !== "done" && t.status !== "cancelled" && (
-          <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : "▶ Run agent"}</button>
+          <span className="launch">
+            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : `▶ Run ${AGENT_NAMES[agent]}`}</button>
+            <select value={agent} onChange={(e) => pickAgent(e.target.value as Agent)} title="Agent">
+              {(Object.keys(AGENT_NAMES) as Agent[]).map((a) => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
+            </select>
+          </span>
         )}
         {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
@@ -181,7 +191,9 @@ export function App() {
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
   const tasks = active ? all.filter((t) => t.project_id === filter) : all;
-  const running = all.filter((t) => t.session && t.session.status !== "exited").length;
+  const live = all.filter((t) => t.session && t.session.status !== "exited");
+  const running = live.length;
+  const byAgent = (Object.keys(AGENT_NAMES) as Agent[]).map((a) => [a, live.filter((t) => t.session?.agent === a).length] as const).filter(([, n]) => n > 0);
   const counts = new Map<string, { open: number; running: number }>();
   for (const t of all) {
     const key = t.project_id ?? "";
@@ -200,7 +212,7 @@ export function App() {
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
-        <span className="stat">{running} agent{running === 1 ? "" : "s"} running</span>
+        <span className="stat">{running} agent{running === 1 ? "" : "s"} running{byAgent.length > 1 && ` (${byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ")})`}</span>
         {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
       </header>
