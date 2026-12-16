@@ -126,6 +126,24 @@ describe("sessions", () => {
     expect(s.board()[0]?.session?.id).toBe(b.id);
   });
 
+  it("records the spawning session and exposes the graph", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    const child = s.create(agent, { title: "y", parent_id: t.id });
+    const root = s.createSession(t.id, "/tmp");
+    const spawned = s.createSession(child.id, "/tmp", root.id);
+    expect(spawned.parent_id).toBe(root.id);
+    expect(root.parent_id).toBeNull();
+    expect(() => s.createSession(child.id, "/tmp", "nope")).toThrow(/session nope not found/);
+    s.setSessionStatus(spawned.id, "exited", 0);
+    const g = s.agentGraph();
+    expect(g.nodes.map((n) => n.id)).toEqual([root.id, spawned.id]);
+    expect(g.nodes[1]).toMatchObject({ task_id: child.id, status: "exited", parent_id: root.id });
+    expect(g.nodes[1]?.ended_at).not.toBeNull();
+    expect(g.edges).toEqual([{ from: root.id, to: spawned.id }]);
+    expect(s.findSession("nope")).toBeNull();
+  });
+
   it("rootOf walks to the goal", () => {
     const s = new Store(":memory:");
     const g = s.create(human, { title: "g" });

@@ -43,6 +43,13 @@ Cards show the project, who holds a task, the latest update, artifacts, and any 
 
 The chat panel runs a Claude Code session with only the tracker's tools. Describe a goal and it creates the task tree and launches agents; ask it what is going on; answer blocked tasks.
 
+## Agent graph
+
+Each agent session records its task, status, start/end time, and the agent session that launched it (set when `launch_agent` is called from another agent's MCP session).
+
+- `GET /api/agents/graph` — `{ nodes: Session[], edges: { from, to }[] }`, one edge per parent → child.
+- `GET /api/agents/stream` — SSE; sends the full graph on connect and again whenever a session starts, changes status, or ends.
+
 ## CLI
 
 ```sh
