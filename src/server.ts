@@ -111,9 +111,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const files = Array.isArray(body.files)
       ? (body.files as Attachment[]).filter((f) => f && typeof f.name === "string" && typeof f.data === "string").map((f) => ({ name: f.name, type: String(f.type ?? ""), data: f.data }))
       : [];
-    chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined, files);
-    return json(res, 202, { ok: true });
+    return json(res, 202, chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined, files));
   }
+  if (path === "/api/chat/queue" && req.method === "GET") return json(res, 200, chat.queued());
+  const qm = /^\/api\/chat\/queue\/([^/]+)$/.exec(path);
+  if (qm && req.method === "DELETE") { chat.remove(qm[1] ?? ""); return json(res, 200, { ok: true }); }
   if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
   if (req.method === "POST" && path === "/api/sessions/stop-all") return json(res, 200, { stopped: sessions.stopAll() });
   const sm = /^\/api\/sessions\/([^/]+)\/(\w+)$/.exec(path);
