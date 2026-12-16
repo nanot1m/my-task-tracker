@@ -62,9 +62,21 @@ const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<s
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
 };
 
+const agentClients = new Set<ServerResponse>();
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(store.board())}\n\n`;
   for (const c of clients) c.write(payload);
+  if (agentClients.size) {
+    const graph = `data: ${JSON.stringify(store.agentGraph())}\n\n`;
+    for (const c of agentClients) c.write(graph);
+  }
+};
+
+const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse>, first: string) => {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  res.write(first);
+  pool.add(res);
+  req.on("close", () => pool.delete(res));
 };
 
 let lastVersion = store.dataVersion();
@@ -89,20 +101,10 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
     }));
   }
-  if (req.method === "GET" && path === "/api/stream") {
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-    res.write(`data: ${JSON.stringify(store.board())}\n\n`);
-    clients.add(res);
-    req.on("close", () => clients.delete(res));
-    return;
-  }
-  if (path === "/api/chat/stream" && req.method === "GET") {
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-    res.write(": ok\n\n");
-    chatClients.add(res);
-    req.on("close", () => chatClients.delete(res));
-    return;
-  }
+  if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(store.board())}\n\n`);
+  if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
+  if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
+  if (path === "/api/chat/stream" && req.method === "GET") return sse(req, res, chatClients, ": ok\n\n");
   if (path === "/api/chat" && req.method === "GET") return json(res, 200, chat.history());
   if (path === "/api/chat" && req.method === "POST") {
     const body = await readBody(req, 30 << 20);
@@ -141,7 +143,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
-    case "launch": return json(res, 200, sessions.launch(id));
+    case "launch": {
+      const by = typeof body.actor === "string" && body.actor.startsWith("agent:") ? body.actor.slice("agent:".length) : null;
+      const parent = by && store.findSession(by) ? by : null;
+      return json(res, 200, sessions.launch(id, parent));
+    }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
       if (!s) throw new StoreError(`task ${id} has no running session`);

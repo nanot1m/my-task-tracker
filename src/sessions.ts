@@ -65,7 +65,7 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string): Session {
+  launch(taskId: string, parentSessionId: string | null = null): Session {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
@@ -101,7 +101,7 @@ export class SessionManager {
       const mods = join(repo, "node_modules");
       if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
     }
-    const sessionId = this.store.createSession(taskId, cwd).id;
+    const sessionId = this.store.createSession(taskId, cwd, parentSessionId).id;
     const session = this.store.getSession(sessionId);
     const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath } } } });
     const args = [
@@ -128,7 +128,8 @@ export class SessionManager {
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
-    this.store.update("system", taskId, branch ? `launched agent session ${session.id} on branch ${branch}${resumed ? " (continuing earlier work)" : ""}` : `launched agent session ${session.id}`);
+    const by = parentSessionId ? ` from agent session ${parentSessionId}` : "";
+    this.store.update("system", taskId, branch ? `launched agent session ${session.id}${by} on branch ${branch}${resumed ? " (continuing earlier work)" : ""}` : `launched agent session ${session.id}${by}`);
     return this.store.getSession(session.id);
   }
 

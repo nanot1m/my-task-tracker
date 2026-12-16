@@ -56,12 +56,18 @@ export type SessionStatus = (typeof SESSION_STATUSES)[number];
 export interface Session {
   id: string;
   task_id: string;
+  parent_id: string | null;
   pid: number | null;
   status: SessionStatus;
   cwd: string;
   exit_code: number | null;
   started_at: string;
   ended_at: string | null;
+}
+
+export interface AgentGraph {
+  nodes: Session[];
+  edges: { from: string; to: string }[];
 }
 
 export interface BoardTask extends Task {
@@ -107,6 +113,7 @@ CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id),
+  parent_id TEXT REFERENCES sessions(id),
   pid INTEGER,
   status TEXT NOT NULL DEFAULT 'running',
   cwd TEXT NOT NULL,
@@ -130,6 +137,8 @@ export class Store {
     this.db.exec(SCHEMA);
     const cols = (this.db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[]).map((c) => c.name);
     if (!cols.includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    const sessionCols = (this.db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]).map((c) => c.name);
+    if (!sessionCols.includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
   }
 
   addProject(name: string, path: string): Project {
@@ -316,17 +325,28 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string): Session {
+  createSession(taskId: string, cwd: string, parentId: string | null = null): Session {
     this.get(taskId);
+    if (parentId) this.getSession(parentId);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, status, cwd, started_at) VALUES (?, ?, 'running', ?, ?)").run(id, taskId, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, status, cwd, started_at) VALUES (?, ?, ?, 'running', ?, ?)").run(id, taskId, parentId, cwd, now());
     return this.getSession(id);
+  }
+
+  agentGraph(): AgentGraph {
+    const nodes = this.db.prepare("SELECT * FROM sessions ORDER BY rowid").all() as unknown as Session[];
+    const edges = nodes.filter((s) => s.parent_id).map((s) => ({ from: s.parent_id as string, to: s.id }));
+    return { nodes, edges };
   }
 
   getSession(id: string): Session {
     const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined;
     if (!row) throw new StoreError(`session ${id} not found`);
     return row;
+  }
+
+  findSession(id: string): Session | null {
+    return (this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id) as Session | undefined) ?? null;
   }
 
   activeSessions(): Session[] {

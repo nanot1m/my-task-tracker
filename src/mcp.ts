@@ -85,7 +85,7 @@ const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
 const board = async (path: string) => {
   let r: Response;
   try {
-    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actor }) });
   } catch {
     return { isError: true, content: [{ type: "text" as const, text: `board server not reachable at ${serverUrl}; start it with tt-serve` }] };
   }
