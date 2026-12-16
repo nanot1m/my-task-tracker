@@ -122,6 +122,18 @@ describe("SessionManager", () => {
     expect(() => mgr.launch(t.id)).toThrow(StoreError);
   });
 
+  it("re-adopts live sessions on restart and notices when they end", async () => {
+    const { dir, store, mgr } = setup("sleep 5");
+    const t = store.create("human:a", { title: "x" });
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).pid !== null);
+    const again = new SessionManager(store, { logDir: join(dir, "logs"), worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2, claudeBin: "true", extraArgs: [] }, () => {});
+    expect(store.getSession(s.id).status).toBe("running");
+    expect(() => again.launch(store.create("human:a", { title: "y" }).id)).not.toThrow();
+    again.signal(s.id, "stop");
+    await until(() => store.getSession(s.id).status === "exited", 6000);
+  });
+
   it("marks orphaned sessions exited on startup", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
     const db = join(dir, "t.db");

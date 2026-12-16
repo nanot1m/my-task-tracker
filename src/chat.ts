@@ -14,8 +14,14 @@ export interface ChatConfig {
   actor: string;
 }
 
+export interface Attachment { name: string; type: string; data: string }
+
+const MAX_UPLOAD = 20 * 1024 * 1024;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const isText = (a: Attachment) => a.type.startsWith("text/") || /\.(md|txt|json|ya?ml|csv|ts|tsx|js|jsx|py|go|rs|java|kt|rb|sh|sql|html|css|toml|ini|log)$/i.test(a.name) || a.type === "application/json";
+
 export type ChatEvent =
-  | { type: "user"; text: string }
+  | { type: "user"; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: unknown }
   | { type: "done" }
@@ -61,21 +67,37 @@ export class ChatManager {
     writeFileSync(this.historyPath(), "");
   }
 
-  send(message: string, project?: string) {
+  send(message: string, project?: string, files: Attachment[] = []) {
     if (this.busy) throw new StoreError("chat is busy, wait for the current reply");
     const text = message.trim();
-    if (!text) throw new StoreError("message is required");
+    if (!text && files.length === 0) throw new StoreError("message is required");
+    const total = files.reduce((n, f) => n + f.data.length, 0);
+    if (total > MAX_UPLOAD * 1.4) throw new StoreError("attachments exceed 20 MB");
+    const blocks: Record<string, unknown>[] = [];
+    const saved: string[] = [];
+    for (const f of files) {
+      const name = f.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "file";
+      const path = join(this.uploadDir(), `${Date.now()}-${name}`);
+      writeFileSync(path, Buffer.from(f.data, "base64"));
+      saved.push(name);
+      if (IMAGE_TYPES.has(f.type)) blocks.push({ type: "image", source: { type: "base64", media_type: f.type, data: f.data } });
+      else if (isText(f)) blocks.push({ type: "text", text: `Attached file ${name}:\n\n${Buffer.from(f.data, "base64").toString("utf8").slice(0, 200_000)}` });
+      else blocks.push({ type: "text", text: `(The user attached ${name} of type ${f.type || "unknown"}; its contents cannot be shown here.)` });
+    }
     this.busy = true;
-    this.emit({ type: "user", text });
-    const prompt = project ? `(The user has project "${project}" selected on the board. Use it for new root tasks and status questions unless they say otherwise.)\n\n${text}` : text;
+    this.emit({ type: "user", text, files: saved.length ? saved : undefined });
+    const lead = project ? `(The user has project "${project}" selected on the board. Use it for new root tasks and status questions unless they say otherwise.)\n\n` : "";
+    blocks.push({ type: "text", text: lead + (text || "See the attached files.") });
     const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
     const args = [
-      "-p", prompt, "--output-format", "stream-json", "--verbose",
+      "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--tools", "", "--mcp-config", mcp, "--strict-mcp-config",
       "--permission-mode", "auto", "--append-system-prompt", SYSTEM,
       ...(this.started ? ["--resume", this.sessionId] : ["--session-id", this.sessionId]),
     ];
-    const child = spawn(this.cfg.claudeBin, args, { cwd: this.cfg.cwd, stdio: ["ignore", "pipe", "pipe"], env: process.env });
+    const child = spawn(this.cfg.claudeBin, args, { cwd: this.cfg.cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(JSON.stringify({ type: "user", message: { role: "user", content: blocks } }) + "\n");
     let buf = "";
     let stderr = "";
     let gotResult = false;
@@ -123,6 +145,7 @@ export class ChatManager {
     for (const l of this.listeners) l(e);
   }
 
+  private uploadDir() { const d = join(this.cfg.dir, "uploads"); mkdirSync(d, { recursive: true }); return d; }
   private historyPath() { return join(this.cfg.dir, `${this.sessionId}.jsonl`); }
   private metaPath() { return join(this.cfg.dir, "current.json"); }
   private readMeta(): { sessionId: string; started: boolean } {

@@ -105,14 +105,15 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && t.status !== "done" && t.status !== "cancelled" && (
-          <button className="primary" onClick={() => task(t.id, "launch")}>▶ Agent</button>
+          <button className="primary" onClick={() => task(t.id, "launch")}>▶ Run agent</button>
         )}
         {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
-        {t.status !== "done" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+        {t.status !== "done" && t.status !== "cancelled" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
         {t.status !== "done" && t.status !== "cancelled" && (
           <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
         )}
+        {(t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
     </div>
   );
@@ -121,6 +122,7 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
 export function App() {
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
   const [quick, setQuick] = useState("");
   const [connected, setConnected] = useState(false);
@@ -144,7 +146,7 @@ export function App() {
     es.onmessage = (e) => {
       setAll(JSON.parse(e.data));
       setConnected(true);
-      fetch("/api/projects").then((r) => r.json()).then(setProjects);
+      fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
     };
     es.onerror = () => setConnected(false);
     return () => es.close();
@@ -178,14 +180,16 @@ export function App() {
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
       </header>
       <div className="layout">
-      <Sidebar projects={projects} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
+      <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
       <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           return (
-            <section key={col.status} className="column">
-              <h2>{col.title} <span className="count">{items.length}</span></h2>
-              {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} />)}
+            <section key={col.status} className={`column ${col.status}`}>
+              <h2>{col.title}<span className="count">{items.length}</span></h2>
+              <div className="cards">
+                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} />)}
+              </div>
             </section>
           );
         })}

@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface Project { id: string; name: string; path: string }
 
 interface Props {
   projects: Project[];
+  loaded: boolean;
   active: string;
   counts: Map<string, { open: number; running: number }>;
   onSelect: (id: string) => void;
@@ -12,11 +13,12 @@ interface Props {
 
 const short = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
-export function Sidebar({ projects, active, counts, onSelect, onCreated }: Props) {
-  const [adding, setAdding] = useState(projects.length === 0);
+export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated }: Props) {
+  const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
+  useEffect(() => { if (loaded && projects.length === 0) setAdding(true); }, [loaded, projects.length]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

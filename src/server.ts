@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { Store, StoreError, STATUSES, type Status } from "./store.js";
 import { SessionManager } from "./sessions.js";
-import { ChatManager, type ChatEvent } from "./chat.js";
+import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
@@ -51,9 +51,15 @@ const json = (res: ServerResponse, status: number, body: unknown) => {
   res.end(JSON.stringify(body));
 };
 
-const readBody = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
-  let raw = "";
-  for await (const chunk of req) raw += chunk;
+const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<string, unknown>> => {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > limit) throw new StoreError("request body too large");
+    chunks.push(chunk);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
   return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
 };
 
@@ -100,8 +106,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   if (path === "/api/chat" && req.method === "GET") return json(res, 200, chat.history());
   if (path === "/api/chat" && req.method === "POST") {
-    const body = await readBody(req);
-    chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined);
+    const body = await readBody(req, 30 << 20);
+    const files = Array.isArray(body.files)
+      ? (body.files as Attachment[]).filter((f) => f && typeof f.name === "string" && typeof f.data === "string").map((f) => ({ name: f.name, type: String(f.type ?? ""), data: f.data }))
+      : [];
+    chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined, files);
     return json(res, 202, { ok: true });
   }
   if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }

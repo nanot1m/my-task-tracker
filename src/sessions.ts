@@ -41,6 +41,24 @@ export class SessionManager {
     mkdirSync(cfg.logDir, { recursive: true });
     for (const s of store.activeSessions()) {
       if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null);
+      else this.adopted.add(s.id);
+    }
+    if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
+  }
+
+  private adopted = new Set<string>();
+
+  private pollAdopted() {
+    for (const id of this.adopted) {
+      const s = this.store.getSession(id);
+      if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
+      this.adopted.delete(id);
+      if (s.status !== "exited") {
+        this.store.setSessionStatus(id, "exited", null);
+        const t = this.store.get(s.task_id);
+        if (t.assignee === `agent:${id}` && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        this.onChange();
+      }
     }
   }
 
