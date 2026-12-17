@@ -4,6 +4,7 @@ import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
+import { ThemeToggle } from "./theme";
 
 type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -405,6 +406,7 @@ export function App() {
         <span className="stat">{running} agent{running === 1 ? "" : "s"} running{byAgent.length > 1 && ` (${byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ")})`}</span>
         {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
+        <ThemeToggle />
         <button className={`quiet toggle ${layout.hidden.detail ? "" : "on"}`} onClick={() => layout.toggle("detail")} title="Toggle task details (⌘I)" aria-pressed={!layout.hidden.detail} disabled={!selected}>▯</button>
         <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
       </header>
