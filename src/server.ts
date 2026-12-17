@@ -36,6 +36,7 @@ const sessions = new SessionManager(store, {
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
   codexBin: process.env.TT_CODEX_BIN ?? "codex",
   codexArgs: process.env.TT_CODEX_ARGS?.split(" ").filter(Boolean) ?? [],
+  codexModel: process.env.TT_CODEX_MODEL ?? null,
 }, () => broadcast());
 const chat = new ChatManager({
   dir: join(homedir(), ".my-task-tracker", "chat"),
@@ -108,6 +109,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && am) {
     const body = await readBody(req);
     return json(res, 200, store.setAutoMerge(store.resolveProject(decodeURIComponent(am[1]!)).id, body.enabled === true));
+  }
+  const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
+  if (req.method === "POST" && cmm) {
+    const body = await readBody(req);
+    return json(res, 200, store.setCodexModel(store.resolveProject(decodeURIComponent(cmm[1]!)).id, typeof body.model === "string" ? body.model : null));
   }
   const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
   if (req.method === "GET" && gm) return json(res, 200, await gitInfo(store.getProject(gm[1]!).path));

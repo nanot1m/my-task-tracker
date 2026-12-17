@@ -26,7 +26,7 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
   let changes = 0;
   const mgr = new SessionManager(store, {
     worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
-    claudeBin: fakeClaude(dir, body), extraArgs: [], codexBin: fakeClaude(dir, body).replace(/claude$/, "codex"), codexArgs: [], ...opts,
+    claudeBin: fakeClaude(dir, body), extraArgs: [], codexBin: fakeClaude(dir, body, "codex"), codexArgs: [], ...opts,
   }, () => changes++);
   return { dir, store, mgr, changes: () => changes };
 };
@@ -56,6 +56,29 @@ describe("SessionManager", () => {
     expect(out).toContain("--strict-mcp-config");
     expect(out).toContain(`"TT_ACTOR":"agent:${s.id}"`);
     expect(out).toContain(`claim_task for ${t.id}`);
+  });
+
+  it("passes the project codex model only when configured", async () => {
+    const { dir, store, mgr } = setup("true");
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${argsFile}`, "codex");
+    const p = store.addProject("p", tmpdir());
+    const t = store.create("human:a", { title: "x", project: p.id });
+    const s = mgr.launch(t.id, { agent: "codex" });
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(readFileSync(argsFile, "utf8")).not.toContain("-m\n");
+    store.setCodexModel(p.id, "gpt-5.1-codex");
+    const s2 = mgr.launch(t.id, { agent: "codex" });
+    await until(() => store.getSession(s2.id).status === "exited");
+    expect(readFileSync(argsFile, "utf8")).toContain("-m\ngpt-5.1-codex\n");
+  });
+
+  it("posts the last error line when a session fails right after launch", async () => {
+    const { store, mgr } = setup(`echo 'some noise' >&2; echo '{"type":"turn.failed","error":{"message":"The gpt-5.5 model is not supported"}}'; exit 1`);
+    const t = store.create("human:a", { title: "x" });
+    const s = mgr.launch(t.id, { agent: "codex" });
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.get(t.id).last_update).toBe("Codex failed to start (exit 1): The gpt-5.5 model is not supported");
   });
 
   it("links a session to the agent session that launched it", async () => {

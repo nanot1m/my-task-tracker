@@ -373,6 +373,14 @@ export function App() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const setCodexModel = async (p: Project, model: string) => {
+    if ((model.trim() || null) === p.codex_model) return;
+    const r = await fetch(`/api/projects/${p.id}/codex-model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const quickAdd = async () => {
     const title = quick.trim();
     if (!title) return;
@@ -421,6 +429,11 @@ export function App() {
         {active && (
           <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
             <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
+          </label>
+        )}
+        {active && (
+          <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
+            Codex model <input className="codex-model" key={active.id} defaultValue={active.codex_model ?? ""} placeholder="default" onBlur={(e) => setCodexModel(active, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
           </label>
         )}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
