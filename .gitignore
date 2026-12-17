@@ -6,3 +6,5 @@ dist
 *.db-shm
 web/dist
 .claude/settings.local.json
+
+web/.vite/
