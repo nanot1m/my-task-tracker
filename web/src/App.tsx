@@ -426,12 +426,15 @@ export function App() {
     setQuick("");
   };
 
+  const loadProjects = () => fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
+
   useEffect(() => {
+    loadProjects();
     const es = new EventSource("/api/stream");
     es.onmessage = (e) => {
       setAll(JSON.parse(e.data));
       setConnected(true);
-      fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
+      loadProjects();
     };
     es.onerror = () => setConnected(false);
     return () => es.close();
