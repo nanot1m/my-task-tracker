@@ -11,6 +11,7 @@ import { defaultActor, defaultDbPath } from "./config.js";
 import { GIT_ACTIONS, gitAction, gitInfo, type GitAction } from "./git.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
+import { summarizeCanvas } from "./canvas.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -148,9 +149,10 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
     }));
   }
-  const cm = /^\/api\/projects\/([^/]+)\/canvas$/.exec(path);
+  const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary)?$/.exec(path);
   if (cm) {
     const project = store.resolveProject(decodeURIComponent(cm[1] ?? ""));
+    if (req.method === "GET" && cm[2]) { const c = store.getCanvas(project.id); return json(res, 200, { project_id: c.project_id, updated_at: c.updated_at, summary: summarizeCanvas(c.document) }); }
     if (req.method === "GET") return json(res, 200, store.getCanvas(project.id));
     if (req.method === "PUT") return json(res, 200, store.putCanvas(project.id, await readBody(req, 30 << 20)));
     return json(res, 405, { error: "method not allowed" });

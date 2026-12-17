@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { readSessionLog } from "./log.js";
+import { elementsOf, summarizeCanvas } from "./canvas.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -85,6 +86,14 @@ server.registerTool("ask_poll", {
   description: "Block the task on a poll: a question with 2 or more options for humans to vote on. Set multi=true to allow several choices. The chosen option(s) come back as a message when a human closes the poll, so stop and wait after calling this.",
   inputSchema: { id: z.string(), question: z.string(), options: z.array(z.string()).min(2), multi: z.boolean().optional() },
 }, ({ id, question, options, multi }) => run(() => store.createPoll(actor, id, question, options, multi ?? false)));
+
+server.registerTool("read_canvas", {
+  description: "Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.",
+  inputSchema: { project: z.string(), raw: z.boolean().optional() },
+}, ({ project, raw }) => run(() => {
+  const canvas = store.getCanvas(store.resolveProject(project).id);
+  return { project_id: canvas.project_id, updated_at: canvas.updated_at, summary: summarizeCanvas(canvas.document), ...(raw ? { elements: elementsOf(canvas.document) } : {}) };
+}));
 
 const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
 const board = async (path: string, payload: object = {}) => {

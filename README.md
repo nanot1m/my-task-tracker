@@ -71,7 +71,7 @@ Actor defaults to `human:$USER`. Override with `--as` or `TT_ACTOR`. Agents use 
 
 ## MCP
 
-`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running).
+`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `read_canvas`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running). `read_canvas(project, raw?)` returns a summary of the project's Excalidraw canvas (texts, labelled shapes, arrows as from/to, frames, groups); `raw=true` adds the element list. Same data over HTTP at `GET /api/projects/:ref/canvas/summary`. No PNG export: Excalidraw's `exportToBlob`/`exportToSvg` need a browser DOM and fonts, which would mean bundling jsdom or a headless browser into the server for little gain over the summary.
 
 To use from another project:
 
