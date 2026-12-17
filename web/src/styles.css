@@ -577,3 +577,27 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .toolbar > .input { height: var(--control-h); min-width: 0; max-width: 100%; }
 #board-search { flex: 1 1 180px; }
 .task-group { margin: var(--sp-1) 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
+
+.agent-tabs { display: flex; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.agent-tabs [aria-pressed=true] { background: var(--text); color: var(--surface); }
+.agent-group { margin: 0 8px 16px; }
+.agent-group h2 { font-size: var(--fs-lg); }
+.agent-group article {
+  display: grid; grid-template-columns: 152px minmax(0, 1fr) auto auto;
+  align-items: center; gap: 16px; padding: 12px;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-sm);
+}
+.agent-group strong { color: var(--text); font-size: var(--fs-base); }
+.agent-inspector { width: min(760px, 94vw); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow-wrap: anywhere; }
+.agent-inspector::backdrop { background: #0006; }
+.agent-inspector form { float: right; margin-left: 12px; }
+.agent-inspector .log { max-height: 50vh; }
+.graph > svg { flex: none; }
+.graph .node { cursor: pointer; }
+.graph .node:hover > rect:first-of-type { stroke-width: 2; }
+@media (max-width: 760px) {
+  .agent-group article { grid-template-columns: 1fr auto; gap: 8px; }
+  .agent-group article > div:nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
+  .agent-group time { grid-row: 3; grid-column: 1 / -1; }
+}

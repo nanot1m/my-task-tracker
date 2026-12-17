@@ -12,13 +12,26 @@ export function activity(t: Task, now: number) {
   return null;
 }
 
-export function needsAttention(t: Task) {
-  if (t.status === "done" || t.status === "cancelled") return false;
+export function attentionReason(t: Task) {
+  if (t.status === "done" || t.status === "cancelled") return null;
   const s = t.session;
-  if (t.status === "blocked" || t.status === "in_review" || t.question || t.poll?.status === "open" ||
-      s?.status === "paused" || (s?.status === "exited" && s.exit_code !== 0) ||
-      t.merge?.outcome === "failed") return true;
-  return t.artifacts.some(({ pr }) => pr?.state === "open" &&
-    (pr.checks.state === "failing" || pr.review === "review_required" ||
-     pr.review === "changes_requested" || pr.mergeability === "conflicts"));
+  if (t.question) return "Question";
+  if (t.poll?.status === "open") return "Open poll";
+  if (s?.status === "paused") return "Paused";
+  if (s?.status === "exited" && s.exit_code !== 0) return s.exit_code === null ? "Interrupted" : "Failed";
+  if (t.merge?.outcome === "failed") return "Merge failed";
+  for (const { pr } of t.artifacts) {
+    if (pr?.state !== "open") continue;
+    if (pr.checks.state === "failing") return "Checks failing";
+    if (pr.mergeability === "conflicts") return "Merge conflicts";
+    if (pr.review === "changes_requested") return "Changes requested";
+    if (pr.review === "review_required") return "Review required";
+  }
+  if (t.status === "blocked") return "Blocked";
+  if (t.status === "in_review") return "In review";
+  return null;
+}
+
+export function needsAttention(t: Task) {
+  return attentionReason(t) !== null;
 }
