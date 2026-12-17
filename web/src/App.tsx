@@ -823,7 +823,6 @@ export function App() {
   const parents = new Map(all.map((t) => [t.id, t]));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
-  const modelProject = active ?? (projects.length === 1 ? projects[0] : undefined);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
   const matches = filterTasks(scoped, query, statusFilter, assignment);
   const flagged = matches.filter(needsAttention);
@@ -908,8 +907,6 @@ export function App() {
               setHideEmpty(false);
               setCollapsed([]);
             }}>Reset view</button>}
-          {modelProject && <ModelPicker key={`model-picker:${modelProject.id}`} project={modelProject} models={models} save={setCodexModel} />}
-
         </div>
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
