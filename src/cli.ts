@@ -133,4 +133,19 @@ program.command("inbox").description("open questions from agents")
       out(opts, qs, () => qs.map((q) => `${q.task_id}  ${q.actor}  ${q.body}`).join("\n") || "inbox empty");
     })());
 
-program.parse();
+program.command("launch <id>").description("start an agent via the board server")
+  .option("--agent <agent>", "claude or codex", "claude")
+  .option("--model <model>", "model ID")
+  .action(async (id, { agent, model }) => {
+    const opts = program.opts<Opts>();
+    const server = process.env.TT_SERVER_URL ?? "http://localhost:4747";
+    const response = await fetch(`${server}/api/tasks/${encodeURIComponent(id)}/launch`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ actor: opts.as, agent, model }),
+    });
+    if (!response.ok) program.error(await response.text());
+    const session = await response.json();
+    out(opts, session, () => `Started ${session.agent} session ${session.id}`);
+  });
+
+await program.parseAsync();

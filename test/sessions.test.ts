@@ -71,6 +71,21 @@ describe("SessionManager", () => {
     const s2 = mgr.launch(t.id, { agent: "codex" });
     await until(() => store.getSession(s2.id).status === "exited");
     expect(readFileSync(argsFile, "utf8")).toContain("-m\ngpt-5.1-codex\n");
+    const override = mgr.launch(t.id, { agent: "codex", model: "gpt-5.5" });
+    await until(() => store.getSession(override.id).status === "exited");
+    expect(readFileSync(argsFile, "utf8")).toContain("-m\ngpt-5.5\n");
+    expect(store.getSession(override.id).model).toBe("gpt-5.5");
+  });
+
+  it("passes an explicit Claude model and rejects invalid IDs before spawning", async () => {
+    const { dir, store, mgr } = setup("true");
+    const file = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${file}`);
+    const t = store.create("human:a", { title: "x" });
+    expect(() => mgr.launch(t.id, { model: "--bad" })).toThrow("invalid model");
+    const session = mgr.launch(t.id, { model: "claude-opus-5-5" });
+    await until(() => store.getSession(session.id).status === "exited");
+    expect(readFileSync(file, "utf8")).toContain("--model\nclaude-opus-5-5\n");
   });
 
   it("posts the last error line when a session fails right after launch", async () => {
