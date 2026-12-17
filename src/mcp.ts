@@ -81,6 +81,11 @@ server.registerTool("ask_human", {
   inputSchema: { id: z.string(), question: z.string() },
 }, ({ id, question }) => run(() => store.needsHuman(actor, id, question)));
 
+server.registerTool("ask_poll", {
+  description: "Block the task on a poll: a question with 2 or more options for humans to vote on. Set multi=true to allow several choices. The chosen option(s) come back as a message when a human closes the poll, so stop and wait after calling this.",
+  inputSchema: { id: z.string(), question: z.string(), options: z.array(z.string()).min(2), multi: z.boolean().optional() },
+}, ({ id, question, options, multi }) => run(() => store.createPoll(actor, id, question, options, multi ?? false)));
+
 const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
 const board = async (path: string, payload: object = {}) => {
   let r: Response;

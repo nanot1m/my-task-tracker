@@ -20,13 +20,24 @@ interface Task {
   updated_at: string;
   artifacts: { label: string | null; url: string }[];
   question: string | null;
+  poll: Poll | null;
   session: { id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
   waiting: boolean;
 }
 type Agent = "claude" | "codex";
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
-interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string }
+interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+interface Poll {
+  id: string;
+  task_id: string;
+  question: string;
+  options: string[];
+  multi: boolean;
+  status: "open" | "closed";
+  votes: { voter: string; option: number }[];
+  result: string | null;
+}
 const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
 
 const DROPPABLE: Status[] = ["todo", "in_progress", "in_review", "done"];
@@ -116,7 +127,9 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
       <div className="task-chat-log">
         {items === null ? <div className="hint">Loading…</div>
           : items.length === 0 ? <div className="hint">No agent has worked on this task yet. A message here starts one.</div>
-          : items.map((it, i) => <div key={i} className={`tc ${it.role}`}>{it.role === "tool" ? "⚙ " : ""}{it.text}</div>)}
+          : items.map((it, i) => it.poll
+            ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
+            : <div key={i} className={`tc ${it.role}`}>{it.role === "tool" ? "⚙ " : ""}{it.text}</div>)}
         <div ref={bottom} />
       </div>
       <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
@@ -173,8 +186,50 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
   );
 }
 
+function PollView({ poll: initial }: { poll: Poll }) {
+  const [poll, setPoll] = useState(initial);
+  useEffect(() => setPoll(initial), [initial]);
+  const [me, setMe] = useState<number[]>([]);
+  const open = poll.status === "open";
+  const counts = poll.options.map((_, i) => poll.votes.filter((v) => v.option === i).length);
+  const total = poll.votes.length;
+  const voters = new Set(poll.votes.map((v) => v.voter)).size;
+  const act = async (path: string, body: object) => {
+    const r = await fetch(`/api/polls/${poll.id}/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const d = (await r.json().catch(() => ({}))) as { error?: string; poll?: Poll } & Partial<Poll>;
+    if (!r.ok) return alert(d.error ?? r.statusText);
+    setPoll(d.poll ?? (d as Poll));
+  };
+  const pick = (i: number) => {
+    const next = poll.multi ? (me.includes(i) ? me.filter((x) => x !== i) : [...me, i]) : [i];
+    setMe(next);
+    act("vote", { options: next });
+  };
+  return (
+    <div className={`poll ${poll.status}`}>
+      <div className="q">📊 {poll.question}{poll.multi && open && <span className="hint-inline"> · choose any</span>}</div>
+      {poll.options.map((o, i) => (
+        <button
+          key={i} type="button" disabled={!open}
+          className={`opt ${me.includes(i) ? "mine" : ""} ${!open && poll.result?.split(", ").includes(o) ? "won" : ""}`}
+          onClick={() => pick(i)}
+        >
+          <span className="bar" style={{ width: total ? `${(counts[i]! / total) * 100}%` : 0 }} />
+          <span className="label">{o}</span>
+          <span className="count">{counts[i]}</span>
+        </button>
+      ))}
+      <div className="poll-foot">
+        <span>{open ? `${voters} voted` : `Closed · ${poll.result}`}</span>
+        {open && <button type="button" className="quiet" disabled={!total} onClick={() => act("close", {})}>Send result to agent</button>}
+      </div>
+    </div>
+  );
+}
+
 function Question({ t }: { t: Task }) {
   const [answer, setAnswer] = useState("");
+  if (t.poll) return <PollView poll={t.poll} />;
   if (!t.question) return null;
   return (
     <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { task(t.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>

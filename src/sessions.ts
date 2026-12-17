@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Store, StoreError, type Agent, type Event, type Project, type Session, type Task } from "./store.js";
+import { Store, StoreError, type Agent, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -33,7 +33,7 @@ ${branch
 - node_modules is linked from the main checkout; do not run installs unless a dependency is genuinely missing.`
   : "- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link."}
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
-- If you need a decision only a human can make, call ask_human and stop. Do not guess.
+- If you need a decision only a human can make, call ask_human and stop. Do not guess. When the choice is between a few concrete options, call ask_poll instead so humans can vote.
 - When finished, call post_update with a one-line summary. Call set_status done only if no pull request was needed.`;
 
 const resumePrompt = (task: Task, actor: string, text: string, fresh: boolean) => `${fresh ? prompt(task, actor, `task/${task.id}`, true) + "\n\n" : ""}A human on the team sent you a message about task ${task.id}${fresh ? "" : ` (you are ${actor}, continuing in the same worktree and branch)`}:
@@ -44,7 +44,7 @@ Do what it asks: for example resolve merge conflicts, address review comments, o
 
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 
-export interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string }
+export interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
 const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
@@ -98,6 +98,12 @@ export class SessionManager {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}; reopen it first`);
     this.store.message(from, taskId, text);
+    return this.deliver(taskId, text);
+  }
+
+  // Hands text to the task's agent without logging it; the caller has already recorded the event.
+  deliver(taskId: string, text: string): { session: Session | null; queued: boolean } {
+    const task = this.store.get(taskId);
     const last = this.store.sessionsForTask(taskId).at(-1);
     if (last && last.status !== "exited") {
       this.pending.set(taskId, [...(this.pending.get(taskId) ?? []), text]);
@@ -249,14 +255,17 @@ export class SessionManager {
   }
 
   conversation(taskId: string): ConversationItem[] {
-    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human");
+    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll");
     const sessions = this.store.sessionsForTask(taskId);
     const items: ConversationItem[] = [];
     let ei = 0;
     const flush = (until: string | null) => {
       while (ei < events.length && (until === null || events[ei]!.created_at <= until)) {
         const e = events[ei++]!;
-        items.push({ role: e.kind === "needs_human" ? "agent" : "user", text: e.body, at: e.created_at, actor: e.actor });
+        if (e.kind === "poll") {
+          const poll = this.store.getPoll(e.body.slice(0, e.body.indexOf(" ")));
+          items.push({ role: "agent", text: poll.question, at: e.created_at, actor: e.actor, poll });
+        } else items.push({ role: e.kind === "needs_human" ? "agent" : "user", text: e.body, at: e.created_at, actor: e.actor });
       }
     };
     for (const s of sessions) {

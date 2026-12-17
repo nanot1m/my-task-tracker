@@ -135,6 +135,19 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const qm = /^\/api\/chat\/queue\/([^/]+)$/.exec(path);
   if (qm && req.method === "DELETE") { chat.remove(qm[1] ?? ""); return json(res, 200, { ok: true }); }
   if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
+  const pm = /^\/api\/polls\/([^/]+)\/(vote|close)$/.exec(path);
+  if (pm && req.method === "POST") {
+    const [, pid = "", action] = pm;
+    const body = await readBody(req);
+    const by = typeof body.actor === "string" && body.actor ? body.actor : actor;
+    if (action === "vote") {
+      const options = Array.isArray(body.options) ? body.options.map(Number) : [Number(body.option)];
+      return json(res, 200, store.vote(by, pid, options));
+    }
+    const poll = store.closePoll(by, pid);
+    const delivery = sessions.deliver(poll.task_id, `The team answered your poll "${poll.question}": ${poll.result}`);
+    return json(res, 200, { poll, ...delivery });
+  }
   if (req.method === "POST" && path === "/api/sessions/stop-all") return json(res, 200, { stopped: sessions.stopAll() });
   const sm = /^\/api\/sessions\/([^/]+)\/(\w+)$/.exec(path);
   if (sm) {
@@ -151,6 +164,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const [, id = "", action] = m;
   if (req.method === "GET" && !action) return json(res, 200, { ...store.get(id), events: store.events(id) });
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
+  if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -164,6 +178,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
+    case "poll": {
+      const by = typeof body.actor === "string" && body.actor ? body.actor : actor;
+      const options = Array.isArray(body.options) ? body.options.map(String) : [];
+      return json(res, 200, store.createPoll(by, id, String(body.question ?? ""), options, body.multi === true));
+    }
     case "launch": {
       const by = typeof body.actor === "string" && body.actor.startsWith("agent:") ? body.actor.slice("agent:".length) : null;
       const parent = by && store.findSession(by) ? by : null;
