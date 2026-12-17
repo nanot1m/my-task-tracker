@@ -1,35 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export type Panel = "sidebar" | "chat" | "detail";
-const PANELS: Panel[] = ["sidebar", "chat", "detail"];
-interface Layout { sidebar: number; chat: number; detail: number; hidden: Record<Panel, boolean> }
+export type Panel = "sidebar" | "right";
+type Tab = "chat" | "detail";
+interface Layout {
+  sidebar: number;
+  right: number;
+  sidebarOpen: boolean;
+  open: boolean;
+  tab: Tab;
+  pinned: boolean;
+  selectedId: string | null;
+}
 
 const KEY = "tt.layout";
 const BOARD_MIN = 320;
-const LIMITS: Record<Panel, { min: number; max: number; def: number }> = {
-  sidebar: { min: 160, max: 480, def: 232 },
-  chat: { min: 280, max: 720, def: 360 },
-  detail: { min: 320, max: 800, def: 420 },
+const LIMITS = {
+  sidebar: { min: 160, max: 480, def: 200 },
+  right: { min: 320, max: 800, def: 420 },
 };
-const DEFAULT: Layout = { sidebar: LIMITS.sidebar.def, chat: LIMITS.chat.def, detail: LIMITS.detail.def, hidden: { sidebar: false, chat: false, detail: false } };
-
-// Side panels overlay the board instead of squeezing it below this width.
-const isOverlay = (winW: number) => winW < BOARD_MIN + LIMITS.sidebar.min + LIMITS.chat.min;
-
+const isOverlay = (width: number) => width < BOARD_MIN + LIMITS.sidebar.min + LIMITS.right.min;
 const clamp = (p: Panel, w: number) => Math.round(Math.min(LIMITS[p].max, Math.max(LIMITS[p].min, w)));
 
-const load = (): Layout => {
-  try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Layout> | null;
-    if (!s) return isOverlay(window.innerWidth) ? { ...DEFAULT, hidden: { sidebar: true, chat: true, detail: false } } : DEFAULT;
-    return {
-      sidebar: clamp("sidebar", Number(s.sidebar) || DEFAULT.sidebar),
-      chat: clamp("chat", Number(s.chat) || DEFAULT.chat),
-      detail: clamp("detail", Number(s.detail) || DEFAULT.detail),
-      hidden: { sidebar: !!s.hidden?.sidebar, chat: !!s.hidden?.chat, detail: !!s.hidden?.detail },
-    };
-  } catch { return DEFAULT; }
-};
+function load(): Layout {
+  let s: Partial<Layout> & { chat?: number; hidden?: { sidebar?: boolean; chat?: boolean } } = {};
+  try { s = JSON.parse(localStorage.getItem(KEY) ?? "null") ?? {}; } catch { /* use defaults */ }
+  const wide = !isOverlay(window.innerWidth);
+  return {
+    sidebar: clamp("sidebar", Number(s.sidebar) || LIMITS.sidebar.def),
+    right: clamp("right", Number(s.right ?? s.chat) || LIMITS.right.def),
+    sidebarOpen: s.sidebarOpen ?? (s.hidden ? !s.hidden.sidebar : wide),
+    open: s.open ?? (s.hidden ? !s.hidden.chat : wide),
+    tab: s.tab === "detail" ? "detail" : "chat",
+    pinned: !!s.pinned,
+    selectedId: s.selectedId ?? null,
+  };
+}
 
 const useWindowWidth = () => {
   const [w, setW] = useState(window.innerWidth);
@@ -41,13 +46,30 @@ const useWindowWidth = () => {
   return w;
 };
 
-// `shown` lets a panel that is not hidden still be absent (e.g. detail with no task selected).
-export function useLayout(shown: Partial<Record<Panel, boolean>> = {}) {
+export function useLayout() {
   const [layout, setLayout] = useState<Layout>(load);
   const winW = useWindowWidth();
+  const overlay = isOverlay(winW);
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(layout)); }, [layout]);
 
-  const toggle = useCallback((p: Panel) => setLayout((l) => ({ ...l, hidden: { ...l.hidden, [p]: !l.hidden[p] } })), []);
+  const show = useCallback((tab: Tab, id?: string, toggle = false) => {
+    setLayout(l => ({
+      ...l, tab, selectedId: id ?? l.selectedId,
+      open: !(toggle && l.open && (l.tab === tab || l.pinned)),
+      sidebarOpen: !overlay && l.sidebarOpen,
+    }));
+  }, [overlay]);
+  const toggleSidebar = useCallback(() => setLayout(l => ({
+    ...l, sidebarOpen: !l.sidebarOpen || (overlay && l.open), open: !overlay && l.open,
+  })), [overlay]);
+  const dismiss = () => setLayout(l => ({ ...l, sidebarOpen: false, open: false }));
+  const closeTask = useCallback(() => setLayout(l => ({
+    ...l, selectedId: null, tab: "chat", pinned: false, open: l.pinned || !overlay,
+  })), [overlay]);
+  const selectTab = (tab: Tab) => setLayout(l => ({ ...l, tab, pinned: false }));
+  const pin = () => setLayout(l => ({ ...l, pinned: !l.pinned }));
+  // A desktop layout restored on mobile can have both drawers open.
+  const sidebarOpen = layout.sidebarOpen && !(overlay && layout.open);
   const resize = useCallback((p: Panel, w: number) => setLayout((l) => ({ ...l, [p]: clamp(p, w) })), []);
   const reset = useCallback((p: Panel) => resize(p, LIMITS[p].def), [resize]);
 
@@ -55,33 +77,18 @@ export function useLayout(shown: Partial<Record<Panel, boolean>> = {}) {
     const on = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
       const k = e.key.toLowerCase();
-      if (k === "b") { e.preventDefault(); toggle("sidebar"); }
-      else if (k === "j") { e.preventDefault(); toggle("chat"); }
-      else if (k === "i") { e.preventDefault(); toggle("detail"); }
+      if (k === "b") { e.preventDefault(); toggleSidebar(); }
+      else if (k === "j") { e.preventDefault(); show("chat", undefined, true); }
+      else if (k === "i") { e.preventDefault(); show("detail", undefined, true); }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [toggle]);
+  }, [toggleSidebar, show]);
 
-  const overlay = isOverlay(winW);
-  const visible = (p: Panel) => !layout.hidden[p] && shown[p] !== false;
-  const widths = { sidebar: layout.sidebar, chat: layout.chat, detail: layout.detail };
-  if (!overlay) {
-    // Shrink panels (detail, then chat, then sidebar) so the board keeps BOARD_MIN; drop below a panel's min only if it is shown alone.
-    let spare = winW - BOARD_MIN - PANELS.reduce((n, p) => n + (visible(p) ? widths[p] : 0), 0);
-    for (const p of ["detail", "chat", "sidebar"] as Panel[]) {
-      if (spare >= 0 || !visible(p)) continue;
-      const next = Math.max(LIMITS[p].min, widths[p] + spare);
-      spare += next - widths[p];
-      widths[p] = next;
-    }
-  } else {
-    widths.sidebar = Math.min(widths.sidebar, winW - 48);
-    widths.chat = Math.min(widths.chat, winW - 48);
-    widths.detail = Math.min(widths.detail, winW - 48);
-  }
-
-  return { hidden: layout.hidden, widths, overlay, toggle, resize, reset };
+  const available = overlay ? winW - 48 : winW - BOARD_MIN;
+  const sidebar = Math.min(layout.sidebar, available - (!overlay && layout.open ? LIMITS.right.min : 0));
+  const right = Math.min(layout.right, available - (sidebarOpen && !overlay ? sidebar : 0));
+  return { ...layout, sidebarOpen, widths: { sidebar, right }, overlay, show, selectTab, toggleSidebar, dismiss, closeTask, pin, resize, reset };
 }
 
 export function Divider({ panel, width, side, onResize, onReset }: {
