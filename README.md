@@ -24,7 +24,7 @@ tt create "Add dark mode" -P my-task-tracker
 
 Moving a card to **In progress** (or setting `in_progress` via CLI/API/MCP) with no human assignee starts an agent on it; nothing in Todo is ever picked up on its own. When the concurrency caps are full the card shows "waiting for slot" and launches once a session ends. Dragging it back to Todo cancels the pending launch.
 
-Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`codex` on PATH, or `TT_CODEX_BIN`; extra flags via `TT_CODEX_ARGS`). When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
+Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`codex` on PATH, or `TT_CODEX_BIN`; extra flags via `TT_CODEX_ARGS`). No model is forced: set one per project in the board header ("Codex model") or globally with `TT_CODEX_MODEL`; otherwise the Codex CLI default applies. A session that exits non-zero within 15 seconds posts its last error line to the task card. When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
 
 ## Develop
 

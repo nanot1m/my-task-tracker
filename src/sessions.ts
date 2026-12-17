@@ -16,6 +16,7 @@ export interface SessionConfig {
   extraArgs: string[];
   codexBin: string;
   codexArgs: string[];
+  codexModel?: string | null;
 }
 
 const prompt = (task: Task, actor: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is ${actor}.
@@ -45,6 +46,8 @@ Do what it asks: for example resolve merge conflicts, address review comments, o
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 
 export interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+
+const EARLY_EXIT_MS = 15_000;
 
 const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
@@ -228,24 +231,36 @@ export class SessionManager {
       ? prompt(task, session.actor, o.branch, o.resumed)
       : resumePrompt(task, session.actor, o.text, !canResume);
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
-    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume);
+    const project = task.project_id ? this.store.getProject(task.project_id) : null;
+    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, project?.codex_model || this.cfg.codexModel || null);
+    const startedAt = Date.now();
     const log = createWriteStream(this.logPath(session.id), { flags: "a" });
     const child = spawn(bin, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
     child.stdout?.pipe(log, { end: false });
     child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
-    child.on("error", (e) => log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n"));
-    child.on("exit", (code) => {
+    let done = false;
+    const finish = (code: number | null) => {
+      if (done) return;
+      done = true;
       log.end();
       this.procs.delete(session.id);
       this.store.setSessionStatus(session.id, "exited", code);
       const t = this.store.get(task.id);
-      if (t.assignee === session.actor && t.status === "in_progress") {
+      if (code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS) {
+        const err = readSessionLog(session.id).lines.findLast((l) => l.kind === "stderr")?.text.split("\n").filter(Boolean).at(-1);
+        this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
+      } else if (t.assignee === session.actor && t.status === "in_progress") {
         this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
       }
       this.releaseWorktree(session);
       this.onChange();
       this.flushPending(task.id);
+    };
+    child.on("error", (e) => {
+      log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n");
+      if (!child.pid) finish(1);
     });
+    child.on("exit", finish);
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
     const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
@@ -282,7 +297,7 @@ export class SessionManager {
     return items;
   }
 
-  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean): [string, string[]] {
+  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, codexModel: string | null): [string, string[]] {
     const mcp = mcpCommand();
     if (agent === "codex") {
       return [this.cfg.codexBin, [
@@ -290,6 +305,7 @@ export class SessionManager {
         "-c", `mcp_servers.tasks.command=${JSON.stringify(mcp.command)}`,
         "-c", `mcp_servers.tasks.args=${JSON.stringify(mcp.args)}`,
         "-c", `mcp_servers.tasks.env=${toml(env)}`,
+        ...(codexModel ? ["-m", codexModel] : []),
         ...this.cfg.codexArgs,
         task,
       ]];

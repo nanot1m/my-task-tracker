@@ -16,6 +16,7 @@ export interface Project {
   name: string;
   path: string;
   auto_merge: boolean;
+  codex_model: string | null;
   created_at: string;
 }
 
@@ -198,6 +199,7 @@ export class Store {
     this.db.exec(SCHEMA);
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
+    if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
@@ -234,6 +236,12 @@ export class Store {
   setAutoMerge(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET auto_merge = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setCodexModel(id: string, model: string | null): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET codex_model = ? WHERE id = ?").run(model?.trim() || null, id);
     return this.getProject(id);
   }
 
