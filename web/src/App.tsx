@@ -41,7 +41,7 @@ interface PrStatus {
   error: string | null;
   fetched_at: string;
 }
-interface Artifact { label: string | null; url: string; pr: PrStatus | null }
+interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
@@ -260,10 +260,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
     localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
     pickAgent(next);
   };
-  const launch = async () => {
+  const launch = async (action = "launch") => {
     setError(null);
     setLaunching(true);
-    const err = await post(`/api/tasks/${t.id}/launch`, { agent, model: model || undefined });
+    const err = await post(`/api/tasks/${t.id}/${action}`, { agent, model: model || undefined });
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
@@ -286,11 +286,11 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
-        {!live && t.status !== "done" && t.status !== "cancelled" && (
+        {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
             <span className="split">
-              <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={launch}>
-                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : "Run"}
+              <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
+                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
               </button>
               <label className="picker">
                 <ChevronDown />
@@ -309,6 +309,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
             <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
         )}
+        {pr?.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
         {(!card || t.status !== "todo") && <SecondaryActions t={t} />}
@@ -425,7 +426,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {t.status !== "todo" && (live || (t.status !== "done" && t.status !== "cancelled")) && <TaskActions t={t} card />}
+      {t.status !== "todo" && (live || (t.status !== "cancelled" && (t.status !== "done" || t.artifacts.some(a => a.conflicts)))) && <TaskActions t={t} card />}
     </div>
   );
 }

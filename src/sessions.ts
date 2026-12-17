@@ -95,15 +95,25 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string, opts: { parent?: string | null; agent?: Agent; model?: string } = {}): Session {
+  launch(taskId: string, opts: { onResolved?: () => void; parent?: string | null; agent?: Agent; model?: string } = {}): Session {
     const parentSessionId = opts.parent ?? null;
     if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model))) throw new StoreError("invalid model id");
     const agent: Agent = opts.agent ?? "claude";
     const task = this.store.get(taskId);
-    if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
+    if ((!opts.onResolved && task.status === "done") || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
     this.checkCaps(taskId);
+    const url = opts.onResolved && this.store.pullRequest(taskId);
+    if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
+      throw new StoreError("expected a project task with a conflicting PR");
+    }
     const { cwd, branch, resumed } = this.prepareWorktree(task);
+    if (url) {
+      if (!branch) throw new StoreError("expected a git worktree");
+      const previous = this.store.sessionsForTask(taskId).at(-1);
+      const text = `Resolve conflicts for existing PR ${url}. Verify its head is ${branch}, fetch origin and sync with the PR head before editing. Merge origin/master into ${branch}, resolve conflicts preserving both intents, run typecheck and tests, commit and push to the PR branch. Report results or blockers via post_update. Leave the existing PR in review. Do not open or merge a PR.`;
+      return this.spawn(task, { cwd, branch, resumed, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
+    }
     return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
   }
 
@@ -231,17 +241,19 @@ export class SessionManager {
     return { cwd, branch, resumed };
   }
 
-  private spawn(task: Task, o: { cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null; parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null }): Session {
+  private spawn(task: Task, o: { cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null; parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void }): Session {
     const previous = o.previous ?? null;
     const canResume = previous?.agent === "claude" && o.agent === "claude" && !!previous?.conversation_id;
     const conversationId = canResume ? previous!.conversation_id : o.agent === "claude" ? randomUUID() : null;
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
-    const model = o.model ?? previous?.model ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
+    const model = o.model ?? (o.onResolved ? null : previous?.model) ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
     const actor = previous?.actor;
     const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, ...(actor ? { actor } : {}) });
     const text = o.messages === null
       ? prompt(task, session.actor, o.branch, o.resumed)
-      : resumePrompt(task, session.actor, o.messages, !canResume);
+      : o.onResolved
+        ? `Task ${task.id} (${task.title}), actor ${session.actor}. ${mergeRule}\n${o.messages[0]!.text} After pushing, call add_artifact with the existing PR URL to return the task to review.`
+        : resumePrompt(task, session.actor, o.messages, !canResume);
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
     const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
     const startedAt = Date.now();
@@ -262,6 +274,10 @@ export class SessionManager {
         this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
       } else if (t.assignee === session.actor && t.status === "in_progress") {
         this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
+      }
+      if (o.onResolved) {
+        this.store.update("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
+        o.onResolved();
       }
       this.releaseWorktree(session);
       this.onChange();

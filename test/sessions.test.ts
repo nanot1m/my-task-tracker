@@ -387,3 +387,26 @@ describe("SessionManager", () => {
     expect(store.getSession(s.id).status).toBe("exited");
   });
 });
+
+it("resolves auto-merge conflicts with the selected model and requests a refresh on exit", async () => {
+  const { dir, store, mgr } = setup('echo "$@" > ../args');
+  const repo = join(dir, "repo");
+  execFileSync("git", ["init", "-q", repo]);
+  execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+  store.addProject("demo", repo);
+  const t = store.create("human:a", { title: "x" });
+  const url = "https://github.com/demo/repo/pull/42";
+  store.addArtifact("human:a", t.id, url);
+  store.setStatus("human:a", t.id, "done");
+  let refreshed = false;
+  const resolve = () => mgr.launch(t.id, { model: "test-model", onResolved: () => { refreshed = true; } });
+  expect(resolve).toThrow(/conflicting PR/);
+  store.recordMerge("system", t.id, { auto: true, outcome: "skipped", reason: "PR has merge conflicts", url });
+  const session = resolve();
+  expect(session.model).toBe("test-model");
+  expect(resolve).toThrow(/running session/);
+  await until(() => refreshed);
+  expect(readFileSync(join(dir, "wt", "args"), "utf8")).toContain("origin/master");
+  expect(store.events(t.id).at(-1)?.body).toContain("completed");
+  store.close();
+});

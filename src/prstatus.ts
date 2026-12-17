@@ -32,6 +32,7 @@ const FINAL = new Set(["merged", "closed"]);
 
 // Refreshes cached PR status for PR artifacts; merged/closed PRs on finished tasks are left alone.
 export class PrStatusPoller {
+  private queued = new Set<string>();
   private busy = new Set<string>();
 
   constructor(private store: Store, private onChange: () => void) {}
@@ -46,17 +47,21 @@ export class PrStatusPoller {
   }
 
   refreshTask(taskId: string) {
-    return Promise.all(this.store.pullRequests().filter((p) => p.task.id === taskId).map((p) => this.refresh(p.url)));
+    return Promise.all(this.store.pullRequests().filter((p) => p.task.id === taskId).map((p) => this.refresh(p.url, true)));
   }
 
-  async refresh(url: string) {
-    if (this.busy.has(url)) return;
+  async refresh(url: string, explicit = false) {
+    if (this.busy.has(url)) {
+      if (explicit) this.queued.add(url);
+      return;
+    }
     this.busy.add(url);
     try {
       const status = await prInfo(url).then(summarizePr, (e: unknown) => this.errored(url, e instanceof Error ? e.message : String(e)));
       if (status) { this.store.putPrStatus(url, status); this.onChange(); }
     } finally {
       this.busy.delete(url);
+      if (this.queued.delete(url)) void this.refresh(url);
     }
   }
 

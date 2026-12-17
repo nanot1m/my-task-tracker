@@ -131,7 +131,7 @@ export interface PrStatus {
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
 
 export interface BoardTask extends Task {
-  artifacts: { label: string | null; url: string; pr: CachedPrStatus | null }[];
+  artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
   poll: Poll | null;
@@ -666,9 +666,22 @@ export class Store {
     const byTask = new Map<string, Artifact[]>();
     for (const a of artifacts) byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), parseArtifact(a.body)]);
     const prs = this.prStatuses();
-    for (const [k, v] of byTask) byTask.set(k, dedupeArtifacts(v).map((a) => ({ ...a, pr: prs.get(normalizeUrl(a.url)) ?? null })));
     const merges = new Map<string, MergeDecision | null>();
-    for (const m of this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'merge' ORDER BY id").all() as unknown as { task_id: string; body: string }[]) merges.set(m.task_id, parseMerge(m.body));
+    const mergeTimes = new Map<string, string>();
+    for (const m of this.db.prepare("SELECT task_id, body, created_at FROM events WHERE kind = 'merge' ORDER BY id").all() as unknown as { task_id: string; body: string; created_at: string }[]) {
+      merges.set(m.task_id, parseMerge(m.body));
+      mergeTimes.set(m.task_id, m.created_at);
+    }
+    const withStatus = (id: string, a: Artifact) => {
+      const url = normalizeUrl(a.url);
+      const pr = prs.get(url) ?? null;
+      const merge = merges.get(id);
+      const same = merge && normalizeUrl(merge.url) === url;
+      const conflictReason = same && /\bconflicts?\b|conflicting|cannot be cleanly created/i.test(merge.reason ?? "");
+      const conflicts = pr?.state !== "merged" && pr?.state !== "closed" && !(same && merge.outcome === "merged") &&
+        (pr?.mergeability === "conflicts" || !!(conflictReason && (!pr || pr.mergeability === "unknown" || pr.fetched_at <= mergeTimes.get(id)!)));
+      return { ...a, pr, ...(conflicts ? { conflicts } : {}) };
+    };
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
     const polls = new Map((this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r)).map((p) => [p.task_id, p]));
     const sessions = new Map<string, Session>();
@@ -677,7 +690,7 @@ export class Store {
       if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
     }
     return tasks.map((t) => ({
-      ...t, artifacts: (byTask.get(t.id) ?? []) as BoardTask["artifacts"], merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
+      ...t, artifacts: dedupeArtifacts(byTask.get(t.id) ?? []).map(a => withStatus(t.id, a)), merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
     }));
   }
 
