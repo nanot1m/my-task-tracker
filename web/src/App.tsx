@@ -271,6 +271,8 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
+  const prChip = t.status === "in_review" ? pr : undefined;
+  const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
   const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
@@ -293,16 +295,16 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
           {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}>☑ {subDone}/{subtasks.length}</span>}
         </div>
       )}
-      {pr && t.status === "in_review" && (
-        <a className="pr" href={pr.url} target="_blank" rel="noreferrer">
-          <span className="pr-icon">⎇</span> {pr.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
+      {prChip && (
+        <a className="pr" href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
+          <span className="pr-icon">⎇</span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
         </a>
       )}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
         <div className="artifacts">
-          {t.artifacts.map((a) => (
+          {chips.map((a) => (
             <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{isPR(a.url) ? "⎇ " : ""}{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>
           ))}
         </div>

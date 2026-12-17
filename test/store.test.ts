@@ -142,6 +142,19 @@ describe("board", () => {
     expect(b?.question).toBe("second?");
   });
 
+  it("add_artifact ignores repeated urls and keeps the latest label", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    s.addArtifact(agent, t.id, "https://github.com/o/r/pull/7", "PR #7");
+    s.addArtifact(agent, t.id, "https://github.com/o/r/pull/7/", "PR #7");
+    s.addArtifact(agent, t.id, "https://GitHub.com/o/r/pull/7");
+    expect(s.events(t.id).filter((e) => e.kind === "artifact")).toHaveLength(1);
+    s.setStatus(agent, t.id, "in_progress");
+    s.addArtifact(agent, t.id, "https://github.com/o/r/pull/7", "Fix PR");
+    expect(s.get(t.id).status).toBe("in_progress");
+    expect(s.board()[0]?.artifacts).toEqual([{ label: "Fix PR", url: "https://github.com/o/r/pull/7" }]);
+  });
+
   it("dataVersion changes on writes from another connection", () => {
     const path = `/tmp/tt-test-${process.pid}.db`;
     const a = new Store(path);

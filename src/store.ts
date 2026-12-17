@@ -186,6 +186,21 @@ CREATE TABLE IF NOT EXISTS canvases (
 const now = () => new Date().toISOString();
 type ProjectRow = Omit<Project, "auto_merge"> & { auto_merge: number };
 const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1 });
+export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
+type Artifact = { label: string | null; url: string };
+const parseArtifact = (body: string): Artifact => {
+  const i = body.lastIndexOf(" ");
+  return i === -1 ? { label: null, url: body } : { label: body.slice(0, i), url: body.slice(i + 1) };
+};
+const dedupeArtifacts = (entries: Artifact[]): Artifact[] => {
+  const seen = new Map<string, Artifact>();
+  for (const e of entries) {
+    const key = normalizeUrl(e.url);
+    const prev = seen.get(key);
+    seen.set(key, prev ? { url: prev.url, label: e.label ?? prev.label } : e);
+  }
+  return [...seen.values()];
+};
 export const isPullRequest = (url: string) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/.test(url);
 const newId = () => randomBytes(3).toString("hex");
 
@@ -383,9 +398,11 @@ export class Store {
 
   addArtifact(actor: string, id: string, url: string, label?: string): Task {
     const task = this.get(id);
+    const existing = this.artifacts(id).find((a) => normalizeUrl(a.url) === normalizeUrl(url));
+    if (existing && (!label || existing.label === label)) return task;
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "artifact", label ? `${label} ${url}` : url);
-    if (isPullRequest(url) && (task.status === "todo" || task.status === "in_progress")) {
+    if (!existing && isPullRequest(url) && (task.status === "todo" || task.status === "in_progress")) {
       this.db.prepare("UPDATE tasks SET status = 'in_review', last_update = ?, updated_at = ? WHERE id = ?").run(`PR opened: ${url}`, now(), id);
       this.log(id, actor, "status", "in_review: pull request opened");
     }
@@ -399,6 +416,11 @@ export class Store {
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "message", body);
     return this.get(id);
+  }
+
+  artifacts(id: string): Artifact[] {
+    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string }[];
+    return dedupeArtifacts(rows.map((r) => parseArtifact(r.body)));
   }
 
   pullRequest(id: string): string | null {
@@ -503,11 +525,8 @@ export class Store {
     const artifacts = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'artifact' ORDER BY id")
       .all() as unknown as { task_id: string; body: string }[];
     const byTask = new Map<string, BoardTask["artifacts"]>();
-    for (const a of artifacts) {
-      const i = a.body.lastIndexOf(" ");
-      const entry = i === -1 ? { label: null, url: a.body } : { label: a.body.slice(0, i), url: a.body.slice(i + 1) };
-      byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), entry]);
-    }
+    for (const a of artifacts) byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), parseArtifact(a.body)]);
+    for (const [k, v] of byTask) byTask.set(k, dedupeArtifacts(v));
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
     const polls = new Map((this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r)).map((p) => [p.task_id, p]));
     const sessions = new Map<string, Session>();
