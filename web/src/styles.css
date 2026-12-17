@@ -102,10 +102,10 @@ button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: va
 .badge.review { background: var(--review-soft); color: var(--review-text); border-color: transparent; }
 
 /* shared: input */
-.input, .add-proj input, .task-chat-input input, .question input, .chat-input textarea { height: var(--input-h); padding: 0 var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font-size: var(--fs-base); }
-:is(.input, .add-proj input, .task-chat-input input, .question input, .chat-input textarea):focus { outline: none; border-color: var(--accent); }
+.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea { height: var(--input-h); padding: 0 var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font-size: var(--fs-base); }
+:is(.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea):focus { outline: none; border-color: var(--accent); }
 :is(.input, .chat-input textarea):focus { background: var(--surface); box-shadow: var(--focus-ring); }
-:is(.input, .add-proj input, .task-chat-input input, .question input, .chat-input textarea)::placeholder { color: var(--muted); }
+:is(.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea)::placeholder { color: var(--muted); }
 
 /* header */
 /* shell: top bar */
@@ -125,7 +125,7 @@ button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: va
 .pane { position: relative; display: flex; flex-shrink: 0; min-height: 0; }
 .sidebar-pane { width: var(--sidebar-w); }
 .right-pane { width: var(--right-w); flex-direction: column; background: var(--surface); }
-.panel-tabs { display: flex; padding: 6px; gap: 4px; border: 1px solid var(--line); flex-wrap: wrap; }
+.panel-tabs { flex-shrink: 0; display: flex; padding: 6px; gap: 4px; border: 1px solid var(--line); flex-wrap: wrap; }
 .panel-tabs button:last-child { margin-left: auto; }
 .project-chat:not([hidden]) { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
 .detail > .hint { padding: 12px; }
@@ -322,7 +322,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .tc.has-poll { padding: 0; border: 0; background: transparent; max-width: 100%; align-self: stretch; }
 .tc.has-poll .poll { margin-top: 0; }
 .task-chat-input { display: flex; gap: var(--sp-2); padding: var(--sp-2); border-top: 1px solid var(--line); background: var(--surface); }
-.task-chat-input input { flex: 1; height: 30px; border-radius: var(--r-lg); }
+.task-chat-input textarea { flex: 1; min-width: 0; height: auto; line-height: var(--lh-normal); padding: var(--sp-2); resize: none; }
 
 /* actions + log */
 .actions { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); margin-top: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
@@ -341,8 +341,8 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .status-pill.in_review { background: var(--review-soft); color: var(--review-text); border-color: transparent; }
 .status-pill.blocked { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
 .status-pill.done { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-.detail-body { flex: 1; overflow: auto; padding: var(--sp-4) var(--sp-4) var(--sp-6); }
-.detail-body > .parent { margin-bottom: var(--sp-1); }
+.detail-body { flex: 1; overflow: auto; padding: 0 var(--sp-4) var(--sp-6); }
+.detail-body > .parent { padding-top: var(--sp-4); margin-bottom: var(--sp-1); }
 .detail-body h2 { margin: 0; font-size: var(--fs-xl); font-weight: var(--semibold); line-height: var(--lh-tight); letter-spacing: var(--tracking-tight); }
 .detail-body > .meta { margin-top: var(--sp-2-5); flex-wrap: wrap; row-gap: var(--sp-1-5); }
 .detail .description { margin: var(--sp-3-5) 0 0; font-size: var(--fs-base); line-height: var(--lh-normal); white-space: pre-wrap; word-break: break-word; }
@@ -372,7 +372,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .subtasks li.done, .subtasks li.cancelled { color: var(--muted); text-decoration: line-through; }
 
 /* chat */
-.chat { display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border-left: 1px solid var(--line); }
 .chat-head { display: flex; justify-content: space-between; align-items: center; height: var(--panel-head-h); padding: 0 var(--sp-3-5); border-bottom: 1px solid var(--line); font-weight: var(--semibold); font-size: var(--fs-base); }
 .scope { color: var(--muted); font-weight: normal; }
 .chat-log { flex: 1; overflow: auto; padding: var(--sp-4) var(--sp-3-5); display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -408,7 +408,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .file img { width: 28px; height: 28px; object-fit: cover; border-radius: var(--r-xs); }
 .file .x { height: 18px; width: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-base); line-height: 1; }
 .file .x:hover { color: var(--danger); background: transparent; }
-.chat-input textarea { flex: 1; height: auto; resize: none; padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-lg); font-size: var(--fs-base); line-height: var(--lh-snug); }
+.chat-input textarea { min-width: 0; flex: 1; height: auto; resize: none; padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-lg); font-size: var(--fs-base); line-height: var(--lh-snug); }
 .chat-input button { align-self: flex-end; height: 32px; padding: 0 var(--sp-3-5); }
 
 /* git page */
@@ -540,11 +540,11 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
   .topbar-right:has(.activity-counts) { flex-wrap: wrap; }
 }
 .detail > .task-chat-input, .detail-head { flex-shrink: 0; }
-.detail .task-chat-input input { min-width: 0; }
-.detail-body { overflow-wrap: anywhere; }
+.task-chat-input button { align-self: flex-end; }
+.detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; scroll-padding-top: var(--panel-head-h); }
 .detail .artifacts:not(:empty) { margin-top: var(--sp-3); }
 .task-tabs {
-  position: sticky; top: calc(-1 * var(--sp-4)); z-index: 1;
+  position: sticky; top: 0; z-index: 1;
   display: flex; gap: var(--sp-2); margin: var(--sp-4) 0;
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
