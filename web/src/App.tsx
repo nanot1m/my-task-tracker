@@ -3,7 +3,8 @@ import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
-import { createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { filterTasks, groupTasks } from "./board";
+import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -55,24 +56,31 @@ interface Poll {
   votes: { voter: string; option: number }[];
   result: string | null;
 }
-const WAITING_REASON = /^(checks still running|GitHub has not computed)/;
-function MergeChip({ merge }: { merge: Task["merge"] }) {
-  if (!merge) return null;
-  const prefix = merge.auto ? "Auto-merge: " : "Merge: ";
-  const [cls, text] =
-    merge.outcome === "merged" ? ["ok", "Merged"]
-    : merge.outcome === "failed" ? ["danger", `Merge failed – ${merge.reason}`]
-    : WAITING_REASON.test(merge.reason ?? "") ? ["review", `${prefix}waiting for checks`]
-    : ["warn", `${prefix}skipped – ${merge.reason}`];
-  const tip = `${text}${merge.reason && !text.includes(merge.reason) ? ` (${merge.reason})` : ""}\n${merge.url}`;
-  return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}><GitPullRequest /> {text}</a>;
+function RunState({ session }: { session: NonNullable<Task["session"]> }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(session.started_at)) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const elapsed = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m ${seconds % 60}s`;
+  return <span className={`session ${session.status}`} title={session.model ?? "default"}>
+    {session.status === "running" ? "Running" : "Paused"} · {elapsed}
+  </span>;
 }
+
 const isPR = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/i.test(url);
 
 const PR_STATE: Record<PrStatus["state"], [string, string]> = { open: ["review", "Open"], draft: ["", "Draft"], merged: ["ok", "Merged"], closed: ["danger", "Closed"] };
 const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks", pending: "checks running", passing: "checks passing", failing: "checks failing" };
 const REVIEW: Record<PrStatus["review"], string> = { none: "no review", approved: "approved", changes_requested: "changes requested", review_required: "review required" };
 const MERGEABLE: Record<PrStatus["mergeability"], string> = { unknown: "mergeability unknown", clean: "no conflicts", conflicts: "merge conflicts", blocked: "blocked by branch protection" };
+function conflictLabel(pr: PrStatus | null) {
+  if (pr?.mergeability !== "conflicts" || (pr.state !== "open" && pr.state !== "draft")) return null;
+  return pr.error ? "Last known conflict" : "Merge conflict";
+}
+
 function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
   if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}><GitPullRequest /> …</span>;
   const [cls, label] = PR_STATE[pr.state];
@@ -234,7 +242,9 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
         <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
-          {t.status === "todo" && <SecondaryActions t={t} />}
+          {t.session && t.session.status !== "exited" &&
+            <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
+          {(t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
@@ -285,7 +295,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
       <div className="actions">
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
-        {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
+        {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
             <span className="split">
@@ -312,7 +322,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {pr?.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
-        {(!card || t.status !== "todo") && <SecondaryActions t={t} />}
+        {(!card || (!live && t.status !== "todo")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
     </>
@@ -379,8 +389,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
-  const prChip = t.status === "in_review" ? pr : undefined;
+  const prChip = [...t.artifacts].reverse().find((a) => isPR(a.url));
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
   const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
@@ -396,23 +405,25 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
+      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
-          {live && s && <span className="badge">{s.model || "default"}</span>}
-          {s && (live || s.exit_code !== 0) && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {live && <RunState session={s} />}
+          {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
           {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}><ListChecks /> {subDone}/{subtasks.length}</span>}
-          {pr && <MergeChip merge={t.merge} />}
         </div>
       )}
       {prChip && (
-        <a className="pr" href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
-          <span className="pr-icon"><GitPullRequest /></span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext"><ArrowUpRight /></span>
-        </a>
+        <div className="badges">
+          <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
+            #{prChip.url.match(/\/pull\/(\d+)/i)?.[1]} <ArrowUpRight />
+          </a>
+          <PrStatusChip pr={prChip.pr} url={prChip.url} />
+          {conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
+        </div>
       )}
-      {prChip && <div className="badges pr-badges"><PrStatusChip pr={prChip.pr} url={prChip.url} /></div>}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
@@ -519,7 +530,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
     refresh();
     return () => { stop = true; clearTimeout(timer); };
   }, [tab, t.id, live]);
-  const pr = t.artifacts.find(a => isPR(a.url));
+  const pr = [...t.artifacts].reverse().find(a => isPR(a.url));
   const branch = changes?.branch ?? "task/" + t.id;
   const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
   return (
@@ -538,9 +549,12 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
-          <MergeChip merge={t.merge} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
+        {t.merge && <div className="merge-history">
+          Last {t.merge.auto ? "auto-merge" : "merge"} attempt · <a href={t.merge.url} target="_blank" rel="noreferrer">{t.merge.outcome}</a>
+          {t.merge.reason && <div>{t.merge.reason}</div>}
+        </div>}
         <div className="artifacts">
           {(s || pr || changes || t.artifacts.some(a => a.url === branch)) &&
             (branchUrl ? <a href={branchUrl} target="_blank" rel="noreferrer">{branch} <ArrowUpRight /></a>
@@ -552,6 +566,10 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
               </a>
             : <code key={a.url}>{a.label ?? a.url}</code>)}
         </div>
+        {pr?.pr && (conflictLabel(pr.pr) || pr.pr.error) && <div className="merge-history">
+          {conflictLabel(pr.pr) && <div>{conflictLabel(pr.pr)} · GitHub reported conflicts with the base branch {ago(pr.pr.fetched_at)}.</div>}
+          {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
+        </div>}
         <Question t={t} />
         <TaskActions t={t} />
         <div className="task-tabs">
@@ -717,6 +735,10 @@ export function App() {
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [assignment, setAssignment] = useState("");
+  const [group, setGroup] = useState("");
   const [attention, setAttention] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
 
@@ -802,8 +824,16 @@ export function App() {
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
-  const flagged = scoped.filter(needsAttention);
-  const tasks = attention ? flagged : scoped;
+  const matches = filterTasks(scoped, query, statusFilter, assignment);
+  const flagged = matches.filter(needsAttention);
+  const tasks = attention ? flagged : matches;
+  const filtered = Boolean(query || statusFilter || assignment);
+  function resetFilters() {
+    setQuery("");
+    setStatusFilter("");
+    setAssignment("");
+    setAttention(false);
+  }
   const live = all.filter((t) => t.session && t.session.status !== "exited");
   const running = live.length;
   const counts = new Map<string, { open: number; running: number }>();
@@ -823,7 +853,7 @@ export function App() {
         right={<>
           <ActivityOverview tasks={all} openTask={id => {
             location.hash = "";
-            setAttention(false);
+            resetFilters();
             if (active && parents.get(id)?.project_id !== active.id) setFilter("");
             layout.show("detail", id);
           }} />
@@ -844,6 +874,24 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
+          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
+            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
+          <input id="board-search" className="input" type="search" aria-label="Search tasks"
+            placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
+          <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            {COLUMNS.map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+          </select>
+          <select className="input" aria-label="Filter by assignment" value={assignment} onChange={e => setAssignment(e.target.value)}>
+            <option value="">Any assignment</option>
+            <option value="assigned">Assigned</option>
+            <option value="unassigned">Unassigned</option>
+          </select>
+          <select className="input" aria-label="Group within columns" value={group} onChange={e => setGroup(e.target.value)}>
+            <option value="">No grouping</option>
+            <option value="project">Group by project</option>
+            <option value="assignee">Group by assignee</option>
+          </select>
           <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
             <TriangleAlert /> Needs attention ({flagged.length})
           </button>
@@ -852,10 +900,15 @@ export function App() {
             Hide empty columns
           </label>
           {collapsed.length > 0 && <button onClick={() => setCollapsed([])}>Expand all</button>}
-          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
+          {(filtered || attention || group || hideEmpty || collapsed.length > 0) &&
+            <button onClick={() => {
+              resetFilters();
+              setGroup("");
+              setHideEmpty(false);
+              setCollapsed([]);
+            }}>Reset view</button>}
         </div>
-        {attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
+        {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
         ) : <div className="board"
@@ -864,7 +917,7 @@ export function App() {
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           const droppable = DROPPABLE.includes(col.status);
-          const hidden = hideEmpty && !items.length;
+          const hidden = (hideEmpty && !items.length) || Boolean(statusFilter && statusFilter !== col.status);
           if (hidden && !(draggingCard && droppable)) return null;
           const folded = hidden || collapsed.includes(col.status);
           const action = folded ? "Expand" : "Collapse";
@@ -893,7 +946,14 @@ export function App() {
                 </button>
               </h2>
               {!folded && <div className="cards">
-                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                {groupTasks(items, group).map(([key, members]) => (
+                  <Fragment key={key}>
+                    {group && <h3 className="task-group">
+                      {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
+                    </h3>}
+                    {members.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                  </Fragment>
+                ))}
               </div>}
             </section>
           );

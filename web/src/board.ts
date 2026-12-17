@@ -1,0 +1,21 @@
+import type { Task } from "./App";
+
+export function filterTasks(tasks: Task[], query: string, status: string, assignment: string) {
+  const needle = query.trim().replace(/^#/, "").toLowerCase();
+  return tasks.filter(t =>
+    (!status || t.status === status) &&
+    (!assignment || Boolean(t.assignee) === (assignment === "assigned")) &&
+    (!needle || [t.id, t.title, t.description, t.assignee, t.last_update]
+      .some(value => value?.toLowerCase().includes(needle))));
+}
+
+export function groupTasks(tasks: Task[], group: string) {
+  const groups = new Map<string, Task[]>();
+  for (const task of tasks) {
+    const key = group === "project" ? task.project_id : group === "assignee" ? task.assignee : "";
+    const items = groups.get(key ?? "") ?? [];
+    items.push(task);
+    groups.set(key ?? "", items);
+  }
+  return [...groups];
+}
