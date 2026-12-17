@@ -801,7 +801,6 @@ export function App() {
   const parents = new Map(all.map((t) => [t.id, t]));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
-  const modelProject = active ?? (projects.length === 1 ? projects[0] : undefined);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
   const flagged = scoped.filter(needsAttention);
   const tasks = attention ? flagged : scoped;
@@ -853,7 +852,6 @@ export function App() {
             Hide empty columns
           </label>
           {collapsed.length > 0 && <button onClick={() => setCollapsed([])}>Expand all</button>}
-          {modelProject && <ModelPicker key={`model-picker:${modelProject.id}`} project={modelProject} models={models} save={setCodexModel} />}
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
