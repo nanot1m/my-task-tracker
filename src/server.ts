@@ -19,6 +19,7 @@ const WEB_DIR = join(WEB_ROOT, "dist");
 const DEV = process.env.TT_DEV === "1";
 const MIME: Record<string, string> = {
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+  ".png": "image/png", ".webmanifest": "application/manifest+json",
 };
 
 const store = new Store(DB_PATH);
