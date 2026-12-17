@@ -3,6 +3,7 @@ import { Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import type { Project } from "./Sidebar";
+import { useTheme } from "./theme";
 
 type Elements = Parameters<typeof getSceneVersion>[0];
 type AppState = Parameters<NonNullable<React.ComponentProps<typeof Excalidraw>["onChange"]>>[1];
@@ -21,7 +22,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
   const version = useRef(-1);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+  const dark = useTheme() === "dark";
 
   useEffect(() => {
     let stop = false;

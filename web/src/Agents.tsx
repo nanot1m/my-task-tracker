@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ThemeToggle } from "./theme";
 
 type SessionStatus = "running" | "paused" | "exited";
 type Agent = "claude" | "codex";
@@ -112,6 +113,7 @@ export function Agents() {
         <nav className="nav"><a href="/">Board</a><a href="/agents" className="on">Agents</a></nav>
         <span className="stat">{stat}</span>
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
+        <ThemeToggle />
       </header>
       {!graph || !lay ? <div className="empty">{connected ? "No agents yet" : "Connecting…"}</div>
         : !graph.nodes.length ? <div className="empty">No agents yet</div>
