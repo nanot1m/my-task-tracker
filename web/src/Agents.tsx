@@ -1,19 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 
 type SessionStatus = "running" | "paused" | "exited";
+type Agent = "claude" | "codex";
+const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface Node {
   id: string;
   task_id: string;
   parent_id: string | null;
+  agent: Agent;
   status: SessionStatus;
   exit_code: number | null;
   started_at: string;
   ended_at: string | null;
 }
 interface Graph { nodes: Node[]; edges: { from: string; to: string }[] }
-interface BoardTask { id: string; title: string }
+interface BoardTask { id: string; title: string; parent_id: string | null }
 
-const W = 220, H = 58, GX = 36, GY = 28, PAD = 24;
+const W = 220, H = 58, GX = 36, GY = 28, PAD = 24, GROUP_H = 30, GROUP_GAP = 20;
 
 const colour = (n: Node) => {
   if (n.status === "running") return "var(--ok)";
@@ -25,7 +28,19 @@ const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n - 1)}…` : 
 
 const label = (n: Node) => n.status === "exited" ? `exited ${n.exit_code ?? ""}`.trim() : n.status;
 
-function layout(g: Graph) {
+const goalOf = (taskId: string, tasks: Map<string, BoardTask>) => {
+  let id = taskId;
+  for (let i = 0; i < 50; i++) {
+    const p = tasks.get(id)?.parent_id;
+    if (!p) break;
+    id = p;
+  }
+  return id;
+};
+
+interface Group { goal: string; y: number }
+
+function layout(g: Graph, tasks: Map<string, BoardTask>) {
   const ids = new Set(g.nodes.map((n) => n.id));
   const children = new Map<string, Node[]>();
   const roots: Node[] = [];
@@ -33,29 +48,43 @@ function layout(g: Graph) {
     if (n.parent_id && ids.has(n.parent_id)) children.set(n.parent_id, [...(children.get(n.parent_id) ?? []), n]);
     else roots.push(n);
   }
+  const byGoal = new Map<string, Node[]>();
+  for (const r of roots) {
+    const goal = goalOf(r.task_id, tasks);
+    byGoal.set(goal, [...(byGoal.get(goal) ?? []), r]);
+  }
   const pos = new Map<string, { x: number; y: number }>();
-  let row = 0;
+  const groups: Group[] = [];
+  let row = 0, y = PAD, maxDepth = 0;
   const place = (n: Node, depth: number): number => {
+    maxDepth = Math.max(maxDepth, depth);
     const kids = children.get(n.id) ?? [];
     const start = row;
     if (!kids.length) row++;
     const ys = kids.map((k) => place(k, depth + 1));
-    const y = kids.length ? (ys[0]! + ys[ys.length - 1]!) / 2 : start;
-    pos.set(n.id, { x: depth, y });
-    return y;
+    const py = kids.length ? (ys[0]! + ys[ys.length - 1]!) / 2 : start;
+    pos.set(n.id, { x: PAD + depth * (W + GX), y: y + py * (H + GY) });
+    return py;
   };
-  roots.forEach((r) => place(r, 0));
-  const depth = Math.max(0, ...[...pos.values()].map((p) => p.x));
+  for (const [goal, rs] of byGoal) {
+    const gy = y;
+    y += GROUP_H;
+    row = 0;
+    rs.forEach((r) => place(r, 0));
+    groups.push({ goal, y: gy });
+    y += row * H + Math.max(row - 1, 0) * GY + GROUP_GAP;
+  }
   return {
-    pos: new Map([...pos].map(([id, p]) => [id, { x: PAD + p.x * (W + GX), y: PAD + p.y * (H + GY) }])),
-    width: PAD * 2 + (depth + 1) * W + depth * GX,
-    height: PAD * 2 + Math.max(row, 1) * H + Math.max(row - 1, 0) * GY,
+    pos,
+    groups,
+    width: PAD * 2 + (maxDepth + 1) * W + maxDepth * GX,
+    height: y - GROUP_GAP + PAD,
   };
 }
 
 export function Agents() {
   const [graph, setGraph] = useState<Graph | null>(null);
-  const [titles, setTitles] = useState(new Map<string, string>());
+  const [tasks, setTasks] = useState(new Map<string, BoardTask>());
   const [connected, setConnected] = useState(false);
 
   useEffect(() => {
@@ -63,18 +92,25 @@ export function Agents() {
     es.onmessage = (e) => { setGraph(JSON.parse(e.data)); setConnected(true); };
     es.onerror = () => setConnected(false);
     const board = new EventSource("/api/stream");
-    board.onmessage = (e) => setTitles(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t.title])));
+    board.onmessage = (e) => setTasks(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t])));
     return () => { es.close(); board.close(); };
   }, []);
 
-  const lay = useMemo(() => (graph ? layout(graph) : null), [graph]);
+  const lay = useMemo(() => (graph ? layout(graph, tasks) : null), [graph, tasks]);
+  const title = (id: string) => tasks.get(id)?.title ?? id;
+  const stat = useMemo(() => {
+    if (!graph) return "";
+    const active = graph.nodes.filter((n) => n.status !== "exited");
+    const per = (["claude", "codex"] as Agent[]).map((a) => `${active.filter((n) => n.agent === a).length} ${AGENT_NAMES[a]}`).join(", ");
+    return `${active.length} active of ${graph.nodes.length} (${per})`;
+  }, [graph]);
 
   return (
     <>
       <header>
         <h1>Agents</h1>
         <nav className="nav"><a href="/">Board</a><a href="/agents" className="on">Agents</a></nav>
-        <span className="stat">{graph ? `${graph.nodes.filter((n) => n.status !== "exited").length} active of ${graph.nodes.length}` : ""}</span>
+        <span className="stat">{stat}</span>
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
       </header>
       {!graph || !lay ? <div className="empty">{connected ? "No agents yet" : "Connecting…"}</div>
@@ -87,6 +123,12 @@ export function Agents() {
                 <path d="M0 0L10 5L0 10z" fill="var(--muted)" />
               </marker>
             </defs>
+            {lay.groups.map((gr) => (
+              <text key={gr.goal} x={PAD} y={gr.y + 16} className="goal">
+                <title>{`goal ${gr.goal}`}</title>
+                {clip(title(gr.goal), 90)}
+              </text>
+            ))}
             {graph.edges.map((e) => {
               const a = lay.pos.get(e.from), b = lay.pos.get(e.to);
               if (!a || !b) return null;
@@ -97,11 +139,11 @@ export function Agents() {
               const p = lay.pos.get(n.id)!;
               return (
                 <g key={n.id} className={`node ${n.status}`} transform={`translate(${p.x} ${p.y})`}>
-                  <title>{`agent:${n.id}\n${titles.get(n.task_id) ?? n.task_id}\n${label(n)}\nstarted ${n.started_at}${n.ended_at ? `\nended ${n.ended_at}` : ""}`}</title>
+                  <title>{`agent:${n.id} (${AGENT_NAMES[n.agent]})\n${title(n.task_id)}\n${label(n)}\nstarted ${n.started_at}${n.ended_at ? `\nended ${n.ended_at}` : ""}`}</title>
                   <rect width={W} height={H} rx="10" />
                   <rect width="4" height={H - 16} x="0" y="8" rx="2" fill={colour(n)} />
-                  <text x="14" y="21" className="nid">🤖 {n.id}</text>
-                  <text x="14" y="41" className="ntitle">{clip(titles.get(n.task_id) ?? n.task_id)}</text>
+                  <text x="14" y="21" className="nid">🤖 {n.id} <tspan className="nagent">{AGENT_NAMES[n.agent]}</tspan></text>
+                  <text x="14" y="41" className="ntitle">{clip(title(n.task_id))}</text>
                   <circle cx={W - 14} cy="17" r="4" fill={colour(n)} />
                   <text x={W - 24} y="21" textAnchor="end" className="nstatus" fill={colour(n)}>{label(n)}</text>
                 </g>

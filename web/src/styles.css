@@ -239,4 +239,6 @@ button.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--t
 .node .nid { font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .node .ntitle { fill: var(--muted); }
 .node .nstatus { font-size: 11px; }
+.node .nagent { fill: var(--muted); font-weight: 500; font-family: inherit; }
+.graph .goal { fill: var(--text); font-size: 13px; font-weight: 600; }
 .node.running circle { animation: pulse 1.6s infinite; }
