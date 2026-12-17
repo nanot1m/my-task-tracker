@@ -28,7 +28,8 @@ export interface Canvas {
   updated_at: string | null;
 }
 
-export interface ChatSession { session_id: string; started: boolean }
+export interface Planner { agent: Agent; model: string }
+export interface ChatSession { session_id: string; started: boolean; planner?: Planner & { thread: string } }
 
 export interface Task {
   id: string;
@@ -288,6 +289,7 @@ export class Store {
     this.db.exec(SCHEMA);
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
+    if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
@@ -359,16 +361,16 @@ export class Store {
   }
 
   chatSession(projectId: string): ChatSession | null {
-    const row = this.db.prepare("SELECT session_id, started FROM chat_sessions WHERE project_id = ?").get(projectId) as { session_id: string; started: number } | undefined;
-    return row ? { session_id: row.session_id, started: row.started === 1 } : null;
+    const row = this.db.prepare("SELECT session_id, started, planner FROM chat_sessions WHERE project_id = ?").get(projectId) as { session_id: string; planner: string | null; started: number } | undefined;
+    return row ? { session_id: row.session_id, started: row.started === 1, ...(row.planner && { planner: JSON.parse(row.planner) }) } : null;
   }
 
   setChatSession(projectId: string, session: ChatSession) {
     this.getProject(projectId);
     this.db.prepare(
-      `INSERT INTO chat_sessions (project_id, session_id, started) VALUES (?, ?, ?)
-       ON CONFLICT(project_id) DO UPDATE SET session_id = excluded.session_id, started = excluded.started`,
-    ).run(projectId, session.session_id, session.started ? 1 : 0);
+      `INSERT INTO chat_sessions (project_id, session_id, started, planner) VALUES (?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET session_id = excluded.session_id, started = excluded.started, planner = excluded.planner`,
+    ).run(projectId, session.session_id, session.started ? 1 : 0, session.planner ? JSON.stringify(session.planner) : null);
   }
 
   appendChatEvent(projectId: string, sessionId: string, event: unknown) {

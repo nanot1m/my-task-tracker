@@ -1,9 +1,14 @@
 import { Paperclip, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+type Planner = { agent: "claude" | "codex"; model: string };
+const claudeModels = ["", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+const label = ({ agent, model }: Planner) => `${agent === "claude" ? "Claude Code" : "Codex"} · ${model || "Default"}`;
+
 type ChatEvent =
+  | { type: "planner"; planner: Planner }
   | { type: "user"; id?: string; text: string; files?: string[] }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; planner?: Planner }
   | { type: "tool"; name: string; input: Record<string, unknown> }
   | { type: "queued"; id: string; text: string; files?: string[] }
   | { type: "unqueued"; id: string }
@@ -32,6 +37,9 @@ const readFile = (f: File) => new Promise<Pending>((res, rej) => {
 });
 
 export function Chat({ project }: { project: { id: string; name: string } | null }) {
+  const [planner, setPlanner] = useState<Planner>();
+  const [models, setModels] = useState<string[]>();
+  const [saving, setSaving] = useState(false);
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
@@ -49,17 +57,39 @@ export function Chat({ project }: { project: { id: string; name: string } | null
 
   const base = project ? `/api/projects/${project.id}/chat` : null;
 
+  const showError = (error: Error) => setEvents(prev => [...prev, { type: "error", text: error.message }]);
+  const choose = async (value: string) => {
+    const [agent, model] = value.split(":");
+    setSaving(true);
+    try {
+      const r = await fetch(`${base}/planner`, {
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, model }),
+      });
+      const result = await r.json();
+      if (!r.ok) throw new Error(result.error);
+      setPlanner(result);
+    } catch (error) { showError(error as Error); }
+    finally { setSaving(false); }
+  };
+
   useEffect(() => {
     setEvents([]);
     setQueue([]);
     setBusy(false);
     if (!base) return;
+    fetch("/api/codex-models").then(r => r.json()).then(data => setModels(Array.isArray(data) ? data : [])).catch(() => setModels([]));
+    fetch(`${base}/planner`).then(r => r.json()).then(data => {
+      if (data.error) throw new Error(data.error);
+      setPlanner(data);
+      setBusy(data.busy);
+    }).catch(showError);
     fetch(base).then((r) => r.json()).then(setEvents);
     fetch(`${base}/queue`).then((r) => r.json()).then((q: Queued[]) => { setQueue(q); if (q.length) setBusy(true); });
     const es = new EventSource(`${base}/stream`);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as ChatEvent;
-      if (e.type === "done") setBusy(false);
+      if (e.type === "planner") setPlanner(e.planner);
+      else if (e.type === "done") setBusy(false);
       else if (e.type === "queued") setQueue((q) => [...q, e]);
       else if (e.type === "unqueued") setQueue((q) => q.filter((x) => x.id !== e.id));
       else {
@@ -74,7 +104,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
 
   const send = async () => {
     const text = input.trim();
-    if (!base || (!text && files.length === 0)) return;
+    if (!base || saving || (!text && files.length === 0)) return;
     setInput("");
     const payload = files.map(({ name, type, data }) => ({ name, type, data }));
     setFiles([]);
@@ -94,7 +124,20 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     <aside className="chat">
       <div className="chat-head">
         <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
-        <button className="quiet" onClick={reset} disabled={!project}>New chat</button>
+        <button className="quiet" onClick={reset} disabled={!project || busy || saving}>New chat</button>
+        {project && <select className="planner-picker" aria-label="Planner agent and model"
+          disabled={!planner || busy || saving} value={planner ? `${planner.agent}:${planner.model}` : ""}
+          onChange={event => choose(event.target.value)}>
+          {!planner && <option value="">Loading planner…</option>}
+          <optgroup label="Claude Code">
+            {claudeModels.map(model => <option key={model} value={`claude:${model}`}>{label({ agent: "claude", model })}</option>)}
+          </optgroup>
+          <optgroup label="Codex">
+            {planner?.agent === "codex" && !models?.includes(planner.model) && <option value={`codex:${planner.model}`}>{label(planner)}</option>}
+            {models?.map(model => <option key={model} value={`codex:${model}`}>{label({ agent: "codex", model })}</option>)}
+            {!models?.length && <option disabled>{models ? "No models returned by Codex CLI" : "Loading models…"}</option>}
+          </optgroup>
+        </select>}
       </div>
       <div className="chat-log">
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
@@ -106,7 +149,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
               {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
             </div>
           )
-          : e.type === "text" ? <div key={i} className="msg bot">{e.text}</div>
+          : e.type === "text" ? <div key={i} className="msg bot"><small className="planner-name">{e.planner ? label(e.planner) : "Claude Code"}</small>{e.text}</div>
           : e.type === "tool" ? <div key={i} className="msg tool" title={toolLabel(e)}><Wrench />{toolLabel(e)}</div>
           : e.type === "error" ? <div key={i} className="msg error">{e.text}</div>
           : null,
@@ -154,7 +197,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
             disabled={!project}
             rows={2}
           />
-          <button className="primary" type="submit" disabled={!project || (!input.trim() && files.length === 0)}>Send</button>
+          <button className="primary" type="submit" disabled={!project || saving || (!input.trim() && files.length === 0)}>Send</button>
         </div>
       </form>
     </aside>

@@ -538,3 +538,7 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .detail details { border-bottom: 1px solid var(--line); }
 .detail .added { background: #16a34a24; }
 .detail .removed { background: #ef444424; }
+
+.chat-head:has(.planner-picker) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
+.planner-picker { width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font: inherit; font-weight: normal; }
+.planner-name { display: block; color: var(--muted); margin-bottom: var(--sp-1); }

@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StoreError, type ChatSession, type Project } from "./store.js";
+import { StoreError, type ChatSession, type Planner, type Project } from "./store.js";
+import { codexBinary } from "./codex.js";
 import { mcpCommand } from "./config.js";
 
 export interface ChatConfig {
@@ -10,6 +11,7 @@ export interface ChatConfig {
   dbPath: string;
   cwd: string;
   serverUrl: string;
+  codexBin?: string;
   claudeBin: string;
   actor: string;
 }
@@ -31,7 +33,8 @@ const isText = (a: Attachment) => a.type.startsWith("text/") || /\.(md|txt|json|
 
 export type ChatEvent =
   | { type: "user"; id: string; text: string; files?: string[] }
-  | { type: "text"; text: string }
+  | { type: "text"; text: string; planner?: Planner }
+  | { type: "planner"; planner: Planner }
   | { type: "tool"; name: string; input: unknown }
   | { type: "queued"; id: string; text: string; files?: string[] }
   | { type: "unqueued"; id: string }
@@ -39,7 +42,7 @@ export type ChatEvent =
   | { type: "error"; text: string };
 
 export interface QueuedMessage { id: string; text: string; files?: string[] }
-type Turn = QueuedMessage & { blocks: Record<string, unknown>[] };
+type Turn = QueuedMessage & { images: string[]; blocks: Record<string, unknown>[] };
 
 const SYSTEM = `You are the planning assistant for a small team's task board. Humans and Claude Code agents both work tasks there.
 
@@ -107,11 +110,35 @@ export class ChatManager {
   private queue: Turn[] = [];
   private sessionId: string;
   private started: boolean;
+  private thread: string;
+  private planner: Planner;
+  private failure = "";
+  private actualModel = "";
+  private receivedThread = false;
 
   constructor(private cfg: ChatConfig, private store: ChatStore, private projectId: string) {
     const meta = store.chatSession(projectId) ?? { session_id: randomUUID(), started: false };
     this.sessionId = meta.session_id;
     this.started = meta.started;
+    this.thread = meta.planner?.thread ?? meta.session_id;
+    this.planner = { agent: meta.planner?.agent ?? "claude", model: meta.planner?.model ?? "" };
+  }
+
+  selection() { return { ...this.planner, busy: this.busy }; }
+
+  select(agent: unknown, model: unknown) {
+    if (this.busy) throw new StoreError("chat is busy");
+    if ((agent !== "claude" && agent !== "codex") || typeof model !== "string" ||
+        (model !== "" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model)) ||
+        (agent === "codex" && !model)) throw new StoreError("Invalid planner or model");
+    if (agent !== this.planner.agent || model !== this.planner.model) {
+      this.planner = { agent, model };
+      this.thread = randomUUID();
+      this.started = false;
+      this.writeMeta();
+      this.emit({ type: "planner", planner: this.planner });
+    }
+    return this.selection();
   }
 
   history(): ChatEvent[] {
@@ -125,7 +152,7 @@ export class ChatManager {
 
   reset() {
     if (this.busy) throw new StoreError("chat is busy");
-    this.sessionId = randomUUID();
+    this.sessionId = this.thread = randomUUID();
     this.started = false;
     this.writeMeta();
   }
@@ -147,19 +174,21 @@ export class ChatManager {
     const total = files.reduce((n, f) => n + f.data.length, 0);
     if (total > MAX_UPLOAD * 1.4) throw new StoreError("attachments exceed 20 MB");
     const blocks: Record<string, unknown>[] = [];
+    const images: string[] = [];
     const saved: string[] = [];
     for (const f of files) {
       const name = f.name.replace(/[^\w.\-]+/g, "_").slice(0, 80) || "file";
       const path = join(this.uploadDir(), `${Date.now()}-${name}`);
       writeFileSync(path, Buffer.from(f.data, "base64"));
       saved.push(name);
+      if (IMAGE_TYPES.has(f.type)) images.push(path);
       if (IMAGE_TYPES.has(f.type)) blocks.push({ type: "image", source: { type: "base64", media_type: f.type, data: f.data } });
       else if (isText(f)) blocks.push({ type: "text", text: `Attached file ${name}:\n\n${Buffer.from(f.data, "base64").toString("utf8").slice(0, 200_000)}` });
       else blocks.push({ type: "text", text: `(The user attached ${name} of type ${f.type || "unknown"}; its contents cannot be shown here.)` });
     }
     const lead = `(This chat belongs to project "${this.store.getProject(this.projectId).name}". Use it for new root tasks and status questions unless the user says otherwise.)\n\n`;
     blocks.push({ type: "text", text: lead + (text || "See the attached files.") });
-    const turn: Turn = { id: randomUUID(), text, files: saved.length ? saved : undefined, blocks };
+    const turn: Turn = { images, id: randomUUID(), text, files: saved.length ? saved : undefined, blocks };
     if (this.busy) {
       this.queue.push(turn);
       this.emit({ type: "queued", id: turn.id, text, files: turn.files });
@@ -169,57 +198,97 @@ export class ChatManager {
     return { queued: false };
   }
 
-  private run({ id, text, files, blocks }: Turn) {
+  private run({ id, text, files, blocks, images }: Turn) {
     this.busy = true;
+    this.failure = "";
+    this.actualModel = "";
+    this.receivedThread = false;
+    if (!this.started) {
+      const history = this.history().filter(e => e.type === "user" || e.type === "text" || e.type === "tool");
+      if (history.length) blocks.unshift({ type: "text", text: "Prior conversation for context only. Do not repeat previous actions.\n" + JSON.stringify(history) });
+    }
     this.emit({ type: "user", id, text, files });
-    const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
-    const args = [
+    const { agent, model } = this.planner;
+    const env = { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl };
+    const tasks = { ...mcpCommand(), env };
+    const codex = agent === "codex";
+    const args = codex ? [
+      "exec", "--sandbox", "read-only", ...(this.started ? ["resume"] : []),
+      "--json", "--skip-git-repo-check", "-m", model,
+      "-c", `developer_instructions=${JSON.stringify(SYSTEM)}`,
+      "-c", `mcp_servers.tasks.command=${JSON.stringify(tasks.command)}`,
+      "-c", `mcp_servers.tasks.args=${JSON.stringify(tasks.args)}`,
+      "-c", `mcp_servers.tasks.env={${Object.entries(env).map(([k,v]) => k + "=" + JSON.stringify(v)).join(",")}}`,
+      ...images.flatMap(path => ["-i", path]),
+      ...(this.started ? [this.thread] : []), "-",
+    ] : [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-      "--tools", "", "--mcp-config", mcp, "--strict-mcp-config",
+      "--tools", "", "--mcp-config", JSON.stringify({ mcpServers: { tasks } }), "--strict-mcp-config",
       "--permission-mode", "auto", "--append-system-prompt", SYSTEM,
-      ...(this.started ? ["--resume", this.sessionId] : ["--session-id", this.sessionId]),
+      ...(model ? ["--model", model] : []),
+      this.started ? "--resume" : "--session-id", this.thread,
     ];
-    const child = spawn(this.cfg.claudeBin, args, { cwd: this.cfg.cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
-    child.stdin?.on("error", () => {});
-    child.stdin?.end(JSON.stringify({ type: "user", message: { role: "user", content: blocks } }) + "\n");
+    const child = spawn(codex ? this.cfg.codexBin ?? codexBinary() : this.cfg.claudeBin, args, { cwd: this.cfg.cwd });
+    child.stdin.on("error", () => {});
+    child.stdin.end(codex ? blocks.filter(b => b.type === "text").map(b => b.text).join("\n\n")
+      : JSON.stringify({ type: "user", message: { role: "user", content: blocks } }) + "\n");
+    child.stdout.setEncoding("utf8");
     let buf = "";
     let stderr = "";
     let gotResult = false;
-    child.stdout?.on("data", (d: Buffer) => {
-      buf += d.toString();
+    child.stdout?.on("data", (d: string) => {
+      buf += d;
       const lines = buf.split("\n");
       buf = lines.pop() ?? "";
       for (const line of lines) if (line.trim()) gotResult = this.handle(line) || gotResult;
     });
     child.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
-    child.on("error", (e) => this.finish(`could not start claude: ${e.message}`));
-    child.on("exit", (code) => {
+    child.on("error", (e) => { this.failure = e.message; });
+    child.on("close", (code) => {
       if (buf.trim()) gotResult = this.handle(buf) || gotResult;
-      this.finish(code === 0 || gotResult ? null : `claude exited with code ${code}: ${stderr.trim().slice(-400)}`);
+      this.finish(this.failure || (code === 0 && gotResult ? null : stderr.trim().slice(-600) || `No completed turn (exit ${code})`));
     });
   }
 
   private handle(line: string): boolean {
     let m: Record<string, unknown>;
     try { m = JSON.parse(line); } catch { return false; }
+    if (this.planner.agent === "codex") {
+      if (m.type === "thread.started" && typeof m.thread_id === "string") {
+        this.thread = m.thread_id;
+        this.receivedThread = true;
+      }
+      if (m.type === "item.completed") {
+        const item = m.item as { type: string; text?: string; tool?: string; arguments?: unknown };
+        if (item?.type === "agent_message" && item.text) this.emit({ type: "text", text: item.text, planner: this.planner });
+        if (item?.type === "mcp_tool_call") this.emit({ type: "tool", name: item.tool ?? "tool", input: item.arguments });
+      }
+      if (m.type === "error" || m.type === "turn.failed")
+        this.failure = String((m.error as { message?: string })?.message ?? m.message ?? (this.failure || "Turn failed"));
+      if (m.type === "turn.completed") { this.failure = ""; return true; }
+      return false;
+    }
+    if (m.type === "system" && typeof m.model === "string") this.actualModel = m.model;
     if (m.type === "assistant") {
+      this.actualModel = (m.message as { model?: string })?.model || this.actualModel;
       const content = (m.message as { content?: { type: string; text?: string; name?: string; input?: unknown }[] })?.content ?? [];
       for (const c of content) {
-        if (c.type === "text" && c.text?.trim()) this.emit({ type: "text", text: c.text });
+        if (c.type === "text" && c.text?.trim()) this.emit({ type: "text", text: c.text, planner: { ...this.planner, model: this.actualModel || this.planner.model } });
         if (c.type === "tool_use") this.emit({ type: "tool", name: (c.name ?? "").replace(/^mcp__tasks__/, ""), input: c.input });
       }
     }
     if (m.type === "result") {
-      if (m.is_error) this.emit({ type: "error", text: String(m.result ?? m.subtype) });
+      if (m.is_error || m.subtype !== "success") this.failure = String(m.result || m.errors || m.subtype || "Turn failed");
       return true;
     }
     return false;
   }
 
   private finish(error: string | null) {
-    this.started = true;
+    if (!error) this.started = this.planner.agent === "claude" || this.receivedThread;
+    else if (!this.started) this.thread = randomUUID();
     this.writeMeta();
-    if (error) this.emit({ type: "error", text: error });
+    if (error) this.emit({ type: "error", text: `${this.planner.agent} · ${this.planner.model || "default"}: ${error}` });
     this.busy = false;
     this.emit({ type: "done" });
     const next = this.queue.shift();
@@ -230,10 +299,10 @@ export class ChatManager {
   }
 
   private emit(e: ChatEvent) {
-    if (e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") this.store.appendChatEvent(this.projectId, this.sessionId, e);
+    if (e.type !== "planner" && e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") this.store.appendChatEvent(this.projectId, this.sessionId, e);
     for (const l of this.listeners) l(e);
   }
 
   private uploadDir() { const d = join(this.cfg.dir, "uploads"); mkdirSync(d, { recursive: true }); return d; }
-  private writeMeta() { this.store.setChatSession(this.projectId, { session_id: this.sessionId, started: this.started }); }
+  private writeMeta() { this.store.setChatSession(this.projectId, { session_id: this.sessionId, started: this.started, planner: { ...this.planner, thread: this.thread } }); }
 }
