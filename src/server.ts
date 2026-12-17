@@ -8,7 +8,7 @@ import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./
 import { SessionManager } from "./sessions.js";
 import { ChatHub, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
-import { gitInfo } from "./git.js";
+import { GIT_ACTIONS, gitAction, gitInfo, type GitAction } from "./git.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 
@@ -120,6 +120,25 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
   if (req.method === "GET" && gm) return json(res, 200, await gitInfo(store.getProject(gm[1]!).path));
+  const gam = /^\/api\/projects\/([^/]+)\/git\/([\w-]+)$/.exec(path);
+  if (gam) {
+    const project = store.getProject(gam[1]!);
+    const action = gam[2]!;
+    if (req.method === "GET" && action === "events") return json(res, 200, store.gitEvents(project.id));
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (!GIT_ACTIONS.includes(action as GitAction)) return json(res, 404, { error: "not found" });
+    const body = await readBody(req);
+    const input = { branch: typeof body.branch === "string" ? body.branch : undefined, path: typeof body.path === "string" ? body.path : undefined, message: typeof body.message === "string" ? body.message : undefined };
+    const target = input.branch ?? input.path ?? "";
+    try {
+      const output = await gitAction(project.path, action as GitAction, input);
+      store.logGitAction(project.id, actor, action, [target, output].filter(Boolean).join(": "), true);
+      return json(res, 200, { output, info: await gitInfo(project.path), events: store.gitEvents(project.id) });
+    } catch (e) {
+      if (e instanceof StoreError) store.logGitAction(project.id, actor, action, [target, e.message].filter(Boolean).join(": "), false);
+      throw e;
+    }
+  }
   if (req.method === "POST" && path === "/api/tasks") {
     const body = await readBody(req);
     return json(res, 200, store.create(actor, {
