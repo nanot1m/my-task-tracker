@@ -95,15 +95,16 @@ export class SessionManager {
     }
   }
 
-  launch(taskId: string, opts: { parent?: string | null; agent?: Agent } = {}): Session {
+  launch(taskId: string, opts: { parent?: string | null; agent?: Agent; model?: string } = {}): Session {
     const parentSessionId = opts.parent ?? null;
+    if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model))) throw new StoreError("invalid model id");
     const agent: Agent = opts.agent ?? "claude";
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
     this.checkCaps(taskId);
     const { cwd, branch, resumed } = this.prepareWorktree(task);
-    return this.spawn(task, { cwd, agent, parentSessionId, messages: null, branch, resumed });
+    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
   }
 
   message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
@@ -230,18 +231,19 @@ export class SessionManager {
     return { cwd, branch, resumed };
   }
 
-  private spawn(task: Task, o: { cwd: string; branch: string | null; resumed: boolean; agent: Agent; parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null }): Session {
+  private spawn(task: Task, o: { cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null; parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null }): Session {
     const previous = o.previous ?? null;
     const canResume = previous?.agent === "claude" && o.agent === "claude" && !!previous?.conversation_id;
     const conversationId = canResume ? previous!.conversation_id : o.agent === "claude" ? randomUUID() : null;
+    const project = task.project_id ? this.store.getProject(task.project_id) : null;
+    const model = o.model ?? previous?.model ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
     const actor = previous?.actor;
-    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, conversationId, ...(actor ? { actor } : {}) });
+    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, ...(actor ? { actor } : {}) });
     const text = o.messages === null
       ? prompt(task, session.actor, o.branch, o.resumed)
       : resumePrompt(task, session.actor, o.messages, !canResume);
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
-    const project = task.project_id ? this.store.getProject(task.project_id) : null;
-    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, project?.codex_model || this.cfg.codexModel || null);
+    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
     const startedAt = Date.now();
     const log = createWriteStream(this.logPath(session.id), { flags: "a" });
     const child = spawn(bin, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
@@ -318,7 +320,7 @@ export class SessionManager {
     return items;
   }
 
-  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, codexModel: string | null): [string, string[]] {
+  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, model: string | null): [string, string[]] {
     const mcp = mcpCommand();
     if (agent === "codex") {
       return [this.cfg.codexBin, [
@@ -326,13 +328,14 @@ export class SessionManager {
         "-c", `mcp_servers.tasks.command=${JSON.stringify(mcp.command)}`,
         "-c", `mcp_servers.tasks.args=${JSON.stringify(mcp.args)}`,
         "-c", `mcp_servers.tasks.env=${toml(env)}`,
-        ...(codexModel ? ["-m", codexModel] : []),
+        ...(model ? ["-m", model] : []),
         ...this.cfg.codexArgs,
         task,
       ]];
     }
     return [this.cfg.claudeBin, [
       "-p", task,
+      ...(model ? ["--model", model] : []),
       "--output-format", "stream-json", "--verbose",
       "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env } } }), "--strict-mcp-config",
       "--permission-mode", "auto",

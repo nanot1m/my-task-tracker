@@ -144,8 +144,8 @@ server.registerTool("unassign_task", {
 
 server.registerTool("launch_agent", {
   description: "Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
-  inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional() },
-}, ({ id, agent }) => board(`/api/tasks/${id}/launch`, agent ? { agent } : {}));
+  inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional(), model: z.string().optional() },
+}, ({ id, agent, model }) => board(`/api/tasks/${id}/launch`, { agent, model }));
 
 server.registerTool("message_agent", {
   description: "Send a message to the agent working a task: resolve conflicts, address review comments, change approach. Delivered when its current run ends, or resumes the agent in its worktree if it has finished.",

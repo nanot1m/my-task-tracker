@@ -268,7 +268,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       const parent = by && store.findSession(by) ? by : null;
       const agent = (body.agent ?? "claude") as Agent;
       if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
-      return json(res, 200, sessions.launch(id, { parent, agent }));
+      return json(res, 200, sessions.launch(id, { parent, agent, model: body.model as string | undefined }));
     }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);

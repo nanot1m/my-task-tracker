@@ -1,8 +1,8 @@
 import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, Play, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
-import { memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -28,7 +28,7 @@ export interface Task {
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
-  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
+  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
   waiting: boolean;
 }
 type Agent = "claude" | "codex";
@@ -225,14 +225,25 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
   );
 }
 
+const CodexModels = createContext<string[]>([]);
+const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+
 function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
+  const models = useContext(CodexModels);
+  const modelKey = `tt.model.${t.project_id ?? "global"}.${agent}`;
+  const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(modelKey) ?? "");
+  const pick = (choice: string) => {
+    const [next, id] = choice.split("|") as [Agent, string];
+    localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
+    pickAgent(next);
+  };
   const launch = async () => {
     setError(null);
     setLaunching(true);
-    const err = await post(`/api/tasks/${t.id}/launch`, { agent });
+    const err = await post(`/api/tasks/${t.id}/launch`, { agent, model: model || undefined });
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
@@ -256,18 +267,33 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && t.status !== "done" && t.status !== "cancelled" && (
-          <span className="launch">
-            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : <><Play /> Run {AGENT_NAMES[agent]}</>}</button>
-            <select value={agent} onChange={(e) => pickAgent(e.target.value as Agent)} title="Agent">
-              {(Object.keys(AGENT_NAMES) as Agent[]).map((a) => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
-            </select>
-          </span>
+          <div className="launch">
+            <span className="split">
+              <button className="primary" disabled={launching} onClick={launch}>
+                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : "Run"}
+              </button>
+              <label className="picker">
+                <ChevronDown />
+                <select aria-label="Agent and model" disabled={launching} value={`${agent}|${model}`} onChange={e => pick(e.target.value)}>
+                  {(["claude", "codex"] as const).map(a => {
+                    const ids = a === "claude" ? claudeModels : models;
+                    return <optgroup key={a} label={AGENT_NAMES[a]}>
+                      <option value={a + "|"}>{AGENT_NAMES[a]} default</option>
+                      {a === agent && model && !ids.includes(model) && <option value={a + "|" + model}>{model}</option>}
+                      {ids.map(id => <option key={id} value={a + "|" + id}>{id}</option>)}
+                    </optgroup>;
+                  })}
+                </select>
+              </label>
+            </span>
+            <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
+          </div>
         )}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
-        {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
+        {t.status === "todo" && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
         {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
         {t.status !== "done" && t.status !== "cancelled" && (
           <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
         )}
@@ -356,6 +382,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
+          {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && (live || s.exit_code !== 0) && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
@@ -491,6 +518,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
+          {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           <MergeChip merge={t.merge} />
@@ -786,7 +814,7 @@ export function App() {
 
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
   return (
-    <>
+    <CodexModels.Provider value={models}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
@@ -869,6 +897,6 @@ export function App() {
         <div className="scrim" onClick={layout.dismiss} />
       )}
       </div>
-    </>
+    </CodexModels.Provider>
   );
 }

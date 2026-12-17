@@ -83,6 +83,7 @@ export interface Session {
   task_id: string;
   parent_id: string | null;
   agent: Agent;
+  model: string | null;
   conversation_id: string | null;
   actor: string;
   pid: number | null;
@@ -292,6 +293,7 @@ export class Store {
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
+    if (!columns("sessions").includes("model")) this.db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
@@ -683,15 +685,15 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; conversationId?: string | null; actor?: string } = {}): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string } = {}): Session {
     this.get(taskId);
     const parentId = opts.parentId ?? null;
     const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
     if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(id, taskId, parentId, agent, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
+      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
     return this.getSession(id);
   }
 
