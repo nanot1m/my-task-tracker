@@ -437,16 +437,18 @@ export function App() {
     const m = /^#\/(git|canvas)\//.exec(location.hash);
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const layout = useLayout();
+  const { selectedId, closeTask } = layout;
   const [dropTarget, setDropTarget] = useState<Status | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
-  const layout = useLayout({ detail: selected !== null });
+  const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
+  const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
   useEffect(() => {
-    if (!selectedId) return;
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") setSelectedId(null); };
+    if (!taskVisible || !selectedId) return;
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeTask(); };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [selectedId]);
+  }, [selectedId, taskVisible, closeTask]);
 
   const onCreated = (p: Project) => {
     setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -525,19 +527,19 @@ export function App() {
   return (
     <>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
-        left={<button className={`quiet toggle ${layout.hidden.sidebar ? "" : "on"}`} onClick={() => layout.toggle("sidebar")} title="Toggle projects (⌘B)" aria-pressed={!layout.hidden.sidebar}>▤</button>}
+        left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}>▤</button>}
         right={<>
           <span className="stat" title={byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ") || undefined}>
             <span className={`dot-inline ${running > 0 ? "on" : ""}`} aria-hidden />{running} agent{running === 1 ? "" : "s"} running
           </span>
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
-          <button className={`quiet toggle ${layout.hidden.detail ? "" : "on"}`} onClick={() => layout.toggle("detail")} title="Toggle task details (⌘I)" aria-pressed={!layout.hidden.detail} disabled={!selected}>▯</button>
-          <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
+          <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}>▯</button>
+          <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}>▥</button>
         </>}
       />
       {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
-      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--chat-w": `${layout.widths.chat}px`, "--detail-w": `${layout.widths.detail}px` } as React.CSSProperties}>
-      {!layout.hidden.sidebar && (
+      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px` } as React.CSSProperties}>
+      {layout.sidebarOpen && (
         <div className="pane sidebar-pane">
           <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
           <Divider panel="sidebar" side="left" width={layout.widths.sidebar} onResize={layout.resize} onReset={layout.reset} />
@@ -585,27 +587,31 @@ export function App() {
               <h2><span className="col-title">{col.title}</span><span className="count">{items.length}</span></h2>
               <div className="cards">
                 {items.length === 0 && <EmptyState compact title={dropTarget === col.status ? "Drop to move here" : "Nothing here"} />}
-                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => { setSelectedId(id); if (layout.hidden.detail) layout.toggle("detail"); }} />)}
+                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
               </div>
             </section>
           );
         })}
         </div>}
       </main>}
-      {selected && !layout.hidden.detail && (
-        <div className="pane detail-pane">
-          <Divider panel="detail" side="right" width={layout.widths.detail} onResize={layout.resize} onReset={layout.reset} />
-          <TaskDetail t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={() => setSelectedId(null)} />
+      {layout.open && (
+        <div className="pane right-pane">
+          <Divider panel="right" side="right" width={layout.widths.right} onResize={layout.resize} onReset={layout.reset} />
+          <div className="panel-tabs" role="group" aria-label="Right panel">
+            <button className={taskVisible ? "on" : "quiet"} aria-pressed={taskVisible} onClick={() => layout.selectTab("detail")}>Task</button>
+            <button className={chatVisible ? "on" : "quiet"} aria-pressed={chatVisible} onClick={() => layout.selectTab("chat")}>Project chat</button>
+            <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
+          </div>
+          {taskVisible && (selected
+            ? <TaskDetail key={selected.id} t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeTask} />
+            : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
+          <div className="project-chat" hidden={!chatVisible}>
+            <Chat project={active ?? (projects.length === 1 ? projects[0]! : null)} />
+          </div>
         </div>
       )}
-      {!layout.hidden.chat && (
-        <div className="pane chat-pane">
-          <Divider panel="chat" side="right" width={layout.widths.chat} onResize={layout.resize} onReset={layout.reset} />
-          <Chat project={active ?? (projects.length === 1 ? projects[0]! : null)} />
-        </div>
-      )}
-      {layout.overlay && (!layout.hidden.sidebar || !layout.hidden.chat || (selected && !layout.hidden.detail)) && (
-        <div className="scrim" onClick={() => { if (!layout.hidden.sidebar) layout.toggle("sidebar"); if (!layout.hidden.chat) layout.toggle("chat"); setSelectedId(null); }} />
+      {layout.overlay && (layout.sidebarOpen || layout.open) && (
+        <div className="scrim" onClick={layout.dismiss} />
       )}
       </div>
     </>

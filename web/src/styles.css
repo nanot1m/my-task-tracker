@@ -138,9 +138,12 @@ button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: va
 .layout { display: flex; flex: 1; min-height: 0; position: relative; }
 .pane { position: relative; display: flex; flex-shrink: 0; min-height: 0; }
 .sidebar-pane { width: var(--sidebar-w); }
-.chat-pane { width: var(--chat-w); }
-.detail-pane { width: var(--detail-w); }
-.pane > .sidebar, .pane > .chat, .pane > .detail { flex: 1; min-width: 0; }
+.right-pane { width: var(--right-w); flex-direction: column; background: var(--surface); }
+.panel-tabs { display: flex; padding: 6px; gap: 4px; border: 1px solid var(--line); flex-wrap: wrap; }
+.panel-tabs button:last-child { margin-left: auto; }
+.project-chat:not([hidden]) { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.detail > .hint { padding: 12px; }
+.pane > .sidebar, .project-chat > .chat, .pane > .detail { flex: 1; min-width: 0; }
 .board-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .toolbar { display: flex; align-items: center; gap: var(--sp-3-5); flex-wrap: wrap; padding: var(--sp-2-5) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--surface); }
 .board { flex: 1; min-width: 0; min-height: 0; }
@@ -156,8 +159,7 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .toggle.on { color: var(--text); }
 .layout.overlay .pane { position: absolute; top: 0; bottom: 0; z-index: 4; box-shadow: var(--shadow-overlay); }
 .layout.overlay .sidebar-pane { left: 0; }
-.layout.overlay .chat-pane { right: 0; }
-.layout.overlay .detail-pane { right: 0; }
+.layout.overlay .right-pane { right: 0; }
 .layout.overlay .scrim { position: absolute; inset: 0; z-index: 3; background: var(--scrim); }
 
 /* sidebar */
