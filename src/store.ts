@@ -264,6 +264,9 @@ export const mergeBody = (d: MergeDecision): string => {
   return `${head} ${d.outcome}: ${d.reason ?? ""} (${d.url})`;
 };
 
+export const WAITING_REASON = /^(checks still running|GitHub has not computed)/;
+export const isWaiting = (d: MergeDecision): boolean => d.outcome === "skipped" && WAITING_REASON.test(d.reason ?? "");
+
 export const parseMerge = (body: string): MergeDecision | null => {
   const merged = /^(auto-)?merged (\S+)$/.exec(body);
   if (merged) return { outcome: "merged", auto: !!merged[1], reason: null, url: merged[2]! };
@@ -486,6 +489,13 @@ export class Store {
     this.db.prepare("UPDATE tasks SET last_update = ?, updated_at = ? WHERE id = ?").run(body, now(), id);
     this.log(id, actor, "merge", body);
     return this.get(id);
+  }
+
+  // Tasks whose latest merge event is an auto-merge skip that only waited on GitHub.
+  pendingAutoMerges(): string[] {
+    const rows = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'merge' AND id IN (SELECT MAX(id) FROM events WHERE kind = 'merge' GROUP BY task_id) ORDER BY id")
+      .all() as unknown as { task_id: string; body: string }[];
+    return rows.filter((r) => { const d = parseMerge(r.body); return d && d.auto && isWaiting(d); }).map((r) => r.task_id);
   }
 
   setStatus(actor: string, id: string, status: Status, message?: string): Task {

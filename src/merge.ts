@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { Store, StoreError, type Task } from "./store.js";
+import { Store, StoreError, isWaiting, type Task } from "./store.js";
 
 const run = promisify(execFile);
 
@@ -69,7 +69,7 @@ export const cleanupBranch = async (repo: string, branch: string): Promise<strin
   return done;
 };
 
-export interface MergeOptions { auto?: boolean }
+export interface MergeOptions { auto?: boolean; retry?: boolean }
 
 // Branch protection is left to GitHub: a manual merge is attempted and its rejection reported; auto-merge pre-checks and skips.
 export const mergeTaskPr = async (store: Store, actor: string, taskId: string, opts: MergeOptions = {}): Promise<Task> => {
@@ -83,7 +83,10 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
     return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`);
   }
-  if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) return store.recordMerge(actor, taskId, { outcome: "skipped", auto, reason: why, url });
+  if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
+    const decision = { outcome: "skipped" as const, auto, reason: why, url };
+    return opts.retry && isWaiting(decision) ? task : store.recordMerge(actor, taskId, decision);
+  }
   const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
   try {
     await gh(["pr", "merge", url, "--squash", "--delete-branch"], repo && existsSync(repo) ? repo : undefined);
@@ -103,7 +106,8 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   return store.get(taskId);
 };
 
-// Auto-merge fires once per "done" status event posted by an agent on a project that opted in.
+// Auto-merge fires once per "done" status event posted by an agent on a project that opted in,
+// then re-polls PRs it skipped only because GitHub was still computing checks or mergeability.
 export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
@@ -121,10 +125,24 @@ export class AutoMerger {
       const task = this.store.get(e.task_id);
       const url = this.store.pullRequest(task.id);
       if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
-      this.busy.add(task.id);
-      mergeTaskPr(this.store, "system", task.id, { auto: true })
-        .catch((err) => this.store.recordMerge("system", task.id, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
-        .finally(() => { this.busy.delete(task.id); this.onChange(task.id); });
+      this.start(task.id, url);
     }
+  }
+
+  retry() {
+    for (const id of this.store.pendingAutoMerges()) {
+      if (this.busy.has(id)) continue;
+      const task = this.store.get(id);
+      const url = this.store.pullRequest(id);
+      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      this.start(id, url, true);
+    }
+  }
+
+  private start(taskId: string, url: string, retry = false) {
+    this.busy.add(taskId);
+    mergeTaskPr(this.store, "system", taskId, { auto: true, retry })
+      .catch((err) => this.store.recordMerge("system", taskId, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
+      .finally(() => { this.busy.delete(taskId); this.onChange(taskId); });
   }
 }
