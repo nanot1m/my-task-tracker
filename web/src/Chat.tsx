@@ -1,5 +1,5 @@
 import { Paperclip, Wrench, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 type ChatEvent =
   | { type: "user"; id?: string; text: string; files?: string[] }
@@ -38,7 +38,13 @@ export function Chat({ project }: { project: { id: string; name: string } | null
   const [busy, setBusy] = useState(false);
   const [queue, setQueue] = useState<Queued[]>([]);
   const [drag, setDrag] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  const lastTop = useRef(0);
+  const animating = useRef(false);
+  const [unread, setUnread] = useState(false);
+  const [snapshot, setSnapshot] = useState(0);
+  const [arrival, setArrival] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
 
   const addFiles = async (list: FileList | File[] | null) => {
@@ -49,16 +55,31 @@ export function Chat({ project }: { project: { id: string; name: string } | null
 
   const base = project ? `/api/projects/${project.id}/chat` : null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    following.current = true;
+    animating.current = false;
+    lastTop.current = 0;
+    setUnread(false);
     setEvents([]);
     setQueue([]);
     setBusy(false);
     if (!base) return;
-    fetch(base).then((r) => r.json()).then(setEvents);
-    fetch(`${base}/queue`).then((r) => r.json()).then((q: Queued[]) => { setQueue(q); if (q.length) setBusy(true); });
+    let closed = false;
+    fetch(base).then((r) => r.json()).then((history: ChatEvent[]) => {
+      if (closed) return;
+      setEvents(history);
+      setSnapshot((n) => n + 1);
+    });
+    fetch(`${base}/queue`).then((r) => r.json()).then((q: Queued[]) => {
+      if (closed) return;
+      setQueue(q);
+      if (q.length) setBusy(true);
+      setSnapshot((n) => n + 1);
+    });
     const es = new EventSource(`${base}/stream`);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as ChatEvent;
+      if (e.type !== "done" && e.type !== "unqueued") setArrival((n) => n + 1);
       if (e.type === "done") setBusy(false);
       else if (e.type === "queued") setQueue((q) => [...q, e]);
       else if (e.type === "unqueued") setQueue((q) => q.filter((x) => x.id !== e.id));
@@ -67,10 +88,37 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         setEvents((prev) => [...prev, e]);
       }
     };
-    return () => es.close();
+    return () => { closed = true; es.close(); };
   }, [base]);
 
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [events, busy, queue]);
+  const jump = (behavior: ScrollBehavior) => {
+    const el = log.current!;
+    following.current = true;
+    lastTop.current = el.scrollTop;
+    animating.current = behavior === "smooth";
+    setUnread(false);
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  };
+
+  useLayoutEffect(() => {
+    if (following.current) jump("instant");
+  }, [snapshot]);
+
+  useLayoutEffect(() => {
+    if (!arrival) return;
+    if (following.current) jump("smooth");
+    else setUnread(true);
+  }, [arrival]);
+
+  const trackScroll = () => {
+    const el = log.current!;
+    const nearBottom = el.scrollHeight - el.clientHeight - el.scrollTop <= 64;
+    // Intermediate animation frames can still be far from the bottom.
+    if (nearBottom || el.scrollTop < lastTop.current) animating.current = false;
+    lastTop.current = el.scrollTop;
+    following.current = nearBottom || animating.current;
+    if (nearBottom) setUnread(false);
+  };
 
   const send = async () => {
     const text = input.trim();
@@ -79,7 +127,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     const payload = files.map(({ name, type, data }) => ({ name, type, data }));
     setFiles([]);
     const r = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, files: payload }) });
-    if (!r.ok) { const err = (await r.json()) as { error: string }; setEvents((p) => [...p, { type: "error", text: err.error }]); }
+    if (!r.ok) { const err = (await r.json()) as { error: string }; setArrival((n) => n + 1); setEvents((p) => [...p, { type: "error", text: err.error }]); }
   };
 
   const unqueue = (id: string) => fetch(`${base}/queue/${id}`, { method: "DELETE" });
@@ -88,6 +136,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     if (!base || busy || !confirm(`Start a new chat for ${project!.name}? The board is unaffected.`)) return;
     await fetch(`${base}/reset`, { method: "POST" });
     setEvents([]);
+    jump("instant");
   };
 
   return (
@@ -96,7 +145,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
         <button className="quiet" onClick={reset} disabled={!project}>New chat</button>
       </div>
-      <div className="chat-log">
+      <div className="chat-log" ref={log} onScroll={trackScroll}>
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
         {project && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {events.map((e, i) =>
@@ -123,8 +172,8 @@ export function Chat({ project }: { project: { id: string; name: string } | null
             </span>
           </div>
         ))}
-        <div ref={bottom} />
       </div>
+      {unread && <button className="chat-jump" onClick={() => jump("instant")}>New messages ↓</button>}
       <form
         className={`chat-input ${drag ? "drag" : ""}`}
         onSubmit={(e) => { e.preventDefault(); send(); }}
