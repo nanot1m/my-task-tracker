@@ -8,7 +8,8 @@ import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./
 import { SessionManager } from "./sessions.js";
 import { ChatHub, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
-import { GIT_ACTIONS, gitAction, gitInfo, type GitAction } from "./git.js";
+import { GIT_ACTIONS, LOG_PAGE, gitAction, type GitAction } from "./git.js";
+import { GitCache } from "./gitcache.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { summarizeCanvas } from "./canvas.js";
@@ -27,6 +28,7 @@ const MIME: Record<string, string> = {
 
 const store = new Store(DB_PATH);
 const actor = defaultActor();
+const gitCache = new GitCache(Number(process.env.TT_GIT_CACHE_MS ?? 3000));
 const clients = new Set<ServerResponse>();
 const sessions = new SessionManager(store, {
   worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
@@ -107,6 +109,7 @@ setInterval(() => {
 }, 500).unref();
 
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
+  const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && path === "/api/board") return json(res, 200, board());
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
@@ -124,12 +127,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     return json(res, 200, store.setCodexModel(store.resolveProject(decodeURIComponent(cmm[1]!)).id, typeof body.model === "string" ? body.model : null));
   }
   const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
-  if (req.method === "GET" && gm) return json(res, 200, await gitInfo(store.getProject(gm[1]!).path));
+  if (req.method === "GET" && gm) return json(res, 200, await gitCache.info(store.getProject(gm[1]!).path, url.searchParams.has("refresh")));
   const gam = /^\/api\/projects\/([^/]+)\/git\/([\w-]+)$/.exec(path);
   if (gam) {
     const project = store.getProject(gam[1]!);
     const action = gam[2]!;
     if (req.method === "GET" && action === "events") return json(res, 200, store.gitEvents(project.id));
+    if (req.method === "GET" && action === "log") return json(res, 200, await gitCache.log(project.path, Number(url.searchParams.get("skip") ?? 0), Number(url.searchParams.get("limit") ?? LOG_PAGE)));
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
     if (!GIT_ACTIONS.includes(action as GitAction)) return json(res, 404, { error: "not found" });
     const body = await readBody(req);
@@ -138,7 +142,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     try {
       const output = await gitAction(project.path, action as GitAction, input);
       store.logGitAction(project.id, actor, action, [target, output].filter(Boolean).join(": "), true);
-      return json(res, 200, { output, info: await gitInfo(project.path), events: store.gitEvents(project.id) });
+      gitCache.invalidate(project.path);
+      return json(res, 200, { output, info: await gitCache.info(project.path, true), events: store.gitEvents(project.id) });
     } catch (e) {
       if (e instanceof StoreError) store.logGitAction(project.id, actor, action, [target, e.message].filter(Boolean).join(": "), false);
       throw e;
@@ -200,7 +205,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (sm) {
     const [, sid = "", action] = sm;
     if (req.method === "GET" && action === "log") {
-      const after = Number(new URL(req.url ?? "/", "http://x").searchParams.get("after") ?? 0);
+      const after = Number(url.searchParams.get("after") ?? 0);
       return json(res, 200, sessions.log(sid, after));
     }
     if (req.method === "POST" && (action === "pause" || action === "resume" || action === "stop")) return json(res, 200, sessions.signal(sid, action));
