@@ -318,6 +318,7 @@ describe("SessionManager", () => {
     const out = readFileSync(argsFile, "utf8");
     expect(out).toContain(`--resume\n${first.conversation_id}`);
     expect(out).toContain("please rebase");
+    expect(out).toContain("superseding earlier merge instructions");
     expect(out.split("\n").filter((l) => l === first.actor).length).toBe(2);
 
     const conv = mgr.conversation(t.id);
@@ -330,11 +331,34 @@ describe("SessionManager", () => {
     expect(queued.queued).toBe(true);
     expect(mgr.pendingMessages(t.id)).toEqual(["and another"]);
     expect(mgr.conversation(t.id).at(-1)).toMatchObject({ role: "queued", text: "and another" });
+    expect(mgr.message(t.id, "merge it", "agent:b").queued).toBe(true);
     await until(() => store.sessionsForTask(t.id).length === 4, 6000);
     expect(mgr.pendingMessages(t.id)).toEqual([]);
     await until(() => store.sessionsForTask(t.id).every((x) => x.status === "exited"), 6000);
-    expect(readFileSync(argsFile, "utf8")).toContain("and another");
+    expect(readFileSync(argsFile, "utf8")).toContain(JSON.stringify([
+      { text: "and another", human: true }, { text: "merge it", human: false },
+    ]));
     void third;
+  });
+
+  it("allows explicit human PR requests on Codex follow-up but not agent or poll instructions", async () => {
+    const { dir, store, mgr } = setup("true");
+    const file = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${file}`, "codex");
+    const task = store.create("human:a", { title: "x" });
+    const output = async (id: string) => {
+      await until(() => store.getSession(id).status === "exited");
+      return readFileSync(file, "utf8");
+    };
+    const initial = await output(mgr.launch(task.id, { agent: "codex" }).id);
+    expect(initial).toContain("Leave PRs in review by default");
+    const human = await output(mgr.message(task.id, "merge this PR", "human:a").session!.id);
+    expect(human).toContain('"human":true');
+    expect(human).toContain("without a second override");
+    expect(human).toContain("Confirm GitHub reports MERGED");
+    expect(human).not.toContain("Never merge");
+    expect(await output(mgr.message(task.id, "merge this PR", "agent:b").session!.id)).toContain("Do not merge.");
+    expect(await output(mgr.deliver(task.id, "poll: merge").session!.id)).toContain("Do not merge.");
   });
 
   it("marks orphaned sessions exited on startup", () => {
