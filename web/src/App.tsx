@@ -1,6 +1,8 @@
 import { activity, needsAttention } from "./activity";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
 import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, Play, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
-import { Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -41,7 +43,7 @@ interface PrStatus {
 interface Artifact { label: string | null; url: string; pr: PrStatus | null }
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
-interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 interface Poll {
   id: string;
   task_id: string;
@@ -139,6 +141,7 @@ function Avatar({ id }: { id: string | null }) {
 function Log({ id, live }: { id: string; live: boolean }) {
   const [lines, setLines] = useState<LogLine[]>([]);
   useEffect(() => {
+    setLines([]);
     let next = 0;
     let stop = false;
     const tick = async () => {
@@ -159,8 +162,6 @@ function Log({ id, live }: { id: string; live: boolean }) {
 
 function TaskChat({ id, live }: { id: string; live: boolean }) {
   const [items, setItems] = useState<ConversationItem[] | null>(null);
-  const [text, setText] = useState("");
-  const [sending, setSending] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let stop = false;
@@ -173,15 +174,6 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
     return () => { stop = true; clearInterval(h); };
   }, [id, live]);
   useEffect(() => { bottom.current?.scrollIntoView({ block: "nearest" }); }, [items?.length]);
-  const send = async () => {
-    const m = text.trim();
-    if (!m || sending) return;
-    setSending(true);
-    const err = await post(`/api/tasks/${id}/message`, { message: m });
-    setSending(false);
-    if (err) return alert(err);
-    setText("");
-  };
   return (
     <div className="task-chat">
       <div className="task-chat-log">
@@ -196,10 +188,7 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
               </div>)}
         <div ref={bottom} />
       </div>
-      <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={live ? "Message is delivered when this run ends" : "Tell the agent what to do next…"} disabled={sending} />
-        <button className="primary" type="submit" disabled={sending || !text.trim()}>Send</button>
-      </form>
+      <FollowUp id={id} live={live} />
     </div>
   );
 }
@@ -398,16 +387,100 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   );
 }
 
+function FollowUp({ id, live }: { id: string; live: boolean }) {
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    const m = text.trim();
+    if (!m || sending) return;
+    setSending(true);
+    const err = await post(`/api/tasks/${id}/message`, { message: m });
+    setSending(false);
+    if (err) return alert(err);
+    setText("");
+  };
+  return (
+      <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <input aria-label="Task follow-up" value={text} onChange={(e) => setText(e.target.value)} placeholder={live ? "Message is delivered when this run ends" : "Tell the agent what to do next…"} disabled={sending} />
+        <button className="primary" type="submit" disabled={sending || !text.trim()}>Send</button>
+      </form>
+  );
+}
+
+const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
+    ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
+    ALLOWED_ATTR: ["href", "title"],
+    ALLOWED_URI_REGEXP: /^https?:\/\//i,
+  });
+  return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+interface Run { id: string; agent: Agent; status: string; started_at: string }
+interface Changes { branch: string; url: string | null; base?: string; diff?: string; error?: string }
+
+function RunLog({ run }: { run: Run }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{AGENT_NAMES[run.agent]} · {run.id} · {run.status} · {new Date(run.started_at).toLocaleString()}</summary>
+    {open && <><small>Latest 200 lines</small><Log id={run.id} live={run.status !== "exited"} /></>}
+  </details>;
+}
+
+function Diff({ changes }: { changes: Changes | null | undefined }) {
+  if (changes === undefined) return <SkeletonLines n={3} />;
+  if (!changes) return <p>No local task branch found.</p>;
+  if (changes.error) return <p>{changes.error}</p>;
+  if (!changes.diff) return <p>No tracked changes since branching from {changes.base}.</p>;
+  return <>
+    <p>Tracked changes since branching from <code>{changes.base}</code></p>
+    {changes.diff.split(/^diff --git /m).filter(Boolean).map((file, i) => {
+      const [name, ...lines] = file.split("\n");
+      return <details key={name} open={i === 0}>
+        <summary>{name?.replace(/^a\/.*? b\//, "")}</summary>
+        <pre>{lines.map((line, j) => <div key={j} className={line.startsWith("+") ? "added" : line.startsWith("-") ? "removed" : ""}>{line || " "}</div>)}</pre>
+      </details>;
+    })}
+  </>;
+}
+
 function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const children = [...parents.values()].filter((c) => c.parent_id === t.id);
   const col = COLUMNS.find((c) => c.status === t.status);
+  const [tab, select] = useState("Activity");
+  const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
+  const [changes, setChanges] = useState<Changes | null>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let stop = false;
+    let timer: number;
+    async function refresh() {
+      try {
+        const response = await fetch('/api/tasks/' + t.id + (tab === "Changes" ? "/changes" : "/activity"));
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (!stop) {
+          if (tab === "Changes") setChanges(data);
+          else setActivity(data);
+          setError("");
+        }
+      } catch {
+        if (!stop) setError("Could not load " + tab + ". Retrying…");
+      }
+      if (!stop) timer = window.setTimeout(refresh, live ? 3000 : 8000);
+    }
+    refresh();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [tab, t.id, live]);
+  const pr = t.artifacts.find(a => isPR(a.url));
+  const branch = changes?.branch ?? "task/" + t.id;
+  const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
   return (
     <aside className="detail">
       <div className="detail-head">
-        <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
         <span className="detail-id">#{t.id}</span>
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
@@ -415,6 +488,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
         <h2>{t.title}</h2>
         <div className="meta">
+        <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
@@ -422,29 +496,45 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           <MergeChip merge={t.merge} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
-        {t.description ? <p className="description">{t.description}</p> : <p className="description muted">No description</p>}
+        <div className="artifacts">
+          {(s || pr || changes || t.artifacts.some(a => a.url === branch)) &&
+            (branchUrl ? <a href={branchUrl} target="_blank" rel="noreferrer">{branch} <ArrowUpRight /></a>
+              : <button onClick={() => select("Changes")}>{branch} · View changes</button>)}
+          {t.artifacts.filter(a => a.url !== branch).map(a => /^https?:\/\//i.test(a.url)
+            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""}>
+                {isPR(a.url) && <GitPullRequest />}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>
+                {isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<ArrowUpRight />
+              </a>
+            : <code key={a.url}>{a.label ?? a.url}</code>)}
+        </div>
         <Question t={t} />
-        {t.last_update && <div className="section"><h3>Last update</h3><div className="full">{t.last_update}</div></div>}
-        {t.artifacts.length > 0 && (
-          <div className="section"><h3>Artifacts <span className="n">{t.artifacts.length}</span></h3>
-            <div className="artifacts">
-              {t.artifacts.map((a) => (
-                <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""} title={a.url}>
-                  {isPR(a.url) && <span><GitPullRequest /></span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>{isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<span className="ext"><ArrowUpRight /></span>
-                </a>
-              ))}
-            </div>
-          </div>
-        )}
+        <TaskActions t={t} />
+        <div className="task-tabs">
+          {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {tab === "Changes" ? <Diff changes={changes} /> : tab === "Logs" ?
+          !activity ? <SkeletonLines n={2} /> : activity.runs.length ?
+            activity.runs.map(run => <RunLog key={run.id} run={run} />) : <p>No sessions yet.</p>
+          : <>
+        {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
             <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{c.status.replace("_", " ")}</small></li>)}</ul>
           </div>
         )}
-        <TaskActions t={t} />
-        {t.status !== "cancelled" && <div className="section"><h3>Activity</h3><TaskChat id={t.id} live={live} /></div>}
-        {s && <div className="section"><h3>Session log <span className="n">{s.id}</span></h3><Log id={s.id} live={live} /></div>}
+        <ol className="timeline">
+          {activity?.items.map((item, i) => <li key={i}>
+            <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
+            {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
+            {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
+            {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}
+          </li>)}
+        </ol>
+        {!activity && !error && <SkeletonLines n={3} />}
+        </>}
       </div>
+      {t.status !== "cancelled" && <FollowUp id={t.id} live={live} />}
     </aside>
   );
 }

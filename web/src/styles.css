@@ -511,3 +511,30 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
   .topbar:has(.activity-counts) { flex-wrap: wrap; height: auto; padding-block: 6px; }
   .topbar-right:has(.activity-counts) { flex-wrap: wrap; }
 }
+.detail > .task-chat-input, .detail-head { flex-shrink: 0; }
+.detail .task-chat-input input { min-width: 0; }
+.detail-body { overflow-wrap: anywhere; }
+.detail .artifacts:not(:empty) { margin-top: var(--sp-3); }
+.task-tabs {
+  position: sticky; top: calc(-1 * var(--sp-4)); z-index: 1;
+  display: flex; gap: var(--sp-2); margin: var(--sp-4) 0;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.task-tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); box-shadow: none; }
+.task-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
+.timeline { list-style: none; margin: var(--sp-5) 0 0 var(--sp-1); padding: 0; border-left: 1px solid var(--line-strong); }
+.timeline > li { position: relative; padding: 0 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); }
+.timeline > li::before { content: ""; position: absolute; top: 4px; left: -4px; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
+.timeline time, .timeline > li > span { color: var(--muted); }
+.timeline time { display: inline-block; margin-left: var(--sp-2); }
+.task-md { font-size: var(--fs-base); line-height: 1.55; overflow-x: auto; }
+.task-md > * { margin-block: var(--sp-2); }
+.task-md a { color: var(--accent); text-decoration: underline; }
+.task-md blockquote { margin-inline: 0; border-left: 3px solid var(--line-strong); padding-left: var(--sp-3); }
+.task-md :is(td, th) { padding: var(--sp-1); border: 1px solid var(--line); }
+.task-md code, .detail details pre, .task-md pre { background: var(--surface-2); font-family: var(--font-mono); }
+.detail details pre, .task-md pre { overflow: auto; padding: var(--sp-2); font-size: var(--fs-sm); }
+.detail summary { cursor: pointer; padding: var(--sp-2); font-weight: var(--semibold); }
+.detail details { border-bottom: 1px solid var(--line); }
+.detail .added { background: #16a34a24; }
+.detail .removed { background: #ef444424; }
