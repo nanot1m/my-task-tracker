@@ -1,3 +1,4 @@
+import { ModelPicker, useModels } from "./ModelPicker";
 import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -594,7 +595,7 @@ function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: s
 function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel }: {
   active?: Project;
   projects: Project[];
-  models: string[];
+  models: ReturnType<typeof useModels>;
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
@@ -653,21 +654,8 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
               <span className={`badge auto-merge-state ${project.auto_merge ? "ok" : ""}`} aria-live="polite">{project.auto_merge ? "On" : "Off"}</span>
             </label>
           )}
-          {project && (
-            <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
-              Codex model
-              <select className="codex-model" value={project.codex_model ?? ""} onChange={e => {
-                const id = e.target.value;
-                const model = id === "__custom" ? window.prompt("Codex model ID", project.codex_model ?? "") : id;
-                if (model !== null) void setCodexModel(project, model).catch(() => alert("Could not save Codex model"));
-              }}>
-                <option value="">Default</option>
-                {project.codex_model && !models.includes(project.codex_model) && <option>{project.codex_model}</option>}
-                {models.map(id => <option key={id}>{id}</option>)}
-                <option value="__custom">Custom…</option>
-              </select>
-            </label>
-          )}
+          {!active && projects.length > 1 && project &&
+            <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>
         {error && <div role="alert">{error}</div>}
         <div className="composer-options">
@@ -681,11 +669,7 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
 }
 
 export function App() {
-  const [models, setModels] = useState<string[]>([]);
-  useEffect(() => {
-    fetch("/api/codex-models").then(r => r.ok ? r.json() : [])
-      .then(ids => { if (Array.isArray(ids)) setModels(ids); }).catch(() => {});
-  }, []);
+  const models = useModels();
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
@@ -734,7 +718,7 @@ export function App() {
     if ((model.trim() || null) === p.codex_model) return;
     const r = await fetch(`/api/projects/${p.id}/codex-model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
     const body = (await r.json()) as Project & { error?: string };
-    if (!r.ok) return alert(body.error);
+    if (!r.ok) throw new Error(body.error || "Try again.");
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
@@ -770,6 +754,7 @@ export function App() {
   const parents = new Map(all.map((t) => [t.id, t]));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
+  const modelProject = active ?? (projects.length === 1 ? projects[0] : undefined);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
   const flagged = scoped.filter(needsAttention);
   const tasks = attention ? flagged : scoped;
@@ -816,6 +801,7 @@ export function App() {
           <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
             <TriangleAlert /> Needs attention ({flagged.length})
           </button>
+          {modelProject && <ModelPicker key={modelProject.id} project={modelProject} models={models} save={setCodexModel} />}
           <TaskComposer key={active?.id ?? "all"} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
