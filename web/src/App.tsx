@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
+const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
 
 type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
@@ -267,6 +268,7 @@ export function App() {
         <nav className="nav"><a href="/" className="on">Board</a><a href="/agents">Agents</a></nav>
         {active && <span className="path" title={active.path}>{active.name}</span>}
         {active && <a className="nav-link" href={`#/git/${active.id}`}>Git</a>}
+        {active && <a className="nav-link" href={`#/canvas/${active.id}`}>Canvas</a>}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
@@ -282,7 +284,9 @@ export function App() {
           <Divider panel="sidebar" side="left" width={layout.widths.sidebar} onResize={layout.resize} onReset={layout.reset} />
         </div>
       )}
-      {active && page === `#/git/${active.id}` ? <GitPage project={active} onBack={() => { location.hash = ""; }} /> : <main className="board">
+      {active && page === `#/git/${active.id}` ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
+      : active && page === `#/canvas/${active.id}` ? <Suspense fallback={<main className="canvas"><div className="hint">Loading canvas…</div></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
+      : <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           return (
