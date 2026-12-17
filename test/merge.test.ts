@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
-import { Store, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
+import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } }).toString().trim();
 
@@ -87,5 +87,24 @@ describe("merge decisions", () => {
     expect(s.get(t.id).last_update).toBe(`auto-merge skipped: PR is a draft (${url})`);
     s.recordMerge("system", t.id, { outcome: "merged", auto: true, reason: null, url });
     expect(s.board().find((b) => b.id === t.id)?.merge).toEqual({ outcome: "merged", auto: true, reason: null, url });
+  });
+});
+
+describe("pendingAutoMerges", () => {
+  const url = "https://github.com/o/r/pull/7";
+  it("lists tasks whose latest merge event is an auto skip waiting on GitHub", () => {
+    const s = new Store(":memory:");
+    s.addProject("p", "/tmp/p");
+    const waiting = s.create("human:a", { title: "w" });
+    const settled = s.create("human:a", { title: "s" });
+    const manual = s.create("human:a", { title: "m" });
+    const draft = s.create("human:a", { title: "d" });
+    s.recordMerge("system", waiting.id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
+    s.recordMerge("system", settled.id, { outcome: "skipped", auto: true, reason: "GitHub has not computed mergeability yet", url });
+    s.recordMerge("system", settled.id, { outcome: "merged", auto: true, reason: null, url });
+    s.recordMerge("human:a", manual.id, { outcome: "skipped", auto: false, reason: "checks still running: ci", url });
+    s.recordMerge("system", draft.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
+    expect(s.pendingAutoMerges()).toEqual([waiting.id]);
+    expect(s.pendingAutoMerges().every((id) => isWaiting(parseMerge(s.get(id).last_update!)!))).toBe(true);
   });
 });
