@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { codexBinary, listCodexModels } from "./codex.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
@@ -30,6 +31,7 @@ const store = new Store(DB_PATH);
 const actor = defaultActor();
 const gitCache = new GitCache(Number(process.env.TT_GIT_CACHE_MS ?? 3000));
 const clients = new Set<ServerResponse>();
+const codexBin = codexBinary();
 const sessions = new SessionManager(store, {
   worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
   fallbackCwd: WORKDIR,
@@ -38,7 +40,7 @@ const sessions = new SessionManager(store, {
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
-  codexBin: process.env.TT_CODEX_BIN ?? "codex",
+  codexBin,
   codexArgs: process.env.TT_CODEX_ARGS?.split(" ").filter(Boolean) ?? [],
   codexModel: process.env.TT_CODEX_MODEL ?? null,
 }, () => broadcast());
@@ -124,6 +126,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const body = await readBody(req);
     return json(res, 200, store.setAutoMerge(store.resolveProject(decodeURIComponent(am[1]!)).id, body.enabled === true));
   }
+  if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
   if (req.method === "POST" && cmm) {
     const body = await readBody(req);

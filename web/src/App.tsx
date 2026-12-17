@@ -419,6 +419,11 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
 }
 
 export function App() {
+  const [models, setModels] = useState<string[]>([]);
+  useEffect(() => {
+    fetch("/api/codex-models").then(r => r.ok ? r.json() : [])
+      .then(ids => { if (Array.isArray(ids)) setModels(ids); }).catch(() => {});
+  }, []);
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
@@ -560,7 +565,17 @@ export function App() {
           )}
           {active && (
             <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
-              Codex model <input className="codex-model" key={active.id} defaultValue={active.codex_model ?? ""} placeholder="default" onBlur={(e) => setCodexModel(active, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+              Codex model
+              <select className="codex-model" value={active.codex_model ?? ""} onChange={e => {
+                const id = e.target.value;
+                const model = id === "__custom" ? window.prompt("Codex model ID", active.codex_model ?? "") : id;
+                if (model !== null) void setCodexModel(active, model).catch(() => alert("Could not save Codex model"));
+              }}>
+                <option value="">Default</option>
+                {active.codex_model && !models.includes(active.codex_model) && <option>{active.codex_model}</option>}
+                {models.map(id => <option key={id}>{id}</option>)}
+                <option value="__custom">Custom…</option>
+              </select>
             </label>
           )}
         </div>
