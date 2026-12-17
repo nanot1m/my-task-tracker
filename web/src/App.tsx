@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -206,8 +206,7 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
 }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
-  const [agent, setAgent] = useState<Agent>(() => (localStorage.getItem("tt.agent") as Agent | null) ?? "claude");
-  const pickAgent = (a: Agent) => { setAgent(a); localStorage.setItem("tt.agent", a); };
+  const [agent, pickAgent] = useProjectAgent(t.project_id);
   const launch = async () => {
     setError(null);
     setLaunching(true);
@@ -418,6 +417,114 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
   );
 }
 
+function subscribeAgent(refresh: () => void) {
+  window.addEventListener("agent-change", refresh);
+  window.addEventListener("storage", refresh);
+  return () => {
+    window.removeEventListener("agent-change", refresh);
+    window.removeEventListener("storage", refresh);
+  };
+}
+
+function useProjectAgent(projectId?: string | null) {
+  const key = projectId ? `tt.agent.${projectId}` : "tt.agent";
+  const agent = useSyncExternalStore(subscribeAgent, () =>
+    (localStorage.getItem(key) ?? localStorage.getItem("tt.agent")) === "codex" ? "codex" : "claude");
+  return [agent, (value: Agent) => {
+    localStorage.setItem(key, value);
+    window.dispatchEvent(new Event("agent-change"));
+  }] as const;
+}
+
+function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel }: {
+  active?: Project;
+  projects: Project[];
+  models: string[];
+  toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
+  setCodexModel: (project: Project, model: string) => Promise<void>;
+}) {
+  const [destination, setDestination] = useState("");
+  const project = active ?? (projects.length === 1 ? projects[0] : projects.find(p => p.id === destination));
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLInputElement>(null);
+  const [agent, pickAgent] = useProjectAgent(project?.id);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+
+  return <>
+    <button className="primary" onClick={() => {
+      dialog.current?.showModal();
+      title.current?.focus();
+    }}>+ New task</button>
+    <dialog className="composer" ref={dialog} aria-labelledby="composer-heading"
+      onCancel={e => { if (saving) e.preventDefault(); }}
+      onClose={() => { if (title.current) title.current.value = ""; const description = dialog.current?.querySelector("textarea"); if (description) description.value = ""; setError(null); }}>
+      <form onKeyDown={e => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          e.currentTarget.requestSubmit();
+        }
+      }} onSubmit={async e => {
+        e.preventDefault();
+        if (saving) return;
+        const data = new FormData(e.currentTarget);
+        const name = String(data.get("title")).trim();
+        if (!name) return setError("Enter a title.");
+        setSaving(true);
+        const err = await post("/api/tasks", {
+          project: project?.id, title: name, description: String(data.get("description")).trim(),
+        });
+        setSaving(false);
+        if (err) setError(err);
+        else dialog.current?.close();
+      }}>
+        <strong id="composer-heading">New task{active && ` in ${active.name}`}</strong>
+        {!active && projects.length > 0 && <select className="input" aria-label="Project" required disabled={saving}
+          value={project?.id ?? ""} onChange={e => setDestination(e.target.value)}>
+          <option value="" disabled>Select a project</option>
+          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>}
+        <input className="input" ref={title} name="title" placeholder="Task title" aria-label="Task title" required disabled={saving} />
+        <textarea className="input" name="description" placeholder="Description (optional)" aria-label="Description" disabled={saving} />
+        <small>{project ? "Project defaults" : "Defaults"} · Changes save immediately</small>
+        <div className="composer-options">
+          <label>Agent <select disabled={!project && projects.length > 0} className="input" value={agent} onChange={e => pickAgent(e.target.value as Agent)}>
+            {Object.entries(AGENT_NAMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select></label>
+          {project && (
+            <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
+              <input type="checkbox" checked={project.auto_merge} onChange={(e) => toggleAutoMerge(project, e.target.checked).catch(() => alert("Could not save auto-merge"))} /> Auto-merge
+              <span className={`badge auto-merge-state ${project.auto_merge ? "ok" : ""}`} aria-live="polite">{project.auto_merge ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && (
+            <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
+              Codex model
+              <select className="codex-model" value={project.codex_model ?? ""} onChange={e => {
+                const id = e.target.value;
+                const model = id === "__custom" ? window.prompt("Codex model ID", project.codex_model ?? "") : id;
+                if (model !== null) void setCodexModel(project, model).catch(() => alert("Could not save Codex model"));
+              }}>
+                <option value="">Default</option>
+                {project.codex_model && !models.includes(project.codex_model) && <option>{project.codex_model}</option>}
+                {models.map(id => <option key={id}>{id}</option>)}
+                <option value="__custom">Custom…</option>
+              </select>
+            </label>
+          )}
+        </div>
+        {error && <div role="alert">{error}</div>}
+        <div className="composer-options">
+          <small>⌘/Ctrl + Enter · No agent starts</small>
+          <button type="button" disabled={saving} onClick={() => dialog.current?.close()}>Cancel</button>
+          <button className="primary" disabled={saving}>{saving ? "Creating…" : "Create task"}</button>
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 export function App() {
   const [models, setModels] = useState<string[]>([]);
   useEffect(() => {
@@ -428,7 +535,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
-  const [quick, setQuick] = useState("");
+
   const [connected, setConnected] = useState(false);
   const [page0, setPage] = useState(() => location.hash);
   useEffect(() => {
@@ -473,14 +580,6 @@ export function App() {
     const body = (await r.json()) as Project & { error?: string };
     if (!r.ok) return alert(body.error);
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
-  };
-
-  const quickAdd = async () => {
-    const title = quick.trim();
-    if (!title) return;
-    const r = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, project: filter || undefined }) });
-    if (!r.ok) return alert((await r.json()).error);
-    setQuick("");
   };
 
   const loadProjects = () => fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
@@ -554,34 +653,12 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
-          <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
-            <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} aria-label="New task" />
-          </form>
-          {active && (
-            <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
-              <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
-              <span className={`badge auto-merge-state ${active.auto_merge ? "ok" : ""}`} aria-live="polite">{active.auto_merge ? "On" : "Off"}</span>
-            </label>
-          )}
-          {active && (
-            <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
-              Codex model
-              <select className="codex-model" value={active.codex_model ?? ""} onChange={e => {
-                const id = e.target.value;
-                const model = id === "__custom" ? window.prompt("Codex model ID", active.codex_model ?? "") : id;
-                if (model !== null) void setCodexModel(active, model).catch(() => alert("Could not save Codex model"));
-              }}>
-                <option value="">Default</option>
-                {active.codex_model && !models.includes(active.codex_model) && <option>{active.codex_model}</option>}
-                {models.map(id => <option key={id}>{id}</option>)}
-                <option value="__custom">Custom…</option>
-              </select>
-            </label>
-          )}
+          <TaskComposer key={active?.id ?? "all"} active={active} projects={projects}
+            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
         {tasks.length === 0 ? (
           <EmptyState icon="▦" title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
-            hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Type a title above or ask the planner in chat to break down a goal."} />
+            hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
         ) : <div className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
