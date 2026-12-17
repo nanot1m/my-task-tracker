@@ -268,6 +268,7 @@ button.quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--t
 .git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
 .git .err { color: var(--danger); margin-bottom: 12px; }
 .nav-link { font-size: 13px; color: var(--accent); text-decoration: none; padding: 4px 10px; border-radius: 6px; background: var(--accent-soft); }
+.auto-merge { font-size: 13px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
 
 /* nav */
 .nav { display: flex; gap: 2px; }

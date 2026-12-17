@@ -1,0 +1,127 @@
+import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
+import { promisify } from "node:util";
+import { Store, StoreError, type Task } from "./store.js";
+
+const run = promisify(execFile);
+
+export interface PrInfo {
+  state: "OPEN" | "CLOSED" | "MERGED";
+  isDraft: boolean;
+  mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+  mergeStateStatus: string;
+  headRefName: string;
+  statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
+}
+
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,headRefName,statusCheckRollup";
+
+const gh = async (args: string[], cwd?: string) => {
+  try {
+    return (await run("gh", args, { cwd, timeout: 60_000, maxBuffer: 4 << 20 })).stdout.trim();
+  } catch (e) {
+    const err = e as { stderr?: string; stdout?: string; code?: string | number };
+    if (err.code === "ENOENT") throw new StoreError("gh is not installed");
+    throw new StoreError((err.stderr?.trim() || err.stdout?.trim() || String(e)).split("\n").filter(Boolean).at(-1) ?? "gh failed");
+  }
+};
+
+const git = async (cwd: string, args: string[]) => (await run("git", args, { cwd })).stdout.trim();
+
+export const prInfo = async (url: string): Promise<PrInfo> => JSON.parse(await gh(["pr", "view", url, "--json", PR_FIELDS])) as PrInfo;
+
+// Why a PR cannot be merged automatically, or null when it is ready.
+export const blocker = (pr: PrInfo): string | null => {
+  if (pr.state === "MERGED") return "already merged";
+  if (pr.state !== "OPEN") return "PR is closed";
+  if (pr.isDraft) return "PR is a draft";
+  if (pr.mergeable === "CONFLICTING") return "PR has merge conflicts";
+  if (pr.mergeable !== "MERGEABLE") return "GitHub has not computed mergeability yet";
+  const checks = pr.statusCheckRollup ?? [];
+  const pending = checks.filter((c) => c.status && c.status !== "COMPLETED" || (!c.conclusion && c.state === "PENDING"));
+  if (pending.length) return `checks still running: ${pending.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
+  const failed = checks.filter((c) => {
+    const r = c.conclusion ?? c.state ?? "";
+    return r && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(r);
+  });
+  if (failed.length) return `checks failed: ${failed.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
+  if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `branch protection reports ${pr.mergeStateStatus.toLowerCase()}`;
+  return null;
+};
+
+const worktreeFor = async (repo: string, branch: string): Promise<string | null> => {
+  let path: string | null = null;
+  for (const line of (await git(repo, ["worktree", "list", "--porcelain"])).split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice(9);
+    else if (line === `branch refs/heads/${branch}` && path && path !== repo) return path;
+  }
+  return null;
+};
+
+export const cleanupBranch = async (repo: string, branch: string): Promise<string[]> => {
+  const done: string[] = [];
+  const wt = await worktreeFor(repo, branch);
+  if (wt && existsSync(wt)) { await git(repo, ["worktree", "remove", "--force", wt]); done.push(`worktree ${wt}`); }
+  await git(repo, ["worktree", "prune"]);
+  const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
+  if (exists) { await git(repo, ["branch", "-D", branch]); done.push(`branch ${branch}`); }
+  return done;
+};
+
+export interface MergeOptions { auto?: boolean }
+
+// Branch protection is left to GitHub: a manual merge is attempted and its rejection reported; auto-merge pre-checks and skips.
+export const mergeTaskPr = async (store: Store, actor: string, taskId: string, opts: MergeOptions = {}): Promise<Task> => {
+  const task = store.get(taskId);
+  const url = store.pullRequest(taskId);
+  if (!url) throw new StoreError(`task ${taskId} has no pull request artifact`);
+  const pr = await prInfo(url);
+  const why = blocker(pr);
+  if (why === "already merged") return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`);
+  if (why && (opts.auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
+    store.update(actor, taskId, `${opts.auto ? "auto-merge skipped" : "merge refused"}: ${why} (${url})`);
+    return store.get(taskId);
+  }
+  const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
+  try {
+    await gh(["pr", "merge", url, "--squash", "--delete-branch"], repo && existsSync(repo) ? repo : undefined);
+  } catch (e) {
+    store.update(actor, taskId, `merge failed: ${e instanceof Error ? e.message : String(e)} (${url})`);
+    return store.get(taskId);
+  }
+  store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`);
+  if (repo && existsSync(repo)) {
+    try {
+      const cleaned = await cleanupBranch(repo, pr.headRefName);
+      if (cleaned.length) store.update(actor, taskId, `cleaned up ${cleaned.join(" and ")}`);
+    } catch (e) {
+      store.update(actor, taskId, `merged, but cleanup failed: ${(e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e))}`);
+    }
+  }
+  return store.get(taskId);
+};
+
+// Auto-merge fires once per "done" status event posted by an agent on a project that opted in.
+export class AutoMerger {
+  private last: number;
+  private busy = new Set<string>();
+
+  constructor(private store: Store, private onChange: () => void) {
+    this.last = store.lastEventId();
+  }
+
+  tick() {
+    const events = this.store.eventsAfter(this.last);
+    if (!events.length) return;
+    this.last = events.at(-1)!.id;
+    for (const e of events) {
+      if (e.kind !== "status" || !e.body.startsWith("done") || !e.actor.startsWith("agent:") || this.busy.has(e.task_id)) continue;
+      const task = this.store.get(e.task_id);
+      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !this.store.pullRequest(task.id)) continue;
+      this.busy.add(task.id);
+      mergeTaskPr(this.store, "system", task.id, { auto: true })
+        .catch((err) => this.store.update("system", task.id, `auto-merge failed: ${err instanceof Error ? err.message : String(err)}`))
+        .finally(() => { this.busy.delete(task.id); this.onChange(); });
+    }
+  }
+}
