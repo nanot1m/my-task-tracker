@@ -268,12 +268,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       const options = Array.isArray(body.options) ? body.options.map(String) : [];
       return json(res, 200, store.createPoll(by, id, String(body.question ?? ""), options, body.multi === true));
     }
+    case "resolve":
     case "launch": {
       const by = typeof body.actor === "string" && body.actor.startsWith("agent:") ? body.actor.slice("agent:".length) : null;
       const parent = by && store.findSession(by) ? by : null;
       const agent = (body.agent ?? "claude") as Agent;
       if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
-      return json(res, 200, sessions.launch(id, { parent, agent, model: body.model as string | undefined }));
+      return json(res, 200, sessions.launch(id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
     }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
