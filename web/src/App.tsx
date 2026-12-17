@@ -3,7 +3,8 @@ import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
-import { createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { filterTasks, groupTasks } from "./board";
+import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -716,6 +717,10 @@ export function App() {
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [query, setQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [assignment, setAssignment] = useState("");
+  const [group, setGroup] = useState("");
   const [attention, setAttention] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
 
@@ -802,8 +807,16 @@ export function App() {
   const active = byId.get(filter);
   const modelProject = active ?? (projects.length === 1 ? projects[0] : undefined);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
-  const flagged = scoped.filter(needsAttention);
-  const tasks = attention ? flagged : scoped;
+  const matches = filterTasks(scoped, query, statusFilter, assignment);
+  const flagged = matches.filter(needsAttention);
+  const tasks = attention ? flagged : matches;
+  const filtered = Boolean(query || statusFilter || assignment);
+  function resetFilters() {
+    setQuery("");
+    setStatusFilter("");
+    setAssignment("");
+    setAttention(false);
+  }
   const live = all.filter((t) => t.session && t.session.status !== "exited");
   const running = live.length;
   const counts = new Map<string, { open: number; running: number }>();
@@ -823,7 +836,7 @@ export function App() {
         right={<>
           <ActivityOverview tasks={all} openTask={id => {
             location.hash = "";
-            setAttention(false);
+            resetFilters();
             if (active && parents.get(id)?.project_id !== active.id) setFilter("");
             layout.show("detail", id);
           }} />
@@ -844,6 +857,24 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
+          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
+            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
+          <input id="board-search" className="input" type="search" aria-label="Search tasks"
+            placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
+          <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+            <option value="">All statuses</option>
+            {COLUMNS.map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+          </select>
+          <select className="input" aria-label="Filter by assignment" value={assignment} onChange={e => setAssignment(e.target.value)}>
+            <option value="">Any assignment</option>
+            <option value="assigned">Assigned</option>
+            <option value="unassigned">Unassigned</option>
+          </select>
+          <select className="input" aria-label="Group within columns" value={group} onChange={e => setGroup(e.target.value)}>
+            <option value="">No grouping</option>
+            <option value="project">Group by project</option>
+            <option value="assignee">Group by assignee</option>
+          </select>
           <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
             <TriangleAlert /> Needs attention ({flagged.length})
           </button>
@@ -852,11 +883,17 @@ export function App() {
             Hide empty columns
           </label>
           {collapsed.length > 0 && <button onClick={() => setCollapsed([])}>Expand all</button>}
+          {(filtered || attention || group || hideEmpty || collapsed.length > 0) &&
+            <button onClick={() => {
+              resetFilters();
+              setGroup("");
+              setHideEmpty(false);
+              setCollapsed([]);
+            }}>Reset view</button>}
           {modelProject && <ModelPicker key={`model-picker:${modelProject.id}`} project={modelProject} models={models} save={setCodexModel} />}
-          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
+
         </div>
-        {attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
+        {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
         ) : <div className="board"
@@ -865,7 +902,7 @@ export function App() {
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           const droppable = DROPPABLE.includes(col.status);
-          const hidden = hideEmpty && !items.length;
+          const hidden = (hideEmpty && !items.length) || Boolean(statusFilter && statusFilter !== col.status);
           if (hidden && !(draggingCard && droppable)) return null;
           const folded = hidden || collapsed.includes(col.status);
           const action = folded ? "Expand" : "Collapse";
@@ -894,7 +931,14 @@ export function App() {
                 </button>
               </h2>
               {!folded && <div className="cards">
-                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                {groupTasks(items, group).map(([key, members]) => (
+                  <Fragment key={key}>
+                    {group && <h3 className="task-group">
+                      {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
+                    </h3>}
+                    {members.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                  </Fragment>
+                ))}
               </div>}
             </section>
           );

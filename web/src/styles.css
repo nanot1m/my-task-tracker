@@ -575,3 +575,8 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .board-access { display: flex; align-items: center; gap: var(--sp-2); width: 100%; white-space: nowrap; font-weight: normal; }
 .board-access select { flex: 1; }
 .planner-name { display: block; color: var(--muted); margin-bottom: var(--sp-1); }
+
+.toolbar { gap: var(--sp-2); max-height: 45%; overflow: auto; }
+.toolbar > .input { height: var(--control-h); min-width: 0; max-width: 100%; }
+#board-search { flex: 1 1 180px; }
+.task-group { margin: var(--sp-1) 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
