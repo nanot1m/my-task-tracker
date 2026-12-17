@@ -734,6 +734,9 @@ export function App() {
   };
   const layout = useLayout();
   const { selectedId, closeTask } = layout;
+  const [hideEmpty, setHideEmpty] = useState(false);
+  const [collapsed, setCollapsed] = useState<Status[]>([]);
+  const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<Status | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
@@ -844,6 +847,11 @@ export function App() {
           <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
             <TriangleAlert /> Needs attention ({flagged.length})
           </button>
+          <label className="hide-empty">
+            <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} />
+            Hide empty columns
+          </label>
+          {collapsed.length > 0 && <button onClick={() => setCollapsed([])}>Expand all</button>}
           {modelProject && <ModelPicker key={`model-picker:${modelProject.id}`} project={modelProject} models={models} save={setCodexModel} />}
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
@@ -851,12 +859,19 @@ export function App() {
         {attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
-        ) : <div className="board">
+        ) : <div className="board"
+          onDragStart={e => { if (e.dataTransfer.types.includes("text/task-id")) setDraggingCard(true); }}
+          onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           const droppable = DROPPABLE.includes(col.status);
+          const hidden = hideEmpty && !items.length;
+          if (hidden && !(draggingCard && droppable)) return null;
+          const folded = hidden || collapsed.includes(col.status);
+          const action = folded ? "Expand" : "Collapse";
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
+            setDraggingCard(false);
             setDropTarget(null);
             const id = e.dataTransfer.getData("text/task-id");
             const from = parents.get(id);
@@ -864,15 +879,23 @@ export function App() {
             task(id, "status", { status: col.status });
           };
           return (
-            <section key={col.status} className={`column ${col.status} ${dropTarget === col.status ? "drop" : ""}`}
+            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget === col.status ? "drop" : ""}`}
               onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
-              <h2><span className="col-title">{col.title}</span><span className="count">{items.length}</span></h2>
-              <div className="cards">
-                {items.length === 0 && <EmptyState compact title={dropTarget === col.status ? "Drop to move here" : "Nothing here"} />}
+              <h2>
+                <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
+                  aria-label={action + " " + col.title + " (" + items.length + ")"}
+                  onClick={() => setCollapsed(prev => prev.includes(col.status)
+                    ? prev.filter(status => status !== col.status) : [...prev, col.status])}>
+                  <span className="col-title">{col.title}</span>
+                  <span className="count">{items.length || (dropTarget === col.status ? "Drop here" : "Empty")}</span>
+                  <ChevronDown />
+                </button>
+              </h2>
+              {!folded && <div className="cards">
                 {items.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
-              </div>
+              </div>}
             </section>
           );
         })}
