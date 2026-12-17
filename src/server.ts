@@ -10,6 +10,7 @@ import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { gitInfo } from "./git.js";
 import { checkReviews } from "./review.js";
+import { AutoMerger, mergeTaskPr } from "./merge.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -86,13 +87,14 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 };
 
 let lastVersion = store.dataVersion();
+const autoMerger = new AutoMerger(store, () => broadcast());
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
 setTimeout(() => checkReviews(store, broadcast), 3000).unref();
 
 setInterval(() => {
   sessions.schedule();
   const v = store.dataVersion();
-  if (v !== lastVersion) { lastVersion = v; broadcast(); }
+  if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); broadcast(); }
 }, 500).unref();
 
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
@@ -101,6 +103,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && path === "/api/projects") {
     const body = await readBody(req);
     return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
+  }
+  const am = /^\/api\/projects\/([^/]+)\/auto-merge$/.exec(path);
+  if (req.method === "POST" && am) {
+    const body = await readBody(req);
+    return json(res, 200, store.setAutoMerge(store.resolveProject(decodeURIComponent(am[1]!)).id, body.enabled === true));
   }
   const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
   if (req.method === "GET" && gm) return json(res, 200, await gitInfo(store.getProject(gm[1]!).path));
@@ -196,6 +203,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (!s) throw new StoreError(`task ${id} has no running session`);
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
+    case "merge": return json(res, 200, await mergeTaskPr(store, actor, id));
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
     case "unassign": return json(res, 200, store.unassign(actor, id));

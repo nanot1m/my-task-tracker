@@ -15,6 +15,7 @@ export interface Project {
   id: string;
   name: string;
   path: string;
+  auto_merge: boolean;
   created_at: string;
 }
 
@@ -182,6 +183,8 @@ CREATE TABLE IF NOT EXISTS canvases (
 `;
 
 const now = () => new Date().toISOString();
+type ProjectRow = Omit<Project, "auto_merge"> & { auto_merge: number };
+const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1 });
 export const isPullRequest = (url: string) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/.test(url);
 const newId = () => randomBytes(3).toString("hex");
 
@@ -194,6 +197,7 @@ export class Store {
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA);
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+    if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
@@ -213,17 +217,24 @@ export class Store {
   }
 
   projects(): Project[] {
-    return this.db.prepare("SELECT * FROM projects ORDER BY name").all() as unknown as Project[];
+    return (this.db.prepare("SELECT * FROM projects ORDER BY name").all() as unknown as ProjectRow[]).map(hydrateProject);
   }
 
   getProject(id: string): Project {
-    const row = this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as Project | undefined;
+    const row = this.db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
     if (!row) throw new StoreError(`project ${id} not found`);
-    return row;
+    return hydrateProject(row);
   }
 
   findProject(ref: string): Project | null {
-    return (this.db.prepare("SELECT * FROM projects WHERE id = ? OR name = ?").get(ref, ref) as Project | undefined) ?? null;
+    const row = this.db.prepare("SELECT * FROM projects WHERE id = ? OR name = ?").get(ref, ref) as ProjectRow | undefined;
+    return row ? hydrateProject(row) : null;
+  }
+
+  setAutoMerge(id: string, on: boolean): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET auto_merge = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
   }
 
   resolveProject(ref: string): Project {
@@ -277,6 +288,14 @@ export class Store {
   events(taskId: string): Event[] {
     this.get(taskId);
     return this.db.prepare("SELECT * FROM events WHERE task_id = ? ORDER BY id").all(taskId) as unknown as Event[];
+  }
+
+  eventsAfter(id: number): Event[] {
+    return this.db.prepare("SELECT * FROM events WHERE id > ? ORDER BY id").all(id) as unknown as Event[];
+  }
+
+  lastEventId(): number {
+    return Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id);
   }
 
   create(actor: string, input: CreateInput): Task {

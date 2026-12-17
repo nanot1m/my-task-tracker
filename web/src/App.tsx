@@ -155,6 +155,16 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
+  const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
+  const [merging, setMerging] = useState(false);
+  const merge = async () => {
+    if (!pr || !confirm(`Squash-merge ${pr.url.replace(/^https:\/\/github\.com\//, "")} and delete its branch?`)) return;
+    setError(null);
+    setMerging(true);
+    const err = await post(`/api/tasks/${t.id}/merge`);
+    setMerging(false);
+    if (err) setError(`Merge failed: ${err}`);
+  };
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   return (
@@ -174,6 +184,7 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
         )}
         {onToggleChat && t.status !== "cancelled" && <button className={showChat ? "on" : ""} onClick={onToggleChat}>💬 Chat</button>}
         {onToggleLog && s && <button className="quiet" onClick={onToggleLog}>{showLog ? "Hide log" : "Log"}</button>}
+        {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
         {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
@@ -355,6 +366,13 @@ export function App() {
     setFilter(p.id);
   };
 
+  const toggleAutoMerge = async (p: Project, enabled: boolean) => {
+    const r = await fetch(`/api/projects/${p.id}/auto-merge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const quickAdd = async () => {
     const title = quick.trim();
     if (!title) return;
@@ -400,6 +418,11 @@ export function App() {
         {active && <span className="path" title={active.path}>{active.name}</span>}
         {active && <a className="nav-link" href={`#/git/${active.id}`}>Git</a>}
         {active && <a className="nav-link" href={`#/canvas/${active.id}`}>Canvas</a>}
+        {active && (
+          <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
+            <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
+          </label>
+        )}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
