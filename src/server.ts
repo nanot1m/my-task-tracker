@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./store.js";
 import { SessionManager } from "./sessions.js";
-import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
+import { ChatHub, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { gitInfo } from "./git.js";
 import { checkReviews } from "./review.js";
@@ -38,18 +38,21 @@ const sessions = new SessionManager(store, {
   codexArgs: process.env.TT_CODEX_ARGS?.split(" ").filter(Boolean) ?? [],
   codexModel: process.env.TT_CODEX_MODEL ?? null,
 }, () => broadcast());
-const chat = new ChatManager({
+const chats = new ChatHub({
   dir: join(homedir(), ".my-task-tracker", "chat"),
   dbPath: DB_PATH,
   cwd: WORKDIR,
   serverUrl: `http://localhost:${PORT}`,
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   actor: "agent:planner",
-});
-const chatClients = new Set<ServerResponse>();
-chat.subscribe((e: ChatEvent) => {
+}, store);
+const migrated = chats.migrateLegacy();
+if (migrated) console.log(`chat: moved ${migrated.events} legacy messages to project ${store.getProject(migrated.projectId).name}`);
+const chatClients = new Map<string, Set<ServerResponse>>();
+const chatPool = (projectId: string) => { let s = chatClients.get(projectId); if (!s) { s = new Set(); chatClients.set(projectId, s); } return s; };
+chats.subscribe((projectId: string, e: ChatEvent) => {
   const payload = `data: ${JSON.stringify(e)}\n\n`;
-  for (const c of chatClients) c.write(payload);
+  for (const c of chatPool(projectId)) c.write(payload);
 });
 
 const json = (res: ServerResponse, status: number, body: unknown) => {
@@ -136,19 +139,24 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(board())}\n\n`);
   if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
   if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
-  if (path === "/api/chat/stream" && req.method === "GET") return sse(req, res, chatClients, ": ok\n\n");
-  if (path === "/api/chat" && req.method === "GET") return json(res, 200, chat.history());
-  if (path === "/api/chat" && req.method === "POST") {
-    const body = await readBody(req, 30 << 20);
-    const files = Array.isArray(body.files)
-      ? (body.files as Attachment[]).filter((f) => f && typeof f.name === "string" && typeof f.data === "string").map((f) => ({ name: f.name, type: String(f.type ?? ""), data: f.data }))
-      : [];
-    return json(res, 202, chat.send(typeof body.message === "string" ? body.message : "", typeof body.project === "string" && body.project ? store.resolveProject(body.project).name : undefined, files));
+  const chm = /^\/api\/projects\/([^/]+)\/chat(?:\/(stream|queue|reset)(?:\/([^/]+))?)?$/.exec(path);
+  if (chm) {
+    const project = store.resolveProject(decodeURIComponent(chm[1] ?? ""));
+    const chat = chats.for(project.id);
+    const sub = chm[2];
+    if (sub === "stream" && req.method === "GET") return sse(req, res, chatPool(project.id), ": ok\n\n");
+    if (!sub && req.method === "GET") return json(res, 200, chat.history());
+    if (!sub && req.method === "POST") {
+      const body = await readBody(req, 30 << 20);
+      const files = Array.isArray(body.files)
+        ? (body.files as Attachment[]).filter((f) => f && typeof f.name === "string" && typeof f.data === "string").map((f) => ({ name: f.name, type: String(f.type ?? ""), data: f.data }))
+        : [];
+      return json(res, 202, chat.send(typeof body.message === "string" ? body.message : "", files));
+    }
+    if (sub === "queue" && !chm[3] && req.method === "GET") return json(res, 200, chat.queued());
+    if (sub === "queue" && chm[3] && req.method === "DELETE") { chat.remove(chm[3]); return json(res, 200, { ok: true }); }
+    if (sub === "reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
   }
-  if (path === "/api/chat/queue" && req.method === "GET") return json(res, 200, chat.queued());
-  const qm = /^\/api\/chat\/queue\/([^/]+)$/.exec(path);
-  if (qm && req.method === "DELETE") { chat.remove(qm[1] ?? ""); return json(res, 200, { ok: true }); }
-  if (path === "/api/chat/reset" && req.method === "POST") { chat.reset(); return json(res, 200, { ok: true }); }
   const pm = /^\/api\/polls\/([^/]+)\/(vote|close)$/.exec(path);
   if (pm && req.method === "POST") {
     const [, pid = "", action] = pm;

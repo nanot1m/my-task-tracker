@@ -28,6 +28,8 @@ export interface Canvas {
   updated_at: string | null;
 }
 
+export interface ChatSession { session_id: string; started: boolean }
+
 export interface Task {
   id: string;
   title: string;
@@ -181,6 +183,19 @@ CREATE TABLE IF NOT EXISTS canvases (
   document TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id),
+  session_id TEXT NOT NULL,
+  started INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  session_id TEXT NOT NULL,
+  event TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(project_id, session_id);
 `;
 
 const now = () => new Date().toISOString();
@@ -282,6 +297,27 @@ export class Store {
        ON CONFLICT(project_id) DO UPDATE SET document = excluded.document, updated_at = excluded.updated_at`,
     ).run(projectId, JSON.stringify(document), now());
     return this.getCanvas(projectId);
+  }
+
+  chatSession(projectId: string): ChatSession | null {
+    const row = this.db.prepare("SELECT session_id, started FROM chat_sessions WHERE project_id = ?").get(projectId) as { session_id: string; started: number } | undefined;
+    return row ? { session_id: row.session_id, started: row.started === 1 } : null;
+  }
+
+  setChatSession(projectId: string, session: ChatSession) {
+    this.getProject(projectId);
+    this.db.prepare(
+      `INSERT INTO chat_sessions (project_id, session_id, started) VALUES (?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET session_id = excluded.session_id, started = excluded.started`,
+    ).run(projectId, session.session_id, session.started ? 1 : 0);
+  }
+
+  appendChatEvent(projectId: string, sessionId: string, event: unknown) {
+    this.db.prepare("INSERT INTO chat_messages (project_id, session_id, event, created_at) VALUES (?, ?, ?, ?)").run(projectId, sessionId, JSON.stringify(event), now());
+  }
+
+  chatHistory(projectId: string, sessionId: string): unknown[] {
+    return (this.db.prepare("SELECT event FROM chat_messages WHERE project_id = ? AND session_id = ? ORDER BY id").all(projectId, sessionId) as { event: string }[]).map((r) => JSON.parse(r.event));
   }
 
   close() {
