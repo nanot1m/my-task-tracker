@@ -799,7 +799,7 @@ export function App() {
 
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
   return (
-    <CodexModels.Provider value={models}>
+    <CodexModels.Provider value={models.ids}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
