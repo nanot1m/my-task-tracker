@@ -71,6 +71,8 @@ const ago = (iso: string) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
+const actorName = (id: string) => { const [kind, name] = id.split(":", 2); return kind === "agent" ? `🤖 ${name ?? id}` : name ?? id; };
+
 function Actor({ id }: { id: string | null }) {
   if (!id) return <span className="actor unassigned">unassigned</span>;
   const [kind, name] = id.split(":", 2);
@@ -130,7 +132,10 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
           : items.length === 0 ? <div className="hint">No agent has worked on this task yet. A message here starts one.</div>
           : items.map((it, i) => it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
-            : <div key={i} className={`tc ${it.role}`}>{it.role === "tool" ? "⚙ " : ""}{it.text}</div>)}
+            : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
+                {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
+                {it.text}
+              </div>)}
         <div ref={bottom} />
       </div>
       <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
@@ -317,20 +322,24 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         <Question t={t} />
         {t.last_update && <div className="section"><h3>Last update</h3><div className="full">{t.last_update}</div></div>}
         {t.artifacts.length > 0 && (
-          <div className="section"><h3>Artifacts</h3>
+          <div className="section"><h3>Artifacts <span className="n">{t.artifacts.length}</span></h3>
             <div className="artifacts">
-              {t.artifacts.map((a) => <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
+              {t.artifacts.map((a) => (
+                <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""} title={a.url}>
+                  {isPR(a.url) && <span>⎇</span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span><span className="ext">↗</span>
+                </a>
+              ))}
             </div>
           </div>
         )}
         {children.length > 0 && (
-          <div className="section"><h3>Subtasks</h3>
+          <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
             <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title}</li>)}</ul>
           </div>
         )}
         <TaskActions t={t} />
-        {t.status !== "cancelled" && <div className="section"><h3>Chat</h3><TaskChat id={t.id} live={live} /></div>}
-        {s && <div className="section"><h3>Log</h3><Log id={s.id} live={live} /></div>}
+        {t.status !== "cancelled" && <div className="section"><h3>Activity</h3><TaskChat id={t.id} live={live} /></div>}
+        {s && <div className="section"><h3>Session log <span className="n">{s.id}</span></h3><Log id={s.id} live={live} /></div>}
       </div>
     </aside>
   );

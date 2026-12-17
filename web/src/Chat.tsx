@@ -99,13 +99,14 @@ export function Chat({ project }: { project: string | null }) {
             </div>
           )
           : e.type === "text" ? <div key={i} className="msg bot">{e.text}</div>
-          : e.type === "tool" ? <div key={i} className="msg tool">⚙ {toolLabel(e)}</div>
+          : e.type === "tool" ? <div key={i} className="msg tool" title={toolLabel(e)}>{toolLabel(e)}</div>
           : e.type === "error" ? <div key={i} className="msg error">{e.text}</div>
           : null,
         )}
-        {busy && <div className="msg bot thinking">…</div>}
+        {busy && <div className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
         {queue.map((q) => (
           <div key={q.id} className="msg user queued" title="Queued until the current reply finishes">
+            <span className="who">Queued</span>
             {q.text}
             {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
             <button type="button" className="x" title="Remove from queue" onClick={() => unqueue(q.id)}>×</button>
