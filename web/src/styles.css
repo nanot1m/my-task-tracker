@@ -206,11 +206,17 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .avatar { flex-shrink: 0; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: var(--fs-sm); font-weight: var(--semibold); letter-spacing: 0; background: hsl(var(--hue) 55% 88%); color: hsl(var(--hue) 45% 30%); }
 :root[data-theme="dark"] .avatar { background: hsl(var(--hue) 35% 28%); color: hsl(var(--hue) 70% 85%); }
 .avatar.agent { background: var(--accent-soft); color: var(--accent); font-size: var(--fs-sm); }
-.avatar.unassigned { background: transparent; color: var(--muted); border: 1px dashed var(--line-strong); }
 .title { font-weight: var(--semibold); line-height: 1.35; letter-spacing: -.005em; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); margin-top: var(--sp-2); }
 .badge.subtasks-badge { font-variant-numeric: tabular-nums; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2-5); }
+.card.todo .card-foot { flex-wrap: wrap; }
+.card.todo .actions { flex: 1 1 110px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.card.todo .launch { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.card.todo .artifacts { order: -1; flex-basis: 100%; }
+.card.todo .artifacts:empty { display: none; }
+.card.todo .error-banner { flex-basis: 100%; }
+.card.todo .card-options { display: grid; grid-template-columns: repeat(2, auto); }
 .card-foot .artifacts { flex: 1; min-width: 0; margin-top: 0; }
 .card-foot .time { margin-left: 0; flex-shrink: 0; line-height: 22px; }
 button.title { display: block; width: 100%; height: auto; padding: 0; border: 0; border-radius: 0; background: none; text-align: left; font-size: inherit; }

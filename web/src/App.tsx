@@ -133,7 +133,7 @@ function Actor({ id }: { id: string | null }) {
 }
 
 function Avatar({ id }: { id: string | null }) {
-  if (!id) return <span className="avatar unassigned" title="Unassigned">?</span>;
+  if (!id) return null;
   const [kind, name = id] = id.split(":", 2);
   const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
   return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? <Bot /> : name.slice(0, 2).toUpperCase()}</span>;
@@ -194,6 +194,17 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   );
 }
 
+function SecondaryActions({ t }: { t: Task }) {
+  return <>
+    {t.status === "todo" && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
+    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
+    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+    {t.status !== "done" && t.status !== "cancelled" && (
+      <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
+    )}
+  </>;
+}
+
 function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
   t: Task; chat: boolean; log: boolean; toggleChat: () => void; toggleLog: () => void;
 }) {
@@ -207,6 +218,13 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={(e) => {
+        if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+          e.preventDefault();
+          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".card-options button"));
+          const index = items.indexOf(document.activeElement as HTMLButtonElement);
+          const next = e.key === "ArrowDown" ? index + 1 : (index <= 0 ? items.length : index) - 1;
+          items[next % items.length]?.focus();
+        }
         if (open && e.key === "Escape") {
           e.stopPropagation();
           close();
@@ -216,6 +234,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
         <div className="card-options" onMouseDown={(e) => e.preventDefault()} onClick={close}>
+          {t.status === "todo" && <SecondaryActions t={t} />}
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
@@ -270,7 +289,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {!live && t.status !== "done" && t.status !== "cancelled" && (
           <div className="launch">
             <span className="split">
-              <button className="primary" disabled={launching} onClick={launch}>
+              <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={launch}>
                 {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : "Run"}
               </button>
               <label className="picker">
@@ -292,12 +311,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         )}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
-        {t.status === "todo" && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
-        {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
-        {t.status !== "done" && t.status !== "cancelled" && (
-          <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
-        )}
+        {(!card || t.status !== "todo") && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
     </>
@@ -400,6 +414,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
+        {t.status === "todo" && <TaskActions t={t} card />}
         <div className="artifacts">
           {chips.map((a) => isPR(a.url)
             ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>{a.label ?? a.url.replace(/^https:\/\/github\.com\//, "")}</span></a>
@@ -410,7 +425,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {(live || (t.status !== "done" && t.status !== "cancelled")) && <TaskActions t={t} card />}
+      {t.status !== "todo" && (live || (t.status !== "done" && t.status !== "cancelled")) && <TaskActions t={t} card />}
     </div>
   );
 }
