@@ -187,11 +187,16 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(board())}\n\n`);
   if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
   if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
-  const chm = /^\/api\/projects\/([^/]+)\/chat(?:\/(stream|queue|reset)(?:\/([^/]+))?)?$/.exec(path);
+  const chm = /^\/api\/projects\/([^/]+)\/chat(?:\/(stream|queue|reset|planner)(?:\/([^/]+))?)?$/.exec(path);
   if (chm) {
     const project = store.resolveProject(decodeURIComponent(chm[1] ?? ""));
     const chat = chats.for(project.id);
     const sub = chm[2];
+    if (sub === "planner" && req.method === "GET") return json(res, 200, chat.selection());
+    if (sub === "planner" && req.method === "PUT") {
+      const { agent, model } = await readBody(req);
+      return json(res, 200, chat.select(agent, model));
+    }
     if (sub === "stream" && req.method === "GET") return sse(req, res, chatPool(project.id), ": ok\n\n");
     if (!sub && req.method === "GET") return json(res, 200, chat.history());
     if (!sub && req.method === "POST") {

@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, chmodSync } from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ const setup = () => {
   writeFileSync(bin, `#!/bin/sh\nmsg=$(cat | head -c 400)\nsleep 0.3\necho "{\\"type\\":\\"assistant\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"text\\",\\"text\\":\\"reply\\"}]}}"\necho '{"type":"result","subtype":"success"}'\n`);
   chmodSync(bin, 0o755);
   const store = new Store(":memory:");
-  const hub = new ChatHub({ dir: join(dir, "chat"), dbPath: join(dir, "t.db"), cwd: dir, serverUrl: "http://x", claudeBin: bin, actor: "agent:test" }, store);
+  const hub = new ChatHub({ dir: join(dir, "chat"), dbPath: join(dir, "t.db"), cwd: dir, serverUrl: "http://x", codexBin: join(dir, "codex"), claudeBin: bin, actor: "agent:test" }, store);
   const a = store.addProject("alpha", "/tmp/alpha");
   const b = store.addProject("beta", "/tmp/beta");
   const chat = hub.for(a.id);
@@ -94,4 +94,50 @@ describe("ChatManager queue", () => {
     await until(() => events.filter((e) => e.type === "done").length === 2, 6000);
     expect(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text)).toEqual(["one", "three"]);
   });
+});
+
+it("switches planner threads, keeps the transcript and resumes the persisted Codex thread", async () => {
+  const { dir, store, hub, a, b, chat, events } = setup();
+  const bin = join(dir, "codex");
+  writeFileSync(bin, `#!/bin/sh
+echo "$@" > args
+cat > prompt
+echo '{"type":"thread.started","thread_id":"thread-one"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"next"}}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o755 });
+  chat.send("first question");
+  expect(() => chat.select("codex", "gpt-5.5")).toThrow("busy");
+  await until(() => events.some(e => e.type === "done"));
+  chat.select("codex", "gpt-5.5");
+  expect(hub.for(b.id).selection().agent).toBe("claude");
+  chat.send("continue");
+  await until(() => !chat.selection().busy);
+  expect(readFileSync(join(dir, "prompt"), "utf8")).toContain("first question");
+  expect(readFileSync(join(dir, "args"), "utf8")).toContain("-m gpt-5.5");
+  expect(chat.history().filter(e => e.type === "text")).toMatchObject([
+    { planner: { agent: "claude" } }, { planner: { agent: "codex", model: "gpt-5.5" } },
+  ]);
+  const restored = new ChatHub({ dir, dbPath: ":memory:", cwd: dir, serverUrl: "http://x", actor: "agent:test", claudeBin: "claude", codexBin: bin }, store).for(a.id);
+  restored.send("again");
+  await until(() => !restored.selection().busy);
+  expect(readFileSync(join(dir, "args"), "utf8")).toContain("resume");
+  expect(readFileSync(join(dir, "args"), "utf8")).toContain("thread-one");
+  expect(readFileSync(join(dir, "prompt"), "utf8")).not.toContain("first question");
+  restored.reset();
+  expect(restored.history()).toEqual([]);
+  expect(restored.selection().model).toBe("gpt-5.5");
+});
+
+it("reports account rejection inline even on zero exit and never resumes that failed launch", async () => {
+  const { dir, store, a, chat } = setup();
+  writeFileSync(join(dir, "codex"), `#!/bin/sh
+cat >/dev/null
+echo '{"type":"turn.failed","error":{"message":"unsupported for this account"}}'
+`, { mode: 0o755 });
+  chat.select("codex", "gpt-5.5");
+  chat.send("test");
+  await until(() => !chat.selection().busy);
+  expect(chat.history().at(-1)).toMatchObject({ type: "error", text: expect.stringContaining("unsupported for this account") });
+  expect(store.chatSession(a.id)?.started).toBe(false);
 });
