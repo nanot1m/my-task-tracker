@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 type ChatEvent =
-  | { type: "user"; text: string; files?: string[] }
+  | { type: "user"; id?: string; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: Record<string, unknown> }
   | { type: "queued"; id: string; text: string; files?: string[] }
@@ -62,7 +62,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
       else if (e.type === "queued") setQueue((q) => [...q, e]);
       else if (e.type === "unqueued") setQueue((q) => q.filter((x) => x.id !== e.id));
       else {
-        if (e.type === "user") setBusy(true);
+        if (e.type === "user") { setBusy(true); setQueue((q) => q.filter((x) => x.id !== e.id)); }
         setEvents((prev) => [...prev, e]);
       }
     };
@@ -100,7 +100,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         {project && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {events.map((e, i) =>
           e.type === "user" ? (
-            <div key={i} className="msg user">
+            <div key={e.id ?? i} className="msg user">
               {e.text}
               {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
             </div>
@@ -110,13 +110,16 @@ export function Chat({ project }: { project: { id: string; name: string } | null
           : e.type === "error" ? <div key={i} className="msg error">{e.text}</div>
           : null,
         )}
-        {busy && <div className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
+        {busy && <div key="thinking" className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
         {queue.map((q) => (
-          <div key={q.id} className="msg user queued" title="Queued until the current reply finishes">
-            <span className="who">Queued</span>
+          <div key={q.id} className="msg user queued">
             {q.text}
             {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
-            <button type="button" className="x" title="Remove from queue" onClick={() => unqueue(q.id)}>×</button>
+            <span className="queue-meta">
+              <i className="clock" aria-hidden />
+              Queued
+              <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue" onClick={() => unqueue(q.id)}>×</button>
+            </span>
           </div>
         ))}
         <div ref={bottom} />
@@ -146,11 +149,11 @@ export function Chat({ project }: { project: { id: string; name: string } | null
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
-            placeholder={!project ? "Select a project first" : busy ? "Working… messages you send now are queued" : `What should happen in ${project.name}?`}
+            placeholder={!project ? "Select a project first" : busy ? "Will be sent when the current run ends" : `What should happen in ${project.name}?`}
             disabled={!project}
             rows={2}
           />
-          <button className="primary" type="submit" disabled={!project || (!input.trim() && files.length === 0)}>{busy ? "Queue" : "Send"}</button>
+          <button className="primary" type="submit" disabled={!project || (!input.trim() && files.length === 0)}>Send</button>
         </div>
       </form>
     </aside>

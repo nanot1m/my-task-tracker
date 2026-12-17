@@ -30,7 +30,7 @@ const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp
 const isText = (a: Attachment) => a.type.startsWith("text/") || /\.(md|txt|json|ya?ml|csv|ts|tsx|js|jsx|py|go|rs|java|kt|rb|sh|sql|html|css|toml|ini|log)$/i.test(a.name) || a.type === "application/json";
 
 export type ChatEvent =
-  | { type: "user"; text: string; files?: string[] }
+  | { type: "user"; id: string; text: string; files?: string[] }
   | { type: "text"; text: string }
   | { type: "tool"; name: string; input: unknown }
   | { type: "queued"; id: string; text: string; files?: string[] }
@@ -169,9 +169,9 @@ export class ChatManager {
     return { queued: false };
   }
 
-  private run({ text, files, blocks }: Turn) {
+  private run({ id, text, files, blocks }: Turn) {
     this.busy = true;
-    this.emit({ type: "user", text, files });
+    this.emit({ type: "user", id, text, files });
     const mcp = JSON.stringify({ mcpServers: { tasks: { ...mcpCommand(), env: { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl } } } });
     const args = [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -224,8 +224,8 @@ export class ChatManager {
     this.emit({ type: "done" });
     const next = this.queue.shift();
     if (next) {
-      this.emit({ type: "unqueued", id: next.id });
       this.run(next);
+      this.emit({ type: "unqueued", id: next.id });
     }
   }
 
