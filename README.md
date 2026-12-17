@@ -69,7 +69,7 @@ Actor defaults to `human:$USER`. Override with `--as` or `TT_ACTOR`. Agents use 
 
 ## MCP
 
-`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `launch_agent`, `stop_agent` (the last two need the board server running).
+`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running).
 
 To use from another project:
 
@@ -83,3 +83,5 @@ claude mcp add tasks -e TT_ACTOR=agent:$(hostname) -- node /path/to/my-task-trac
 - Task depth is capped at 4.
 - A task assigned to one actor cannot be claimed by another until released.
 - `ask_human` sets status `blocked`; any status change clears it from the inbox.
+- `add_artifact` with a GitHub pull request URL moves the task to `in_review` (the "In review" column, with a link to the PR). The server polls `gh pr view` every minute and marks the task done once the PR is merged; the `Merged` button does the same by hand.
+- Each card has a `💬 Chat`: messages go to the agent that worked the task. If the agent is running, the message is delivered when the run ends; otherwise the Claude conversation is resumed in the task's worktree (recreated if it was cleaned up). Codex sessions start fresh with the message as context.

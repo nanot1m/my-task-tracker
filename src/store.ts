@@ -3,10 +3,10 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-export const STATUSES = ["todo", "in_progress", "blocked", "done", "cancelled"] as const;
+export const STATUSES = ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "answer"] as const;
+export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "answer", "message"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -69,6 +69,8 @@ export interface Session {
   task_id: string;
   parent_id: string | null;
   agent: Agent;
+  conversation_id: string | null;
+  actor: string;
   pid: number | null;
   status: SessionStatus;
   cwd: string;
@@ -127,6 +129,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   task_id TEXT NOT NULL REFERENCES tasks(id),
   parent_id TEXT REFERENCES sessions(id),
   agent TEXT NOT NULL DEFAULT 'claude',
+  conversation_id TEXT,
+  actor TEXT NOT NULL DEFAULT '',
   pid INTEGER,
   status TEXT NOT NULL DEFAULT 'running',
   cwd TEXT NOT NULL,
@@ -143,6 +147,7 @@ CREATE TABLE IF NOT EXISTS canvases (
 `;
 
 const now = () => new Date().toISOString();
+export const isPullRequest = (url: string) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/.test(url);
 const newId = () => randomBytes(3).toString("hex");
 
 export class Store {
@@ -157,6 +162,9 @@ export class Store {
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
+    if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
+    if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
+    this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
   }
 
   addProject(name: string, path: string): Project {
@@ -312,10 +320,32 @@ export class Store {
   }
 
   addArtifact(actor: string, id: string, url: string, label?: string): Task {
-    this.get(id);
+    const task = this.get(id);
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "artifact", label ? `${label} ${url}` : url);
+    if (isPullRequest(url) && (task.status === "todo" || task.status === "in_progress")) {
+      this.db.prepare("UPDATE tasks SET status = 'in_review', last_update = ?, updated_at = ? WHERE id = ?").run(`PR opened: ${url}`, now(), id);
+      this.log(id, actor, "status", "in_review: pull request opened");
+    }
     return this.get(id);
+  }
+
+  message(actor: string, id: string, text: string): Task {
+    this.get(id);
+    const body = text.trim();
+    if (!body) throw new StoreError("message is required");
+    this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
+    this.log(id, actor, "message", body);
+    return this.get(id);
+  }
+
+  pullRequest(id: string): string | null {
+    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id DESC").all(id) as unknown as { body: string }[];
+    for (const r of rows) {
+      const url = r.body.slice(r.body.lastIndexOf(" ") + 1);
+      if (isPullRequest(url)) return url;
+    }
+    return null;
   }
 
   needsHuman(actor: string, id: string, question: string): Task {
@@ -361,14 +391,15 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent } = {}): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; conversationId?: string | null; actor?: string } = {}): Session {
     this.get(taskId);
     const parentId = opts.parentId ?? null;
     const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
     if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, status, cwd, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?)").run(id, taskId, parentId, agent, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)")
+      .run(id, taskId, parentId, agent, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
     return this.getSession(id);
   }
 

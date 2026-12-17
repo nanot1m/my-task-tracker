@@ -62,11 +62,25 @@ describe("Store", () => {
     expect(s.openQuestions()).toEqual([]);
   });
 
+  it("a pull request artifact moves the task to review and human messages are logged", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    s.claim(agent, t.id);
+    s.addArtifact(agent, t.id, "https://github.com/o/r/compare/x", "branch");
+    expect(s.get(t.id).status).toBe("in_progress");
+    expect(s.pullRequest(t.id)).toBeNull();
+    expect(s.addArtifact(agent, t.id, "https://github.com/o/r/pull/12", "PR")).toMatchObject({ status: "in_review", last_update: "PR opened: https://github.com/o/r/pull/12" });
+    expect(s.pullRequest(t.id)).toBe("https://github.com/o/r/pull/12");
+    expect(s.message(human, t.id, "please rebase").status).toBe("in_review");
+    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "message", actor: human, body: "please rebase" });
+    expect(() => s.message(human, t.id, "  ")).toThrow(/required/);
+  });
+
   it("artifacts are logged", () => {
     const s = new Store(":memory:");
     const t = s.create(human, { title: "x" });
     s.addArtifact(agent, t.id, "https://github.com/o/r/pull/1", "PR");
-    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "artifact", body: "PR https://github.com/o/r/pull/1" });
+    expect(s.events(t.id).find((e) => e.kind === "artifact")).toMatchObject({ kind: "artifact", body: "PR https://github.com/o/r/pull/1" });
   });
 
   it("rejects empty title and unknown ids", () => {

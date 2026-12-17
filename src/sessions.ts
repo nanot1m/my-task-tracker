@@ -1,7 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Store, StoreError, type Agent, type Session, type Task } from "./store.js";
+import { Store, StoreError, type Agent, type Event, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -17,7 +18,7 @@ export interface SessionConfig {
   codexArgs: string[];
 }
 
-const prompt = (task: Task, sessionId: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is agent:${sessionId}.
+const prompt = (task: Task, actor: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is ${actor}.
 
 # Task
 ${task.title}
@@ -27,15 +28,23 @@ ${task.description || "(no further description)"}
 # Rules
 - First call claim_task for ${task.id}. Call post_update after every meaningful step so humans can follow along.
 ${branch
-  ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. Never merge and never push to the default branch. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; otherwise call add_artifact with the branch name.${resumed ? `
+  ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. Never merge and never push to the default branch. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; that moves the task to review and a human merges it, so do not set status done yourself. Without a remote, call add_artifact with the branch name.${resumed ? `
 - A previous session already worked on this branch. Run git log and git status first and continue from where it stopped.` : ""}
 - node_modules is linked from the main checkout; do not run installs unless a dependency is genuinely missing.`
   : "- Work on a new git branch. Never merge, never push to the default branch. Open a PR or leave the branch and call add_artifact with its link."}
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.
 - If you need a decision only a human can make, call ask_human and stop. Do not guess.
-- When finished call set_status with status done and a one-line summary.`;
+- When finished, call post_update with a one-line summary. Call set_status done only if no pull request was needed.`;
+
+const resumePrompt = (task: Task, actor: string, text: string, fresh: boolean) => `${fresh ? prompt(task, actor, `task/${task.id}`, true) + "\n\n" : ""}A human on the team sent you a message about task ${task.id}${fresh ? "" : ` (you are ${actor}, continuing in the same worktree and branch)`}:
+
+${text}
+
+Do what it asks: for example resolve merge conflicts, address review comments, or change the approach. Commit and push to your branch as needed, then call post_update with what you did. If a decision is needed from a human, call ask_human and stop.`;
 
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
+
+export interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string }
 
 const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
@@ -56,6 +65,7 @@ export class SessionManager {
   }
 
   private adopted = new Set<string>();
+  private pending = new Map<string, string[]>();
 
   private pollAdopted() {
     for (const id of this.adopted) {
@@ -65,9 +75,10 @@ export class SessionManager {
       if (s.status !== "exited") {
         this.store.setSessionStatus(id, "exited", null);
         const t = this.store.get(s.task_id);
-        if (t.assignee === `agent:${id}` && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
         this.releaseWorktree(s);
         this.onChange();
+        this.flushPending(s.task_id);
       }
     }
   }
@@ -78,45 +89,97 @@ export class SessionManager {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
-    const project = task.project_id ? this.store.getProject(task.project_id) : null;
-    const rawRepo = project?.path ?? this.cfg.fallbackCwd;
-    if (!existsSync(rawRepo)) throw new StoreError(`project path ${rawRepo} does not exist`);
-    const repo = realpathSync(rawRepo);
+    this.checkCaps(taskId);
+    const { cwd, branch, resumed } = this.prepareWorktree(task);
+    return this.spawn(task, { cwd, agent, parentSessionId, text: null, branch, resumed });
+  }
+
+  message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
+    const task = this.store.get(taskId);
+    if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}; reopen it first`);
+    this.store.message(from, taskId, text);
+    const last = this.store.sessionsForTask(taskId).at(-1);
+    if (last && last.status !== "exited") {
+      this.pending.set(taskId, [...(this.pending.get(taskId) ?? []), text]);
+      this.onChange();
+      return { session: last, queued: true };
+    }
+    return { session: this.resume(task, text), queued: false };
+  }
+
+  private flushPending(taskId: string) {
+    const msgs = this.pending.get(taskId);
+    if (!msgs?.length) return;
+    this.pending.delete(taskId);
+    try {
+      this.resume(this.store.get(taskId), msgs.join("\n\n"));
+    } catch (e) {
+      this.store.update("system", taskId, `could not deliver message to agent: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  pendingMessages(taskId: string): string[] {
+    return this.pending.get(taskId) ?? [];
+  }
+
+  private resume(task: Task, text: string): Session {
+    this.checkCaps(task.id);
+    const last = this.store.sessionsForTask(task.id).at(-1) ?? null;
+    const { cwd, branch, resumed } = this.prepareWorktree(task);
+    return this.spawn(task, { cwd, branch, resumed, text, agent: last?.agent ?? "claude", parentSessionId: null, previous: last });
+  }
+
+  private checkCaps(taskId: string) {
     const active = this.store.activeSessions();
     if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
     if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
     const root = this.store.rootOf(taskId);
     const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
+  }
 
+  private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {
+    const project: Project | null = task.project_id ? this.store.getProject(task.project_id) : null;
+    const rawRepo = project?.path ?? this.cfg.fallbackCwd;
+    if (!existsSync(rawRepo)) throw new StoreError(`project path ${rawRepo} does not exist`);
+    const repo = realpathSync(rawRepo);
     const branch = isGitRepo(repo) ? `task/${task.id}` : null;
-    let cwd = repo;
+    if (!branch || !project) return { cwd: repo, branch, resumed: false };
+    let cwd: string;
     let resumed = false;
-    if (branch && project) {
-      const existing = worktreeFor(repo, branch);
-      if (existing && existsSync(existing)) {
-        cwd = existing;
-        resumed = true;
-      } else {
-        cwd = join(this.cfg.worktreeDir, `${project.name}-${task.id}`);
-        if (existsSync(cwd) && readdirSync(cwd).length) throw new StoreError(`worktree directory ${cwd} already exists but is not registered with git; move or delete it and relaunch`);
-        try {
-          execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "pipe" });
-          execFileSync("git", ["worktree", "add", ...(branchExists(repo, branch) ? [] : ["-b", branch]), cwd, ...(branchExists(repo, branch) ? [branch] : [])], { cwd: repo, stdio: "pipe" });
-          resumed = branchExists(repo, branch) && execFileSync("git", ["rev-list", "--count", `${defaultBranch(repo)}..${branch}`], { cwd: repo, stdio: "pipe" }).toString().trim() !== "0";
-        } catch (e) {
-          throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
-        }
+    const existing = worktreeFor(repo, branch);
+    if (existing && existsSync(existing)) {
+      cwd = existing;
+      resumed = true;
+    } else {
+      cwd = join(this.cfg.worktreeDir, `${project.name}-${task.id}`);
+      if (existsSync(cwd) && readdirSync(cwd).length) throw new StoreError(`worktree directory ${cwd} already exists but is not registered with git; move or delete it and relaunch`);
+      try {
+        execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "pipe" });
+        execFileSync("git", ["worktree", "add", ...(branchExists(repo, branch) ? [] : ["-b", branch]), cwd, ...(branchExists(repo, branch) ? [branch] : [])], { cwd: repo, stdio: "pipe" });
+        resumed = branchExists(repo, branch) && execFileSync("git", ["rev-list", "--count", `${defaultBranch(repo)}..${branch}`], { cwd: repo, stdio: "pipe" }).toString().trim() !== "0";
+      } catch (e) {
+        throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
       }
-      const mods = join(repo, "node_modules");
-      if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
     }
-    const sessionId = this.store.createSession(taskId, cwd, { parentId: parentSessionId, agent }).id;
-    const session = this.store.getSession(sessionId);
-    const env = { TT_ACTOR: `agent:${session.id}`, TT_DB: this.cfg.dbPath };
-    const [bin, args] = this.command(agent, prompt(task, session.id, branch, resumed), env);
+    const mods = join(repo, "node_modules");
+    if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
+    return { cwd, branch, resumed };
+  }
+
+  private spawn(task: Task, o: { cwd: string; branch: string | null; resumed: boolean; agent: Agent; parentSessionId: string | null; text: string | null; previous?: Session | null }): Session {
+    const previous = o.previous ?? null;
+    const canResume = previous?.agent === "claude" && o.agent === "claude" && !!previous?.conversation_id;
+    const conversationId = canResume ? previous!.conversation_id : o.agent === "claude" ? randomUUID() : null;
+    const actor = previous?.actor;
+    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, conversationId, ...(actor ? { actor } : {}) });
+    const text = o.text === null
+      ? prompt(task, session.actor, o.branch, o.resumed)
+      : resumePrompt(task, session.actor, o.text, !canResume);
+    const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
+    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume);
     const log = createWriteStream(this.logPath(session.id), { flags: "a" });
-    const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+    const child = spawn(bin, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
     child.stdout?.pipe(log, { end: false });
     child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
     child.on("error", (e) => log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n"));
@@ -124,21 +187,48 @@ export class SessionManager {
       log.end();
       this.procs.delete(session.id);
       this.store.setSessionStatus(session.id, "exited", code);
-      const t = this.store.get(taskId);
-      if (t.assignee === `agent:${session.id}` && t.status === "in_progress") {
-        this.store.update("system", taskId, `agent session exited with code ${code ?? "?"} before finishing`);
+      const t = this.store.get(task.id);
+      if (t.assignee === session.actor && t.status === "in_progress") {
+        this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
       }
       this.releaseWorktree(session);
       this.onChange();
+      this.flushPending(task.id);
     });
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
-    const by = parentSessionId ? ` from agent session ${parentSessionId}` : "";
-    this.store.update("system", taskId, `launched ${AGENT_NAMES[agent]} session ${session.id}${by}${branch ? ` on branch ${branch}` : ""}${resumed ? " (continuing earlier work)" : ""}`);
+    const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
+    const what = o.text === null ? `launched ${AGENT_NAMES[o.agent]} session ${session.id}${by}` : `resumed ${AGENT_NAMES[o.agent]} as session ${session.id} with a message`;
+    this.store.update("system", task.id, `${what}${o.branch ? ` on branch ${o.branch}` : ""}${o.resumed && o.text === null ? " (continuing earlier work)" : ""}`);
     return this.store.getSession(session.id);
   }
 
-  private command(agent: Agent, task: string, env: Record<string, string>): [string, string[]] {
+  conversation(taskId: string): ConversationItem[] {
+    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human");
+    const sessions = this.store.sessionsForTask(taskId);
+    const items: ConversationItem[] = [];
+    let ei = 0;
+    const flush = (until: string | null) => {
+      while (ei < events.length && (until === null || events[ei]!.created_at <= until)) {
+        const e = events[ei++]!;
+        items.push({ role: e.kind === "needs_human" ? "agent" : "user", text: e.body, at: e.created_at, actor: e.actor });
+      }
+    };
+    for (const s of sessions) {
+      flush(s.started_at);
+      items.push({ role: "system", text: `${AGENT_NAMES[s.agent]} session ${s.id} ${s.status === "exited" ? `ended${s.exit_code !== null ? ` (exit ${s.exit_code})` : ""}` : s.status}`, at: s.started_at, actor: s.actor });
+      for (const l of readSessionLog(s.id).lines) {
+        if (l.kind === "text") items.push({ role: "agent", text: l.text, at: s.started_at, actor: s.actor });
+        else if (l.kind === "tool") items.push({ role: "tool", text: l.text, at: s.started_at, actor: s.actor });
+        else if (l.kind === "stderr") items.push({ role: "system", text: l.text, at: s.started_at, actor: s.actor });
+      }
+    }
+    flush(null);
+    for (const m of this.pending.get(taskId) ?? []) items.push({ role: "queued", text: m, at: "", actor: "" });
+    return items;
+  }
+
+  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean): [string, string[]] {
     const mcp = mcpCommand();
     if (agent === "codex") {
       return [this.cfg.codexBin, [
@@ -155,6 +245,7 @@ export class SessionManager {
       "--output-format", "stream-json", "--verbose",
       "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env } } }), "--strict-mcp-config",
       "--permission-mode", "auto",
+      ...(conversationId ? [resume ? "--resume" : "--session-id", conversationId] : []),
       ...this.cfg.extraArgs,
     ]];
   }

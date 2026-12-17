@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 import { Divider, useLayout } from "./layout";
 
-type Status = "todo" | "in_progress" | "blocked" | "done" | "cancelled";
+type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 interface Task {
   id: string;
   title: string;
@@ -24,10 +24,13 @@ interface Task {
 type Agent = "claude" | "codex";
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
+interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string }
+const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
 
 const COLUMNS: { status: Status; title: string }[] = [
   { status: "todo", title: "Todo" },
   { status: "in_progress", title: "In progress" },
+  { status: "in_review", title: "In review" },
   { status: "blocked", title: "Needs human" },
   { status: "done", title: "Done" },
 ];
@@ -80,9 +83,51 @@ function Log({ id, live }: { id: string; live: boolean }) {
   );
 }
 
+function TaskChat({ id, live }: { id: string; live: boolean }) {
+  const [items, setItems] = useState<ConversationItem[] | null>(null);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      const r = await fetch(`/api/tasks/${id}/conversation`);
+      if (r.ok && !stop) setItems(await r.json());
+    };
+    tick();
+    const h = setInterval(tick, live ? 2000 : 5000);
+    return () => { stop = true; clearInterval(h); };
+  }, [id, live]);
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "nearest" }); }, [items?.length]);
+  const send = async () => {
+    const m = text.trim();
+    if (!m || sending) return;
+    setSending(true);
+    const err = await post(`/api/tasks/${id}/message`, { message: m });
+    setSending(false);
+    if (err) return alert(err);
+    setText("");
+  };
+  return (
+    <div className="task-chat">
+      <div className="task-chat-log">
+        {items === null ? <div className="hint">Loading…</div>
+          : items.length === 0 ? <div className="hint">No agent has worked on this task yet. A message here starts one.</div>
+          : items.map((it, i) => <div key={i} className={`tc ${it.role}`}>{it.role === "tool" ? "⚙ " : ""}{it.text}</div>)}
+        <div ref={bottom} />
+      </div>
+      <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={live ? "Message is delivered when this run ends" : "Tell the agent what to do next…"} disabled={sending} />
+        <button className="primary" type="submit" disabled={sending || !text.trim()}>Send</button>
+      </form>
+    </div>
+  );
+}
+
 function Card({ task: t, parents, project }: { task: Task; parents: Map<string, Task>; project: Project | undefined }) {
   const [answer, setAnswer] = useState("");
   const [showLog, setShowLog] = useState(false);
+  const [showChat, setShowChat] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, setAgent] = useState<Agent>(() => (localStorage.getItem("tt.agent") as Agent | null) ?? "claude");
@@ -97,6 +142,7 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
+  const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
   return (
     <div className={`card ${t.status}`}>
       <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
@@ -107,6 +153,11 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
         {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
         <span className="time">{ago(t.updated_at)}</span>
       </div>
+      {pr && t.status === "in_review" && (
+        <a className="pr" href={pr.url} target="_blank" rel="noreferrer">
+          <span className="pr-icon">⎇</span> {pr.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
+        </a>
+      )}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       {t.artifacts.length > 0 && (
         <div className="artifacts">
@@ -123,6 +174,7 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
       )}
       {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
       {showLog && s && <Log id={s.id} live={live} />}
+      {showChat && <TaskChat id={t.id} live={live} />}
       <div className="actions">
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
@@ -135,10 +187,12 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
             </select>
           </span>
         )}
+        {t.status !== "cancelled" && <button className={showChat ? "on" : ""} onClick={() => setShowChat((v) => !v)}>💬 Chat</button>}
         {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
+        {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
         {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-        {t.status !== "done" && t.status !== "cancelled" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
         {t.status !== "done" && t.status !== "cancelled" && (
           <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
         )}

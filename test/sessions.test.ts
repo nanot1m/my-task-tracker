@@ -233,6 +233,46 @@ describe("SessionManager", () => {
     await until(() => store.getSession(s.id).status === "exited", 6000);
   });
 
+  it("messages resume the same conversation and actor, and queue while a run is live", async () => {
+    const { dir, store, mgr } = setup("true");
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\\n' "$TT_ACTOR" "$@" >> ${argsFile}; printf '%s\\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}'`);
+    const t = store.create("human:a", { title: "x" });
+    const first = mgr.launch(t.id);
+    expect(first.conversation_id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first.actor).toBe(`agent:${first.id}`);
+    await until(() => store.getSession(first.id).status === "exited");
+    expect(readFileSync(argsFile, "utf8")).toContain(`--session-id\n${first.conversation_id}`);
+
+    const r = mgr.message(t.id, "please rebase", "human:a");
+    expect(r.queued).toBe(false);
+    const second = r.session!;
+    expect(second.id).not.toBe(first.id);
+    expect(second.conversation_id).toBe(first.conversation_id);
+    expect(second.actor).toBe(first.actor);
+    await until(() => store.getSession(second.id).status === "exited");
+    const out = readFileSync(argsFile, "utf8");
+    expect(out).toContain(`--resume\n${first.conversation_id}`);
+    expect(out).toContain("please rebase");
+    expect(out.split("\n").filter((l) => l === first.actor).length).toBe(2);
+
+    const conv = mgr.conversation(t.id);
+    expect(conv.map((c) => c.role)).toEqual(["system", "agent", "user", "system", "agent"]);
+    expect(conv[2]).toMatchObject({ role: "user", text: "please rebase" });
+
+    fakeClaude(dir, `sleep 0.6; printf '%s\\n' "$@" >> ${argsFile}`);
+    const third = mgr.message(t.id, "one more", "human:a");
+    const queued = mgr.message(t.id, "and another", "human:a");
+    expect(queued.queued).toBe(true);
+    expect(mgr.pendingMessages(t.id)).toEqual(["and another"]);
+    expect(mgr.conversation(t.id).at(-1)).toMatchObject({ role: "queued", text: "and another" });
+    await until(() => store.sessionsForTask(t.id).length === 4, 6000);
+    expect(mgr.pendingMessages(t.id)).toEqual([]);
+    await until(() => store.sessionsForTask(t.id).every((x) => x.status === "exited"), 6000);
+    expect(readFileSync(argsFile, "utf8")).toContain("and another");
+    void third;
+  });
+
   it("marks orphaned sessions exited on startup", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
     const db = join(dir, "t.db");

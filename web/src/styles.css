@@ -96,7 +96,25 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .column h2::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .column.todo h2::before { background: #9aa3b2; }
 .column.in_progress h2::before { background: var(--accent); }
+.column.in_review h2::before { background: #8b5cf6; }
 .column.blocked h2::before { background: var(--warn); }
+.card.in_review::before { background: #8b5cf6; }
+.pr { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding: 7px 10px; border-radius: 8px; background: color-mix(in srgb, #8b5cf6 12%, transparent); color: #7c3aed; text-decoration: none; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; }
+.pr:hover { background: color-mix(in srgb, #8b5cf6 20%, transparent); }
+.pr .ext { margin-left: auto; }
+@media (prefers-color-scheme: dark) { .pr { color: #c4b5fd; } }
+.task-chat { margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.task-chat-log { max-height: 260px; overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; background: var(--surface-2); }
+.tc { padding: 6px 9px; border-radius: 9px; white-space: pre-wrap; word-break: break-word; max-width: 94%; line-height: 1.4; }
+.tc.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+.tc.agent { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+.tc.tool { align-self: flex-start; padding: 0 2px; color: var(--muted); font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tc.system { align-self: center; color: var(--muted); font-size: 11px; }
+.tc.queued { align-self: flex-end; background: var(--accent-soft); color: var(--accent); border: 1px dashed var(--accent); }
+.task-chat-input { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); background: var(--surface); }
+.task-chat-input input { flex: 1; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); font-size: 13px; }
+.task-chat-input input:focus { outline: none; border-color: var(--accent); }
+button.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
 .column.done h2::before { background: var(--ok); }
 .count { margin-left: auto; font-weight: 500; font-variant-numeric: tabular-nums; }
 .cards { flex: 1; overflow-y: auto; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 8px; }

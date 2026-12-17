@@ -72,7 +72,7 @@ server.registerTool("set_status", {
 }, ({ id, status, message }) => run(() => store.setStatus(actor, id, status, message)));
 
 server.registerTool("add_artifact", {
-  description: "Attach a link to something you produced: a PR, branch, file, or doc.",
+  description: "Attach a link to something you produced: a PR, branch, file, or doc. A GitHub pull request URL moves the task to review.",
   inputSchema: { id: z.string(), url: z.string(), label: z.string().optional() },
 }, ({ id, url, label }) => run(() => store.addArtifact(actor, id, url, label)));
 
@@ -117,6 +117,11 @@ server.registerTool("launch_agent", {
   description: "Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
   inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional() },
 }, ({ id, agent }) => board(`/api/tasks/${id}/launch`, agent ? { agent } : {}));
+
+server.registerTool("message_agent", {
+  description: "Send a message to the agent working a task: resolve conflicts, address review comments, change approach. Delivered when its current run ends, or resumes the agent in its worktree if it has finished.",
+  inputSchema: { id: z.string(), message: z.string() },
+}, ({ id, message }) => board(`/api/tasks/${id}/message`, { message }));
 
 server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",

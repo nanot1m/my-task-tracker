@@ -9,6 +9,7 @@ import { SessionManager } from "./sessions.js";
 import { ChatManager, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { gitInfo } from "./git.js";
+import { checkReviews } from "./review.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -83,6 +84,9 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 };
 
 let lastVersion = store.dataVersion();
+setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
+setTimeout(() => checkReviews(store, broadcast), 3000).unref();
+
 setInterval(() => {
   const v = store.dataVersion();
   if (v !== lastVersion) { lastVersion = v; broadcast(); }
@@ -144,6 +148,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (!m) return json(res, 404, { error: "not found" });
   const [, id = "", action] = m;
   if (req.method === "GET" && !action) return json(res, 200, { ...store.get(id), events: store.events(id) });
+  if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -172,6 +177,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
     case "unassign": return json(res, 200, store.unassign(actor, id));
+    case "message": {
+      if (!message) throw new StoreError("message is required");
+      const from = typeof body.actor === "string" && body.actor ? body.actor : actor;
+      return json(res, 200, sessions.message(id, message, from));
+    }
     default: return json(res, 404, { error: "not found" });
   }
 };
