@@ -572,4 +572,6 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 
 .chat-head:has(.planner-picker) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
 .planner-picker { width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font: inherit; font-weight: normal; }
+.board-access { display: flex; align-items: center; gap: var(--sp-2); width: 100%; white-space: nowrap; font-weight: normal; }
+.board-access select { flex: 1; }
 .planner-name { display: block; color: var(--muted); margin-bottom: var(--sp-1); }

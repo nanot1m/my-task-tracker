@@ -1,7 +1,7 @@
 import { Paperclip, Wrench, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
-type Planner = { agent: "claude" | "codex"; model: string };
+type Planner = { agent: "claude" | "codex"; model: string; access?: string };
 const claudeModels = ["", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 const label = ({ agent, model }: Planner) => `${agent === "claude" ? "Claude Code" : "Codex"} · ${model || "Default"}`;
 
@@ -64,12 +64,12 @@ export function Chat({ project }: { project: { id: string; name: string } | null
   const base = project ? `/api/projects/${project.id}/chat` : null;
 
   const showError = (error: Error) => setEvents(prev => [...prev, { type: "error", text: error.message }]);
-  const choose = async (value: string) => {
+  const choose = async (value: string, access?: string) => {
     const [agent, model] = value.split(":");
     setSaving(true);
     try {
       const r = await fetch(`${base}/planner`, {
-        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, model }),
+        method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent, model, access }),
       });
       const result = await r.json();
       if (!r.ok) throw new Error(result.error);
@@ -188,6 +188,19 @@ export function Chat({ project }: { project: { id: string; name: string } | null
             {!models?.length && <option disabled>{models ? "No models returned by Codex CLI" : "Loading models…"}</option>}
           </optgroup>
         </select>}
+        {project && <label className="board-access">Board access
+          <select className="planner-picker" disabled={!planner || busy || saving}
+            value={planner?.access ?? "default"} onChange={event => {
+              if (planner) void choose(`${planner.agent}:${planner.model}`, event.target.value);
+            }}>
+            <option value="default">Agent default</option>
+            <option value="read">Read only</option>
+            <option value="plan">Plan tasks</option>
+            <option value="manage">Manage board &amp; agents</option>
+          </select>
+        </label>}
+        {planner?.access === "plan" && <small className="hint">Can create tasks, post updates and edit canvases.</small>}
+        {planner?.access === "manage" && <small className="hint">Can change task status and run or stop agents without further prompts.</small>}
       </div>
       <div className="chat-log" ref={log} onScroll={trackScroll}>
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}

@@ -121,18 +121,20 @@ export class ChatManager {
     this.sessionId = meta.session_id;
     this.started = meta.started;
     this.thread = meta.planner?.thread ?? meta.session_id;
-    this.planner = { agent: meta.planner?.agent ?? "claude", model: meta.planner?.model ?? "" };
+    this.planner = { agent: meta.planner?.agent ?? "claude", model: meta.planner?.model ?? "", access: meta.planner?.access ?? "default" };
   }
 
   selection() { return { ...this.planner, busy: this.busy }; }
 
-  select(agent: unknown, model: unknown) {
+  select(agent: unknown, model: unknown, access: unknown = this.planner.access) {
     if (this.busy) throw new StoreError("chat is busy");
     if ((agent !== "claude" && agent !== "codex") || typeof model !== "string" ||
         (model !== "" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model)) ||
         (agent === "codex" && !model)) throw new StoreError("Invalid planner or model");
-    if (agent !== this.planner.agent || model !== this.planner.model) {
-      this.planner = { agent, model };
+    if (access !== "default" && access !== "read" && access !== "plan" && access !== "manage")
+      throw new StoreError("Invalid board access");
+    if (agent !== this.planner.agent || model !== this.planner.model || access !== this.planner.access) {
+      this.planner = { agent, model, access };
       this.thread = randomUUID();
       this.started = false;
       this.writeMeta();
@@ -208,23 +210,29 @@ export class ChatManager {
       if (history.length) blocks.unshift({ type: "text", text: "Prior conversation for context only. Do not repeat previous actions.\n" + JSON.stringify(history) });
     }
     this.emit({ type: "user", id, text, files });
-    const { agent, model } = this.planner;
-    const env = { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl };
+    const { agent, model, access = "default" } = this.planner;
+    const restricted = access === "read" || access === "plan";
+    const system = restricted
+      ? `You are the planning assistant for the task board. Use only the available tasks tools. You can read the board${access === "plan" ? ", create tasks, post updates and edit canvases" : " only"}. For unavailable actions explain which Board access setting to change. Never work around these restrictions. Reply concisely with task IDs.`
+      : SYSTEM;
+    const env = { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl, TT_BOARD_ACCESS: access };
     const tasks = { ...mcpCommand(), env };
     const codex = agent === "codex";
     const args = codex ? [
       "exec", "--sandbox", "read-only", ...(this.started ? ["resume"] : []),
       "--json", "--skip-git-repo-check", "-m", model,
-      "-c", `developer_instructions=${JSON.stringify(SYSTEM)}`,
+      "-c", `developer_instructions=${JSON.stringify(system)}`,
       "-c", `mcp_servers.tasks.command=${JSON.stringify(tasks.command)}`,
       "-c", `mcp_servers.tasks.args=${JSON.stringify(tasks.args)}`,
       "-c", `mcp_servers.tasks.env={${Object.entries(env).map(([k,v]) => k + "=" + JSON.stringify(v)).join(",")}}`,
+      ...(access === "plan" || access === "manage" ? ["-c", 'mcp_servers.tasks.default_tools_approval_mode="approve"'] : []),
       ...images.flatMap(path => ["-i", path]),
       ...(this.started ? [this.thread] : []), "-",
     ] : [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--tools", "", "--mcp-config", JSON.stringify({ mcpServers: { tasks } }), "--strict-mcp-config",
-      "--permission-mode", "auto", "--append-system-prompt", SYSTEM,
+      "--permission-mode", "auto", "--append-system-prompt", system,
+      ...(access === "plan" || access === "manage" ? ["--allowedTools", "mcp__tasks"] : []),
       ...(model ? ["--model", model] : []),
       this.started ? "--resume" : "--session-id", this.thread,
     ];

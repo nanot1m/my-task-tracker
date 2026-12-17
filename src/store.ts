@@ -28,7 +28,7 @@ export interface Canvas {
   updated_at: string | null;
 }
 
-export interface Planner { agent: Agent; model: string }
+export interface Planner { agent: Agent; model: string; access?: "default" | "read" | "plan" | "manage" }
 export interface ChatSession { session_id: string; started: boolean; planner?: Planner & { thread: string } }
 
 export interface Task {

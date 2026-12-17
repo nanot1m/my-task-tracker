@@ -194,8 +194,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const sub = chm[2];
     if (sub === "planner" && req.method === "GET") return json(res, 200, chat.selection());
     if (sub === "planner" && req.method === "PUT") {
-      const { agent, model } = await readBody(req);
-      return json(res, 200, chat.select(agent, model));
+      const { agent, model, access } = await readBody(req);
+      return json(res, 200, chat.select(agent, model, access));
     }
     if (sub === "stream" && req.method === "GET") return sse(req, res, chatPool(project.id), ": ok\n\n");
     if (!sub && req.method === "GET") return json(res, 200, chat.history());

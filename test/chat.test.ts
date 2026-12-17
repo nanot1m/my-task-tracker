@@ -141,3 +141,31 @@ echo '{"type":"turn.failed","error":{"message":"unsupported for this account"}}'
   expect(chat.history().at(-1)).toMatchObject({ type: "error", text: expect.stringContaining("unsupported for this account") });
   expect(store.chatSession(a.id)?.started).toBe(false);
 });
+
+it("persists board access per chat and starts a fresh thread on permission changes", async () => {
+  const { dir, store, chat, hub, a, b } = setup();
+  const bin = join(dir, "codex");
+  writeFileSync(bin, `#!/bin/sh
+echo "$@" > args
+cat > prompt
+echo '{"type":"thread.started","thread_id":"first"}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o755 });
+  expect(() => chat.select("codex", "model", "invalid")).toThrow("Invalid board access");
+  chat.select("codex", "model", "plan");
+  expect(hub.for(b.id).selection().access).toBe("default");
+  chat.send("plan");
+  await until(() => !chat.selection().busy);
+  const args = () => readFileSync(join(dir, "args"), "utf8");
+  expect(args()).toContain('TT_BOARD_ACCESS="plan"');
+  expect(args()).toContain('mcp_servers.tasks.default_tools_approval_mode="approve"');
+  const restored = new ChatHub({ dir, dbPath: ":memory:", cwd: dir, serverUrl: "http://x", actor: "agent:test", claudeBin: "claude", codexBin: bin }, store).for(a.id);
+  expect(restored.selection().access).toBe("plan");
+  restored.select("codex", "model", "read");
+  restored.send("read");
+  await until(() => !restored.selection().busy);
+  expect(args()).toContain('TT_BOARD_ACCESS="read"');
+  expect(args()).not.toContain("resume");
+  expect(args()).not.toContain("default_tools_approval_mode");
+  expect(restored.select("claude", "").access).toBe("read");
+});

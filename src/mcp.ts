@@ -9,6 +9,10 @@ import { elementsOf, summarizeCanvas } from "./canvas.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
+// Limit the tools registered by the planner's MCP process, including direct calls.
+const access = process.env.TT_BOARD_ACCESS ?? "default";
+const manage = access === "default" || access === "manage";
+const plan = manage || access === "plan";
 
 const server = new McpServer({ name: "my-task-tracker", version: "0.1.0" });
 
@@ -22,26 +26,30 @@ const run = (fn: () => unknown) => {
 };
 
 server.registerTool("list_projects", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "List projects. Each project is a repository on disk; every root task belongs to one and agents run inside it.",
   inputSchema: {},
 }, () => run(() => store.projects()));
 
 server.registerTool("list_tasks", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "List tasks. Filter by status, assignee, or project (name or id). Use mine=true for tasks assigned to you.",
   inputSchema: { status: z.enum(STATUSES).optional(), assignee: z.string().optional(), mine: z.boolean().optional(), project: z.string().optional() },
 }, ({ status, assignee, mine, project }) => run(() => store.list({ status, assignee: mine ? actor : assignee, project_id: project ? store.resolveProject(project).id : undefined })));
 
 server.registerTool("get_task", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "Get a task with its full event log.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => ({ ...store.get(id), events: store.events(id) })));
 
 server.registerTool("task_tree", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "Tasks as a tree. Pass a root id to see one goal and everything spawned under it.",
   inputSchema: { root_id: z.string().optional() },
 }, ({ root_id }) => run(() => store.tree(root_id)));
 
-server.registerTool("create_task", {
+if (plan) server.registerTool("create_task", {
   description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself.",
   inputSchema: {
     title: z.string(),
@@ -52,42 +60,43 @@ server.registerTool("create_task", {
   },
 }, (input) => run(() => store.create(actor, input)));
 
-server.registerTool("claim_task", {
+if (manage) server.registerTool("claim_task", {
   description: "Take a task: assigns it to you and marks it in progress.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => store.claim(actor, id)));
 
-server.registerTool("release_task", {
+if (manage) server.registerTool("release_task", {
   description: "Give a task back so someone else can take it.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => store.release(actor, id)));
 
-server.registerTool("post_update", {
+if (plan) server.registerTool("post_update", {
   description: "Post a one-line progress update. Do this whenever you finish a meaningful step; it is what humans see on the board.",
   inputSchema: { id: z.string(), message: z.string() },
 }, ({ id, message }) => run(() => store.update(actor, id, message)));
 
-server.registerTool("set_status", {
+if (manage) server.registerTool("set_status", {
   description: "Change task status. Use done when finished, cancelled when it should not happen.",
   inputSchema: { id: z.string(), status: z.enum(STATUSES), message: z.string().optional() },
 }, ({ id, status, message }) => run(() => store.setStatus(actor, id, status, message)));
 
-server.registerTool("add_artifact", {
+if (manage) server.registerTool("add_artifact", {
   description: "Attach a link to something you produced: a PR, branch, file, or doc. A GitHub pull request URL moves the task to review.",
   inputSchema: { id: z.string(), url: z.string(), label: z.string().optional() },
 }, ({ id, url, label }) => run(() => store.addArtifact(actor, id, url, label)));
 
-server.registerTool("ask_human", {
+if (manage) server.registerTool("ask_human", {
   description: "Block the task on a question only a human can answer. Keep working on other things if you can.",
   inputSchema: { id: z.string(), question: z.string() },
 }, ({ id, question }) => run(() => store.needsHuman(actor, id, question)));
 
-server.registerTool("ask_poll", {
+if (manage) server.registerTool("ask_poll", {
   description: "Block the task on a poll: a question with 2 or more options for humans to vote on. Set multi=true to allow several choices. The chosen option(s) come back as a message when a human closes the poll, so stop and wait after calling this.",
   inputSchema: { id: z.string(), question: z.string(), options: z.array(z.string()).min(2), multi: z.boolean().optional() },
 }, ({ id, question, options, multi }) => run(() => store.createPoll(actor, id, question, options, multi ?? false)));
 
 server.registerTool("read_canvas", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.",
   inputSchema: { project: z.string(), raw: z.boolean().optional() },
 }, ({ project, raw }) => run(() => {
@@ -117,17 +126,19 @@ const canvasOp = z.discriminatedUnion("op", [
   z.object({ op: z.literal("clear") }),
 ]);
 
-server.registerTool("write_canvas", {
+if (plan) server.registerTool("write_canvas", {
   description: "Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?}; add_arrow {from, to, label?} where from/to are element ids or labels; update {id, label?, x?, y?}; delete {id}; clear. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.",
   inputSchema: { project: z.string(), ops: z.array(canvasOp).min(1) },
 }, ({ project, ops }) => board(`/api/projects/${encodeURIComponent(project)}/canvas`, { ops }, "PATCH"));
 
 server.registerTool("list_sessions", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "Agent sessions for a task, oldest first: status, pid, exit code, working directory.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => store.sessionsForTask(id)));
 
 server.registerTool("agent_log", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
   description: "Read the transcript of a task's latest agent session: what it said, which tools it called, errors, and how it finished. Use this to diagnose a silent or stuck agent.",
   inputSchema: { id: z.string(), tail: z.number().int().min(1).max(200).optional() },
 }, ({ id, tail }) => run(() => {
@@ -137,22 +148,22 @@ server.registerTool("agent_log", {
   return { session: s, lines: lines.slice(-(tail ?? 40)) };
 }));
 
-server.registerTool("unassign_task", {
+if (manage) server.registerTool("unassign_task", {
   description: "Clear a task's assignee so it can be taken or launched again. Use when the assignee's session is dead.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => store.unassign(actor, id)));
 
-server.registerTool("launch_agent", {
+if (manage) server.registerTool("launch_agent", {
   description: "Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. Fails if concurrency caps are reached.",
   inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional(), model: z.string().optional() },
 }, ({ id, agent, model }) => board(`/api/tasks/${id}/launch`, { agent, model }));
 
-server.registerTool("message_agent", {
+if (manage) server.registerTool("message_agent", {
   description: "Send a message to the agent working a task: resolve conflicts, address review comments, change approach. Delivered when its current run ends, or resumes the agent in its worktree if it has finished.",
   inputSchema: { id: z.string(), message: z.string() },
 }, ({ id, message }) => board(`/api/tasks/${id}/message`, { message }));
 
-server.registerTool("stop_agent", {
+if (manage) server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",
   inputSchema: { id: z.string() },
 }, ({ id }) => board(`/api/tasks/${id}/stop`));
