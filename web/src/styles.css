@@ -376,10 +376,13 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .msg { position: relative; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-2xl); white-space: pre-wrap; word-break: break-word; max-width: 88%; line-height: var(--lh-normal); font-size: var(--fs-md-plus); }
 .msg.tool + .msg.tool { margin-top: calc(-1 * var(--sp-2)); }
 .msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
-.msg.user.queued { padding-top: var(--sp-2); padding-right: 32px; background: var(--accent-soft); color: var(--text); border: 1px dashed var(--accent); }
-.msg.user.queued .who { color: var(--accent); }
-.msg.user.queued .x { position: absolute; top: var(--sp-2); right: var(--sp-2); }
-.msg.user.queued .file { background: var(--surface); border-color: var(--line); color: var(--text); }
+.msg.user { transition: opacity .3s ease; }
+.msg.user.queued { opacity: .55; }
+.queue-meta { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--on-accent); }
+.queue-meta .clock { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.queue-meta .x { height: 16px; width: 16px; margin-left: var(--sp-0-5); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--on-accent); font-size: var(--fs-base); line-height: 1; }
+.queue-meta .x:hover { background: rgba(255,255,255,.22); color: var(--on-accent); }
 .msg.bot { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: var(--r-xs); }
 .msg.tool { align-self: stretch; max-width: none; display: flex; align-items: baseline; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); font-size: var(--fs-xs); color: var(--muted); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .msg.tool::before { content: "⚙"; flex: none; opacity: .7; }
@@ -399,8 +402,8 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .file { display: inline-flex; align-items: center; gap: var(--sp-1-5); padding: 3px var(--sp-2); border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--line); font-size: var(--fs-sm); max-width: 100%; }
 .msg.user .file { background: rgba(255,255,255,.18); border-color: transparent; color: var(--on-accent); }
 .file img { width: 28px; height: 28px; object-fit: cover; border-radius: var(--r-xs); }
-.file .x, .msg.user.queued .x { height: 18px; width: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-base); line-height: 1; }
-.file .x:hover, .msg.user.queued .x:hover { color: var(--danger); background: transparent; }
+.file .x { height: 18px; width: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-base); line-height: 1; }
+.file .x:hover { color: var(--danger); background: transparent; }
 .chat-input textarea { flex: 1; height: auto; resize: none; padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-xl); font-size: var(--fs-md-plus); line-height: var(--lh-snug); }
 .chat-input button { align-self: flex-end; height: 32px; padding: 0 var(--sp-3-5); }
 
