@@ -77,18 +77,19 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   if (!url) throw new StoreError(`task ${taskId} has no pull request artifact`);
   const pr = await prInfo(url);
   const why = blocker(pr);
-  if (why === "already merged") return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`);
-  if (why && (opts.auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
-    store.update(actor, taskId, `${opts.auto ? "auto-merge skipped" : "merge refused"}: ${why} (${url})`);
-    return store.get(taskId);
+  const auto = opts.auto === true;
+  if (why === "already merged") {
+    store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
+    return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`);
   }
+  if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) return store.recordMerge(actor, taskId, { outcome: "skipped", auto, reason: why, url });
   const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
   try {
     await gh(["pr", "merge", url, "--squash", "--delete-branch"], repo && existsSync(repo) ? repo : undefined);
   } catch (e) {
-    store.update(actor, taskId, `merge failed: ${e instanceof Error ? e.message : String(e)} (${url})`);
-    return store.get(taskId);
+    return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
+  store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
   store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`);
   if (repo && existsSync(repo)) {
     try {
@@ -117,10 +118,11 @@ export class AutoMerger {
     for (const e of events) {
       if (e.kind !== "status" || !e.body.startsWith("done") || !e.actor.startsWith("agent:") || this.busy.has(e.task_id)) continue;
       const task = this.store.get(e.task_id);
-      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !this.store.pullRequest(task.id)) continue;
+      const url = this.store.pullRequest(task.id);
+      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
       this.busy.add(task.id);
       mergeTaskPr(this.store, "system", task.id, { auto: true })
-        .catch((err) => this.store.update("system", task.id, `auto-merge failed: ${err instanceof Error ? err.message : String(err)}`))
+        .catch((err) => this.store.recordMerge("system", task.id, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
         .finally(() => { this.busy.delete(task.id); this.onChange(); });
     }
   }

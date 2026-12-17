@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
-import { Store } from "../src/store.js";
+import { Store, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } }).toString().trim();
 
@@ -61,5 +61,31 @@ describe("project auto_merge", () => {
     const ev = s.eventsAfter(last);
     expect(ev.map((e) => e.kind)).toEqual(["created", "status"]);
     expect(s.eventsAfter(s.lastEventId())).toEqual([]);
+  });
+});
+
+describe("merge decisions", () => {
+  const url = "https://github.com/o/r/pull/7";
+  it("round-trips through the event body", () => {
+    const cases: MergeDecision[] = [
+      { outcome: "merged", auto: true, reason: null, url },
+      { outcome: "merged", auto: false, reason: null, url },
+      { outcome: "skipped", auto: true, reason: "checks still running: ci, lint", url },
+      { outcome: "failed", auto: false, reason: "gh failed: branch protection (details)", url },
+    ];
+    for (const d of cases) expect(parseMerge(mergeBody(d))).toEqual(d);
+    expect(parseMerge("some unrelated update")).toBeNull();
+  });
+  it("records a merge event, updates last_update and surfaces it on the board", () => {
+    const s = new Store(":memory:");
+    s.addProject("p", "/tmp/p");
+    const t = s.create("human:a", { title: "x" });
+    s.addArtifact("agent:1", t.id, url, "PR");
+    expect(s.board().find((b) => b.id === t.id)?.merge).toBeNull();
+    s.recordMerge("system", t.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
+    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "merge", actor: "system", body: `auto-merge skipped: PR is a draft (${url})` });
+    expect(s.get(t.id).last_update).toBe(`auto-merge skipped: PR is a draft (${url})`);
+    s.recordMerge("system", t.id, { outcome: "merged", auto: true, reason: null, url });
+    expect(s.board().find((b) => b.id === t.id)?.merge).toEqual({ outcome: "merged", auto: true, reason: null, url });
   });
 });

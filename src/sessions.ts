@@ -270,7 +270,7 @@ export class SessionManager {
   }
 
   conversation(taskId: string): ConversationItem[] {
-    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll");
+    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll" || e.kind === "merge");
     const sessions = this.store.sessionsForTask(taskId);
     const items: ConversationItem[] = [];
     let ei = 0;
@@ -280,7 +280,7 @@ export class SessionManager {
         if (e.kind === "poll") {
           const poll = this.store.getPoll(e.body.slice(0, e.body.indexOf(" ")));
           items.push({ role: "agent", text: poll.question, at: e.created_at, actor: e.actor, poll });
-        } else items.push({ role: e.kind === "needs_human" ? "agent" : "user", text: e.body, at: e.created_at, actor: e.actor });
+        } else items.push({ role: e.kind === "needs_human" ? "agent" : e.kind === "merge" ? "system" : "user", text: e.body, at: e.created_at, actor: e.actor });
       }
     };
     for (const s of sessions) {

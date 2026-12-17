@@ -21,6 +21,7 @@ interface Task {
   last_update: string | null;
   updated_at: string;
   artifacts: { label: string | null; url: string }[];
+  merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
   session: { id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
@@ -39,6 +40,18 @@ interface Poll {
   status: "open" | "closed";
   votes: { voter: string; option: number }[];
   result: string | null;
+}
+const WAITING_REASON = /^(checks still running|GitHub has not computed)/;
+function MergeChip({ merge }: { merge: Task["merge"] }) {
+  if (!merge) return null;
+  const prefix = merge.auto ? "Auto-merge: " : "Merge: ";
+  const [cls, text] =
+    merge.outcome === "merged" ? ["ok", "Merged"]
+    : merge.outcome === "failed" ? ["danger", `Merge failed – ${merge.reason}`]
+    : WAITING_REASON.test(merge.reason ?? "") ? ["review", `${prefix}waiting for checks`]
+    : ["warn", `${prefix}skipped – ${merge.reason}`];
+  const tip = `${text}${merge.reason && !text.includes(merge.reason) ? ` (${merge.reason})` : ""}\n${merge.url}`;
+  return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}>⎇ {text}</a>;
 }
 const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
 
@@ -287,13 +300,14 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <Avatar id={t.assignee} />
       </div>
       <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
-      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
+      {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
           {needsAnswer && <span className="badge warn">❓ needs answer</span>}
           {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}>☑ {subDone}/{subtasks.length}</span>}
+          {pr && <MergeChip merge={t.merge} />}
         </div>
       )}
       {prChip && (
@@ -339,6 +353,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
+          <MergeChip merge={t.merge} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
         {t.description ? <p className="description">{t.description}</p> : <p className="description muted">No description</p>}
@@ -503,6 +518,7 @@ export function App() {
           {active && (
             <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
               <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
+              <span className={`badge auto-merge-state ${active.auto_merge ? "ok" : ""}`} aria-live="polite">{active.auto_merge ? "On" : "Off"}</span>
             </label>
           )}
           {active && (

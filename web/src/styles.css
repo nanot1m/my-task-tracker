@@ -438,6 +438,9 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .git .st { width: 80px; font-size: var(--fs-sm); color: var(--muted); }
 .git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
 .auto-merge { font-size: var(--fs-md); color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; white-space: nowrap; }
+.auto-merge .auto-merge-state { padding: 0 var(--sp-1-5); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.04em; }
+a.merge-chip { text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
+a.merge-chip:hover { filter: brightness(0.95); }
 .auto-merge .codex-model { width: 9em; font-size: var(--fs-md); padding: 1px 4px; }
 
 /* nav */
