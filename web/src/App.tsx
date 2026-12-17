@@ -233,7 +233,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
       <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
-        <div className="card-options" onMouseDown={(e) => e.preventDefault()} onClick={close}>
+        <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {t.status === "todo" && <SecondaryActions t={t} />}
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
@@ -394,6 +394,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
         <Avatar id={t.assignee} />
+        <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
       {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
         <div className="badges">
@@ -422,7 +423,6 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
             : <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
         </div>
         <span className="time" title={new Date(t.updated_at).toLocaleString()}>{ago(t.updated_at)}</span>
-        <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
