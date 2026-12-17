@@ -1,40 +1,86 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
 
 interface GitFile { status: string; path: string }
 interface GitCommit { hash: string; short: string; author: string; date: string; message: string; branches: string[] }
-interface GitInfo { branch: string; upstream: string | null; ahead: number; behind: number; files: GitFile[]; commits: GitCommit[]; branches: string[]; stashes: number }
+interface GitInfo { branch: string; upstream: string | null; ahead: number; behind: number; files: GitFile[]; commits: GitCommit[]; branches: string[]; stashes: number; hasMore: boolean }
 interface GitEvent { id: number; actor: string; action: string; body: string; ok: boolean; created_at: string }
 type GitAction = "fetch" | "pull" | "checkout" | "branch" | "stash" | "stash-pop" | "discard";
 
 const STATUS: Record<string, string> = { M: "modified", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "untracked" };
 const label = (s: string) => STATUS[s.replace(/\./g, "")[0] ?? ""] ?? s;
 
+interface Cached { info: GitInfo; events: GitEvent[] }
+const cacheKey = (id: string) => `tt.git.${id}`;
+const readCache = (id: string): Cached | null => {
+  try { return JSON.parse(localStorage.getItem(cacheKey(id)) ?? "null") as Cached | null; } catch { return null; }
+};
+const writeCache = (id: string, c: Cached) => { try { localStorage.setItem(cacheKey(id), JSON.stringify(c)); } catch { /* quota or private mode */ } };
+
 export function GitPage({ project, onBack }: { project: Project; onBack: () => void }) {
-  const [info, setInfo] = useState<GitInfo | null>(null);
-  const [events, setEvents] = useState<GitEvent[]>([]);
+  const [cached] = useState(() => readCache(project.id));
+  const [info, setInfo] = useState<GitInfo | null>(cached?.info ?? null);
+  const [events, setEvents] = useState<GitEvent[]>(cached?.events ?? []);
+  const [stale, setStale] = useState(cached !== null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [more, setMore] = useState<GitCommit[]>([]);
+  const [hasMore, setHasMore] = useState(cached?.info.hasMore ?? false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinel = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState<GitAction | null>(null);
   const [output, setOutput] = useState<{ action: string; text: string; ok: boolean } | null>(null);
   const [target, setTarget] = useState("");
   const [newBranch, setNewBranch] = useState("");
 
-  const load = useCallback(async () => {
+  const apply = useCallback((next: GitInfo, ev: GitEvent[]) => {
+    setInfo(next);
+    setEvents(ev);
+    setMore([]);
+    setHasMore(next.hasMore);
+    setStale(false);
+    writeCache(project.id, { info: next, events: ev });
+  }, [project.id]);
+
+  const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError("");
     try {
-      const [r, re] = await Promise.all([fetch(`/api/projects/${project.id}/git`), fetch(`/api/projects/${project.id}/git/events`)]);
+      const [r, re] = await Promise.all([fetch(`/api/projects/${project.id}/git${refresh ? "?refresh" : ""}`), fetch(`/api/projects/${project.id}/git/events`)]);
       const body = await r.json().catch(() => ({ error: r.statusText }));
-      if (r.ok) setInfo(body); else setError(body.error);
-      if (re.ok) setEvents(await re.json());
+      const ev: GitEvent[] = re.ok ? await re.json() : [];
+      if (r.ok) apply(body, ev); else { setError(body.error); setStale(false); }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      setStale(false);
     }
     setLoading(false);
-  }, [project.id]);
+  }, [project.id, apply]);
   useEffect(() => { load(); }, [load]);
+
+  const loadMore = useCallback(async () => {
+    if (!info || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    try {
+      const skip = info.commits.length + more.length;
+      const r = await fetch(`/api/projects/${project.id}/git/log?skip=${skip}&limit=50`);
+      if (r.ok) {
+        const page: { commits: GitCommit[]; hasMore: boolean } = await r.json();
+        setMore((m) => [...m, ...page.commits]);
+        setHasMore(page.hasMore);
+      }
+    } catch { /* leave the sentinel in place so scrolling retries */ }
+    setLoadingMore(false);
+  }, [project.id, info, more.length, hasMore, loadingMore]);
+
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !hasMore) return;
+    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: "200px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasMore, loadMore]);
 
   const run = async (action: GitAction, input: Record<string, string> = {}) => {
     setBusy(action);
@@ -43,8 +89,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
       const r = await fetch(`/api/projects/${project.id}/git/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
       const body = await r.json().catch(() => ({ error: r.statusText }));
       if (r.ok) {
-        setInfo(body.info);
-        setEvents(body.events);
+        apply(body.info, body.events);
         setOutput({ action, text: body.output, ok: true });
       } else {
         setOutput({ action, text: body.error, ok: false });
@@ -60,7 +105,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
     if (confirm(`Discard ${label(f.status)} changes to ${f.path}? This cannot be undone.`)) run("discard", { path: f.path });
   };
 
-  const disabled = busy !== null || loading;
+  const disabled = busy !== null || (loading && !stale);
   const dirty = info ? info.files.some((f) => f.status !== "??") : false;
   const diverged = info ? info.ahead > 0 && info.behind > 0 : false;
   const pullHint = !info ? "" : !info.upstream ? "No upstream branch" : dirty ? "Working tree has uncommitted changes" : diverged ? "Branch has diverged; fast-forward not possible" : "Fast-forward only";
@@ -71,9 +116,12 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
         <button className="quiet" onClick={onBack}>← Board</button>
         <h2>{project.name}</h2>
         <span className="path" title={project.path}>{project.path}</span>
-        <button onClick={load} disabled={disabled}>{loading ? "Refreshing…" : "Refresh"}</button>
+        <span className="git-head-right">
+          {stale && loading && <span className="pill" role="status">Refreshing…</span>}
+          <button onClick={() => load(true)} disabled={disabled}>{loading ? "Refreshing…" : "Refresh"}</button>
+        </span>
       </div>
-      {error && <ErrorBanner onRetry={load}>{error}</ErrorBanner>}
+      {error && <ErrorBanner onRetry={() => load(true)}>{error}</ErrorBanner>}
       {!info && !error && loading && (
         <>
           <section aria-busy><h3>Status</h3><SkeletonLines n={2} /></section>
@@ -81,7 +129,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
         </>
       )}
       {info && (
-        <>
+        <div className={stale ? "git-stale" : ""}>
           <section>
             <h3>Status</h3>
             <div className="git-branch">
@@ -132,7 +180,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
             {info.commits.length === 0 ? <EmptyState compact title="No commits yet" /> : (
               <table>
                 <tbody>
-                  {info.commits.map((c) => (
+                  {[...info.commits, ...more].map((c) => (
                     <tr key={c.hash}>
                       <td className="mono muted" title={c.hash}>{c.short}</td>
                       <td>
@@ -146,6 +194,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
                 </tbody>
               </table>
             )}
+            {hasMore && <div ref={sentinel} className="git-more muted">{loadingMore ? "Loading more…" : <button className="quiet" onClick={loadMore}>Load more</button>}</div>}
           </section>
           {events.length > 0 && (
             <section>
@@ -164,7 +213,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
               </table>
             </section>
           )}
-        </>
+        </div>
       )}
     </main>
   );

@@ -6,6 +6,7 @@ const run = promisify(execFile);
 
 export interface GitFile { status: string; path: string }
 export interface GitCommit { hash: string; short: string; author: string; date: string; message: string; branches: string[] }
+export interface GitLogPage { commits: GitCommit[]; hasMore: boolean }
 export interface GitInfo {
   branch: string;
   upstream: string | null;
@@ -15,7 +16,10 @@ export interface GitInfo {
   commits: GitCommit[];
   branches: string[];
   stashes: number;
+  hasMore: boolean;
 }
+
+export const LOG_PAGE = 50;
 
 export const GIT_ACTIONS = ["fetch", "pull", "checkout", "branch", "stash", "stash-pop", "discard"] as const;
 export type GitAction = (typeof GIT_ACTIONS)[number];
@@ -34,11 +38,28 @@ const git = async (cwd: string, args: string[]) => {
   }
 };
 
-export const gitInfo = async (repo: string, limit = 100): Promise<GitInfo> => {
+const assertRepo = async (repo: string) => {
   const isRepo = await run("git", ["rev-parse", "--is-inside-work-tree"], { cwd: repo }).then(() => true, () => false);
   if (!isRepo) throw new StoreError(`${repo} is not a git repository`);
+};
+
+export const gitLog = async (repo: string, skip = 0, limit = LOG_PAGE): Promise<GitLogPage> => {
+  await assertRepo(repo);
+  const hasCommits = await run("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repo }).then(() => true, () => false);
+  if (!hasCommits) return { commits: [], hasMore: false };
+  const log = await git(repo, ["log", "--all", `--skip=${skip}`, `--max-count=${limit + 1}`, "--date=iso-strict", `--format=%H${SEP}%h${SEP}%an${SEP}%ad${SEP}%s${SEP}%D`]);
+  const commits = log.split("\n").filter(Boolean).map((l) => {
+    const [hash = "", short = "", author = "", date = "", message = "", refs = ""] = l.split(SEP);
+    const branches = refs.split(", ").map((r) => r.replace(/^HEAD -> /, "")).filter((r) => r && r !== "HEAD" && !r.startsWith("tag: "));
+    return { hash, short, author, date, message, branches };
+  });
+  return { commits: commits.slice(0, limit), hasMore: commits.length > limit };
+};
+
+export const gitInfo = async (repo: string, limit = LOG_PAGE): Promise<GitInfo> => {
+  await assertRepo(repo);
   const status = await git(repo, ["status", "--porcelain=v2", "--branch", "-z"]);
-  const info: GitInfo = { branch: "", upstream: null, ahead: 0, behind: 0, files: [], commits: [], branches: [], stashes: 0 };
+  const info: GitInfo = { branch: "", upstream: null, ahead: 0, behind: 0, files: [], commits: [], branches: [], stashes: 0, hasMore: false };
   const entries = status.split("\0");
   for (let i = 0; i < entries.length; i++) {
     const line = entries[i]!;
@@ -62,14 +83,7 @@ export const gitInfo = async (repo: string, limit = 100): Promise<GitInfo> => {
     .map((r) => { const rm = remotes.find((n) => r.startsWith(`${n}/`)); return rm ? r.slice(rm.length + 1) : r; });
   info.branches = [...new Set([...local, ...remote])].sort();
   info.stashes = (await git(repo, ["stash", "list"])).split("\n").filter(Boolean).length;
-  const hasCommits = await run("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: repo }).then(() => true, () => false);
-  if (!hasCommits) return info;
-  const log = await git(repo, ["log", "--all", `--max-count=${limit}`, "--date=iso-strict", `--format=%H${SEP}%h${SEP}%an${SEP}%ad${SEP}%s${SEP}%D`]);
-  info.commits = log.split("\n").filter(Boolean).map((l) => {
-    const [hash = "", short = "", author = "", date = "", message = "", refs = ""] = l.split(SEP);
-    const branches = refs.split(", ").map((r) => r.replace(/^HEAD -> /, "")).filter((r) => r && r !== "HEAD" && !r.startsWith("tag: "));
-    return { hash, short, author, date, message, branches };
-  });
+  if (limit > 0) ({ commits: info.commits, hasMore: info.hasMore } = await gitLog(repo, 0, limit));
   return info;
 };
 
@@ -83,14 +97,14 @@ const validBranch = async (repo: string, name: string) => {
 const isDirty = (info: GitInfo) => info.files.some((f) => f.status !== "??");
 
 export const gitAction = async (repo: string, action: GitAction, input: GitActionInput): Promise<string> => {
-  const info = await gitInfo(repo, 1);
+  const info = await gitInfo(repo, 0);
   switch (action) {
     case "fetch": return (await git(repo, ["fetch", "--prune"])) || "fetched";
     case "pull": {
       if (!info.upstream) throw new StoreError(`pull refused: ${info.branch} has no upstream branch`);
       if (isDirty(info)) throw new StoreError("pull refused: working tree has uncommitted changes (stash or discard them first)");
       await git(repo, ["fetch"]);
-      const fresh = await gitInfo(repo, 1);
+      const fresh = await gitInfo(repo, 0);
       if (fresh.ahead > 0 && fresh.behind > 0) throw new StoreError(`pull refused: ${fresh.branch} has diverged from ${fresh.upstream} (${fresh.ahead} ahead, ${fresh.behind} behind); fast-forward is not possible`);
       if (fresh.behind === 0) return "Already up to date.";
       return git(repo, ["pull", "--ff-only"]);
