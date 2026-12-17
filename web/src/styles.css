@@ -363,6 +363,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .chat-head { display: flex; justify-content: space-between; align-items: center; height: var(--panel-head-h); padding: 0 var(--sp-3-5); border-bottom: 1px solid var(--line); font-weight: var(--semibold); font-size: var(--fs-base); }
 .scope { color: var(--muted); font-weight: normal; }
 .chat-log { flex: 1; overflow: auto; padding: var(--sp-4) var(--sp-3-5); display: flex; flex-direction: column; gap: var(--sp-3); }
+.chat-jump { align-self: center; margin-bottom: var(--sp-2); }
 .hint { color: var(--muted); font-size: var(--fs-base); line-height: var(--lh-normal); padding: var(--sp-2) var(--sp-0-5); }
 .msg { position: relative; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-lg); white-space: pre-wrap; word-break: break-word; max-width: 88%; line-height: var(--lh-normal); font-size: var(--fs-base); }
 .msg.tool + .msg.tool { margin-top: calc(-1 * var(--sp-2)); }
