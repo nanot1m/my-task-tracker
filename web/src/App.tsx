@@ -201,9 +201,39 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   );
 }
 
-function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
-  t: Task; showLog?: boolean; showChat?: boolean; onToggleLog?: () => void; onToggleChat?: () => void;
+function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
+  t: Task; chat: boolean; log: boolean; toggleChat: () => void; toggleLog: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div className="card-menu"
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+      onKeyDown={(e) => {
+        if (open && e.key === "Escape") {
+          e.stopPropagation();
+          close();
+        }
+      }}>
+      <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
+        onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}>•••</button>
+      {open && (
+        <div className="card-options" onMouseDown={(e) => e.preventDefault()} onClick={close}>
+          {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
+          {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
+          {(t.status === "done" || t.status === "cancelled") &&
+            <button onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, setAgent] = useState<Agent>(() => (localStorage.getItem("tt.agent") as Agent | null) ?? "claude");
@@ -242,8 +272,6 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
             </select>
           </span>
         )}
-        {onToggleChat && t.status !== "cancelled" && <button className={showChat ? "on" : ""} onClick={onToggleChat}>💬 Chat</button>}
-        {onToggleLog && s && <button className="quiet" onClick={onToggleLog}>{showLog ? "Hide log" : "Log"}</button>}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
         {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
@@ -252,7 +280,7 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
         {t.status !== "done" && t.status !== "cancelled" && (
           <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
         )}
-        {(t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
+        {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
     </>
   );
@@ -329,15 +357,15 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
     <div className={cls} draggable
       onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
       onDragEnd={() => setDragging(false)}>
+      {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
+        <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
         <Avatar id={t.assignee} />
       </div>
-      <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
       {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
-          {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {s && (live || s.exit_code !== 0) && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
           {needsAnswer && <span className="badge warn">❓ needs answer</span>}
           {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}>☑ {subDone}/{subtasks.length}</span>}
@@ -359,10 +387,11 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
             : <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
         </div>
         <span className="time" title={new Date(t.updated_at).toLocaleString()}>{ago(t.updated_at)}</span>
+        <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      <TaskActions t={t} showLog={showLog} showChat={showChat} onToggleLog={() => setShowLog((v) => !v)} onToggleChat={() => setShowChat((v) => !v)} />
+      {(live || (t.status !== "done" && t.status !== "cancelled")) && <TaskActions t={t} card />}
     </div>
   );
 }
@@ -602,7 +631,7 @@ export function App() {
               <h2><span className="col-title">{col.title}</span><span className="count">{items.length}</span></h2>
               <div className="cards">
                 {items.length === 0 && <EmptyState compact title={dropTarget === col.status ? "Drop to move here" : "Nothing here"} />}
-                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
               </div>
             </section>
           );
