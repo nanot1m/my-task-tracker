@@ -1,3 +1,4 @@
+import { activity, needsAttention } from "./activity";
 import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, Play, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
@@ -9,7 +10,7 @@ import { TopBar, type PageKey } from "./shell";
 import { EmptyState, ErrorBanner, SkeletonCard, SkeletonLines } from "./ui";
 
 type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
-interface Task {
+export interface Task {
   id: string;
   title: string;
   description: string;
@@ -25,7 +26,7 @@ interface Task {
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
-  session: { id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
+  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
   waiting: boolean;
 }
 type Agent = "claude" | "codex";
@@ -467,6 +468,39 @@ function useProjectAgent(projectId?: string | null) {
   }] as const;
 }
 
+function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 10000);
+    return () => clearInterval(timer);
+  }, []);
+  const groups = (["Running", "Awaiting input", "Completed", "Failed"] as const).map(label =>
+    tasks.filter(t => activity(t, now) === label));
+  const [running, waiting, completed] = groups;
+  return <>
+    <button className="activity-counts" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
+      {running.length} running · {waiting.length} awaiting input · {completed.length} completed (24h)
+    </button>
+    <dialog className="activity" ref={dialog} aria-labelledby="activity-title" onKeyDown={e => e.stopPropagation()}>
+      <button style={{ float: "right" }} aria-label="Close activity" onClick={() => dialog.current?.close()}><X /></button>
+      <h2 id="activity-title">Agent activity</h2>
+      <p>All projects · Latest run per task · Live status and runs ended in the last 24 hours</p>
+      {groups.every(group => !group.length) && <p>No recent activity</p>}
+      {groups.flat().map(t => {
+        const s = t.session;
+        const seconds = s && Math.max(0, Math.floor(((s.ended_at ? Date.parse(s.ended_at) : now) - Date.parse(s.started_at)) / 1000));
+        return <button key={t.id} onClick={() => { dialog.current?.close(); openTask(t.id); }}>
+          <span>{s ? AGENT_NAMES[s.agent] + " " + s.id : t.assignee ?? "Unassigned"} · {activity(t, now)}
+            {seconds !== null && <> · {Math.floor(seconds / 60)}m {seconds % 60}s elapsed</>}</span>
+          <strong>{t.title} <ArrowUpRight /></strong>
+          <span>{t.question || t.poll?.question || t.last_update || "No update yet"}</span>
+        </button>;
+      })}
+    </dialog>
+  </>;
+}
+
 function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel }: {
   active?: Project;
   projects: Project[];
@@ -565,6 +599,7 @@ export function App() {
   const [all, setAll] = useState<Task[] | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [attention, setAttention] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
 
   const [connected, setConnected] = useState(false);
@@ -645,10 +680,11 @@ export function App() {
   const parents = new Map(all.map((t) => [t.id, t]));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
-  const tasks = active ? all.filter((t) => t.project_id === filter) : all;
+  const scoped = active ? all.filter((t) => t.project_id === filter) : all;
+  const flagged = scoped.filter(needsAttention);
+  const tasks = attention ? flagged : scoped;
   const live = all.filter((t) => t.session && t.session.status !== "exited");
   const running = live.length;
-  const byAgent = (Object.keys(AGENT_NAMES) as Agent[]).map((a) => [a, live.filter((t) => t.session?.agent === a).length] as const).filter(([, n]) => n > 0);
   const counts = new Map<string, { open: number; running: number }>();
   for (const t of all) {
     const key = t.project_id ?? "";
@@ -664,9 +700,12 @@ export function App() {
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
-          <span className="stat" title={byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ") || undefined}>
-            <span className={`dot-inline ${running > 0 ? "on" : ""}`} aria-hidden />{running} agent{running === 1 ? "" : "s"} running
-          </span>
+          <ActivityOverview tasks={all} openTask={id => {
+            location.hash = "";
+            setAttention(false);
+            if (active && parents.get(id)?.project_id !== active.id) setFilter("");
+            layout.show("detail", id);
+          }} />
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
           <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
@@ -684,10 +723,13 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
+          <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
+            <TriangleAlert /> Needs attention ({flagged.length})
+          </button>
           <TaskComposer key={active?.id ?? "all"} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
-        {tasks.length === 0 ? (
+        {attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
         ) : <div className="board">
