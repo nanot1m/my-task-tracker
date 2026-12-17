@@ -37,8 +37,11 @@ it("keeps saved planner and Run models independent without a board toolbar picke
       expect(picker("Planner agent and model").value).toBe("codex:saved-chat");
       expect(picker("Agent and model").value).toBe("codex|saved-run");
     });
-    expect(document.querySelector(".toolbar")?.textContent).toContain("Hide empty columns");
-    expect(document.querySelector(".toolbar > .model-picker")).toBeNull();
+    const toolbar = document.querySelector(".toolbar")!;
+    expect(toolbar.textContent).toContain("Hide empty columns");
+    expect(toolbar.querySelector('.hide-empty input[type="checkbox"]')).not.toBeNull();
+    expect(toolbar.querySelector('.model-picker, [aria-label*="model" i]')).toBeNull();
+    expect(toolbar.textContent).not.toContain("Codex model");
     const chat = picker("Planner agent and model");
     chat.value = "codex:new-chat";
     chat.dispatchEvent(new Event("change", { bubbles: true }));
