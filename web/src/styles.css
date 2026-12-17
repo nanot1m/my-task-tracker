@@ -59,6 +59,9 @@
   --code-tool: #8fb4ff;
   --code-err: #ff8a8a;
   --code-muted: #8b919c;
+  --dialog-backdrop: rgb(0 0 0 / 40%);
+  --diff-added: #16a34a24;
+  --diff-removed: #ef444424;
   --scrim: rgba(0, 0, 0, .25);
   --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .04);
   --shadow-overlay: 0 0 24px rgba(0, 0, 0, .25);
@@ -66,9 +69,14 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #121418; --surface: #1b1e24; --surface-2: #22262e; --text: #e6e8ec; --on-accent: #121418; --muted: #b1b8c5; --line: #2b3039; --line-strong: #3a404b;
+  --bg: #121418; --surface: #1b1e24; --surface-2: #22262e; --text: #e6e8ec; --on-accent: #121418; --muted: #b1b8c5; --line: #383f4c; --line-strong: #68758a;
   --accent: #a5b4fc; --accent-soft: #292958; --ok: #3ccf7c; --ok-soft: #173126; --warn: #f0a63a; --warn-soft: #3a2c13;
-  --danger: #ff8888; --danger-soft: #3d1c1c; --review-text: #c4b5fd; --shadow: none;
+  --danger: #ff8888; --danger-soft: #3d1c1c; --review-text: #c4b5fd; --shadow: 0 3px 12px rgb(0 0 0 / 35%);
+  --review: #b392ff;
+  --scrim: rgb(0 0 0 / 58%);
+  --dialog-backdrop: var(--scrim);
+  --diff-added: color-mix(in srgb, var(--ok) 16%, var(--code-bg));
+  --diff-removed: color-mix(in srgb, var(--danger) 16%, var(--code-bg));
 }
 
 /* base */
@@ -205,6 +213,10 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .avatar { flex-shrink: 0; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: var(--fs-sm); font-weight: var(--semibold); letter-spacing: 0; background: hsl(var(--hue) 55% 88%); color: hsl(var(--hue) 45% 30%); }
 :root[data-theme="dark"] .avatar { background: hsl(var(--hue) 35% 28%); color: hsl(var(--hue) 70% 85%); }
 .avatar.agent { background: var(--accent-soft); color: var(--accent); font-size: var(--fs-sm); }
+.priority { display: inline-block; padding: 1px 5px; border-radius: 4px; font: var(--semibold) var(--fs-sm)/1.3 var(--font-mono); vertical-align: middle; white-space: nowrap; }
+.priority.P0 { color: var(--danger); background: var(--danger-soft); }
+.priority.P1 { color: var(--warn); background: var(--warn-soft); }
+.priority.P2 { color: var(--accent); background: var(--accent-soft); }
 .title { font-weight: var(--semibold); line-height: 1.35; letter-spacing: -.005em; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); margin-top: var(--sp-2); }
 .badge.subtasks-badge { font-variant-numeric: tabular-nums; }
@@ -516,7 +528,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 }
 
 .composer { width: min(520px, 94vw); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--text); padding: 20px; }
-.composer::backdrop { background: rgb(0 0 0 / 40%); }
+.composer::backdrop, .activity::backdrop { background: var(--dialog-backdrop); }
 .composer form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
 .composer textarea.input { min-height: 100px; padding: 10px; resize: vertical; }
 .composer-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
@@ -531,7 +543,6 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 #root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .activity { width: min(580px, 94vw); max-height: 80vh; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-.activity::backdrop { background: #0006; }
 .activity p, .activity span { color: var(--muted); }
 .activity button:not([aria-label]) { display: grid; justify-content: stretch; gap: 5px; width: 100%; height: auto; padding: 12px; text-align: left; white-space: normal; overflow-wrap: anywhere; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .activity-counts { white-space: nowrap; }
@@ -564,8 +575,8 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .detail details pre, .task-md pre { overflow: auto; padding: var(--sp-2); font-size: var(--fs-sm); }
 .detail summary { cursor: pointer; padding: var(--sp-2); font-weight: var(--semibold); }
 .detail details { border-bottom: 1px solid var(--line); }
-.detail .added { background: #16a34a24; }
-.detail .removed { background: #ef444424; }
+.detail .added { background: var(--diff-added); }
+.detail .removed { background: var(--diff-removed); }
 
 .chat-head:has(.planner-picker) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
 .planner-picker { width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font: inherit; font-weight: normal; }
@@ -600,4 +611,25 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
   .agent-group article { grid-template-columns: 1fr auto; gap: 8px; }
   .agent-group article > div:nth-child(2) { grid-column: 1 / -1; grid-row: 1; }
   .agent-group time { grid-row: 3; grid-column: 1 / -1; }
+}
+/* Keep dark state cues visible without dimming nested text and controls. */
+:root[data-theme="dark"] {
+  .column { background: var(--bg); }
+  .card.cancelled:not(.dragging), .badge.pr-status.stale { opacity: 1; border-style: dashed; }
+  .card:hover { border-color: var(--line-strong); }
+  .card.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .card.selected:hover { background: var(--accent-soft); }
+  .msg.user.queued { opacity: 1; background: color-mix(in srgb, var(--accent) 80%, var(--surface)); }
+  .detail details pre { background: var(--code-bg); color: var(--code-text); }
+  .detail .added { color: var(--ok); }
+  .detail .removed { color: var(--danger); }
+  ::placeholder { color: var(--muted); opacity: 1; }
+  button:disabled:not(.opt), .nav a.disabled {
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--muted);
+    cursor: not-allowed;
+    opacity: .85;
+  }
+  .msg.user :focus-visible, .tc.user :focus-visible { outline-color: var(--on-accent); }
 }
