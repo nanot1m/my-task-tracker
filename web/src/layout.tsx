@@ -13,12 +13,15 @@ const LIMITS: Record<Panel, { min: number; max: number; def: number }> = {
 };
 const DEFAULT: Layout = { sidebar: LIMITS.sidebar.def, chat: LIMITS.chat.def, detail: LIMITS.detail.def, hidden: { sidebar: false, chat: false, detail: false } };
 
+// Side panels overlay the board instead of squeezing it below this width.
+const isOverlay = (winW: number) => winW < BOARD_MIN + LIMITS.sidebar.min + LIMITS.chat.min;
+
 const clamp = (p: Panel, w: number) => Math.round(Math.min(LIMITS[p].max, Math.max(LIMITS[p].min, w)));
 
 const load = (): Layout => {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<Layout> | null;
-    if (!s) return DEFAULT;
+    if (!s) return isOverlay(window.innerWidth) ? { ...DEFAULT, hidden: { sidebar: true, chat: true, detail: false } } : DEFAULT;
     return {
       sidebar: clamp("sidebar", Number(s.sidebar) || DEFAULT.sidebar),
       chat: clamp("chat", Number(s.chat) || DEFAULT.chat),
@@ -60,8 +63,7 @@ export function useLayout(shown: Partial<Record<Panel, boolean>> = {}) {
     return () => window.removeEventListener("keydown", on);
   }, [toggle]);
 
-  // Side panels overlay the board instead of squeezing it below this width.
-  const overlay = winW < BOARD_MIN + LIMITS.sidebar.min + LIMITS.chat.min;
+  const overlay = isOverlay(winW);
   const visible = (p: Panel) => !layout.hidden[p] && shown[p] !== false;
   const widths = { sidebar: layout.sidebar, chat: layout.chat, detail: layout.detail };
   if (!overlay) {

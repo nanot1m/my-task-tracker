@@ -4,6 +4,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import type { Project } from "./Sidebar";
 import { useTheme } from "./theme";
+import { ErrorBanner, SkeletonLines } from "./ui";
 
 type Elements = Parameters<typeof getSceneVersion>[0];
 type AppState = Parameters<NonNullable<React.ComponentProps<typeof Excalidraw>["onChange"]>>[1];
@@ -23,6 +24,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
   const version = useRef(-1);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dark = useTheme() === "dark";
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     let stop = false;
@@ -35,9 +37,9 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
       const d = body.document as Document;
       version.current = getSceneVersion(d.elements ?? []);
       setDoc(d);
-    });
+    }).catch((e) => { if (!stop) setError(e instanceof Error ? e.message : String(e)); });
     return () => { stop = true; clearTimeout(timer.current); };
-  }, [project.id]);
+  }, [project.id, reload]);
 
   const flush = async () => {
     const a = api.current;
@@ -78,9 +80,10 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
         <span className={`save ${save}`}>
           {save === "saved" ? "Saved" : save === "dirty" ? "Unsaved changes" : save === "saving" ? "Saving…" : "Save failed"}
         </span>
-        {save === "error" && <button onClick={flush}>Retry</button>}
       </div>
-      {error && <div className="err">{error}</div>}
+      {error && <ErrorBanner onRetry={() => setReload((n) => n + 1)}>{error}</ErrorBanner>}
+      {save === "error" && <ErrorBanner onRetry={flush}>Saving the canvas failed. Your changes are kept locally until a retry succeeds.</ErrorBanner>}
+      {!doc && !error && <div className="canvas-body skeleton-fill" aria-busy><SkeletonLines n={3} /></div>}
       {doc && (
         <div className="canvas-body">
           <Excalidraw

@@ -4,7 +4,8 @@ import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
-import { ThemeToggle } from "./theme";
+import { TopBar, type PageKey } from "./shell";
+import { EmptyState, ErrorBanner, SkeletonCard, SkeletonLines } from "./ui";
 
 type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 interface Task {
@@ -135,8 +136,8 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   return (
     <div className="task-chat">
       <div className="task-chat-log">
-        {items === null ? <div className="hint">Loading…</div>
-          : items.length === 0 ? <div className="hint">No agent has worked on this task yet. A message here starts one.</div>
+        {items === null ? <SkeletonLines n={3} />
+          : items.length === 0 ? <EmptyState compact icon="💬" title="No activity yet" hint="A message here starts an agent on this task." />
           : items.map((it, i) => it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
@@ -181,7 +182,7 @@ function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
   const live = s !== null && s.status !== "exited";
   return (
     <>
-      {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
+      {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
       <div className="actions">
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
@@ -372,13 +373,18 @@ export function App() {
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
   const [quick, setQuick] = useState("");
   const [connected, setConnected] = useState(false);
-  const [page, setPage] = useState(() => location.hash);
+  const [page0, setPage] = useState(() => location.hash);
   useEffect(() => {
     const h = () => setPage(location.hash);
     addEventListener("hashchange", h);
     return () => removeEventListener("hashchange", h);
   }, []);
-  const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
+  const setFilter = (id: string) => {
+    setFilterState(id);
+    localStorage.setItem("tt.project", id);
+    const m = /^#\/(git|canvas)\//.exec(location.hash);
+    if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
+  };
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<Status | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
@@ -429,7 +435,21 @@ export function App() {
     return () => es.close();
   }, []);
 
-  if (!all) return <div className="empty">{connected ? "No tasks" : "Connecting…"}</div>;
+  if (!all) {
+    return (
+      <>
+        <TopBar page="board" projects={projects} projectsLoaded={projectsLoaded} active={filter} onSelect={setFilter} connected={connected} />
+        <main className="board" aria-busy>
+          {COLUMNS.map((col, i) => (
+            <section key={col.status} className={`column ${col.status}`}>
+              <h2><span className="col-title">{col.title}</span></h2>
+              <div className="cards">{Array.from({ length: [2, 1, 1, 0, 2][i] }, (_, j) => <SkeletonCard key={j} />)}</div>
+            </section>
+          ))}
+        </main>
+      </>
+    );
+  }
   const parents = new Map(all.map((t) => [t.id, t]));
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
@@ -446,35 +466,21 @@ export function App() {
     counts.set(key, c);
   }
 
+  const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
   return (
     <>
-      <header>
-        <button className={`quiet toggle ${layout.hidden.sidebar ? "" : "on"}`} onClick={() => layout.toggle("sidebar")} title="Toggle projects (⌘B)" aria-pressed={!layout.hidden.sidebar}>▤</button>
-        <h1>Tasks</h1>
-        <nav className="nav"><a href="/" className="on">Board</a><a href="/agents">Agents</a></nav>
-        {active && <span className="path" title={active.path}>{active.name}</span>}
-        {active && <a className="nav-link" href={`#/git/${active.id}`}>Git</a>}
-        {active && <a className="nav-link" href={`#/canvas/${active.id}`}>Canvas</a>}
-        {active && (
-          <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
-            <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
-          </label>
-        )}
-        {active && (
-          <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
-            Codex model <input className="codex-model" key={active.id} defaultValue={active.codex_model ?? ""} placeholder="default" onBlur={(e) => setCodexModel(active, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
-          </label>
-        )}
-        <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
-          <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
-        </form>
-        <span className="stat">{running} agent{running === 1 ? "" : "s"} running{byAgent.length > 1 && ` (${byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ")})`}</span>
-        {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
-        <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
-        <ThemeToggle />
-        <button className={`quiet toggle ${layout.hidden.detail ? "" : "on"}`} onClick={() => layout.toggle("detail")} title="Toggle task details (⌘I)" aria-pressed={!layout.hidden.detail} disabled={!selected}>▯</button>
-        <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
-      </header>
+      <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
+        left={<button className={`quiet toggle ${layout.hidden.sidebar ? "" : "on"}`} onClick={() => layout.toggle("sidebar")} title="Toggle projects (⌘B)" aria-pressed={!layout.hidden.sidebar}>▤</button>}
+        right={<>
+          <span className="stat" title={byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ") || undefined}>
+            <span className={`dot-inline ${running > 0 ? "on" : ""}`} aria-hidden />{running} agent{running === 1 ? "" : "s"} running
+          </span>
+          {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
+          <button className={`quiet toggle ${layout.hidden.detail ? "" : "on"}`} onClick={() => layout.toggle("detail")} title="Toggle task details (⌘I)" aria-pressed={!layout.hidden.detail} disabled={!selected}>▯</button>
+          <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
+        </>}
+      />
+      {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--chat-w": `${layout.widths.chat}px`, "--detail-w": `${layout.widths.detail}px` } as React.CSSProperties}>
       {!layout.hidden.sidebar && (
         <div className="pane sidebar-pane">
@@ -482,9 +488,28 @@ export function App() {
           <Divider panel="sidebar" side="left" width={layout.widths.sidebar} onResize={layout.resize} onReset={layout.reset} />
         </div>
       )}
-      {active && page === `#/git/${active.id}` ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
-      : active && page === `#/canvas/${active.id}` ? <Suspense fallback={<main className="canvas"><div className="hint">Loading canvas…</div></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
-      : <main className="board">
+      {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
+      : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
+      : <main className="board-page">
+        <div className="toolbar">
+          <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
+            <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} aria-label="New task" />
+          </form>
+          {active && (
+            <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
+              <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
+            </label>
+          )}
+          {active && (
+            <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
+              Codex model <input className="codex-model" key={active.id} defaultValue={active.codex_model ?? ""} placeholder="default" onBlur={(e) => setCodexModel(active, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+            </label>
+          )}
+        </div>
+        {tasks.length === 0 ? (
+          <EmptyState icon="▦" title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
+            hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Type a title above or ask the planner in chat to break down a goal."} />
+        ) : <div className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
           const droppable = DROPPABLE.includes(col.status);
@@ -503,11 +528,13 @@ export function App() {
               onDrop={droppable ? onDrop : undefined}>
               <h2><span className="col-title">{col.title}</span><span className="count">{items.length}</span></h2>
               <div className="cards">
+                {items.length === 0 && <EmptyState compact title={dropTarget === col.status ? "Drop to move here" : "Nothing here"} />}
                 {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => { setSelectedId(id); if (layout.hidden.detail) layout.toggle("detail"); }} />)}
               </div>
             </section>
           );
         })}
+        </div>}
       </main>}
       {selected && !layout.hidden.detail && (
         <div className="pane detail-pane">

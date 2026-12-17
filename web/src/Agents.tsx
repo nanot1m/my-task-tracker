@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { ThemeToggle } from "./theme";
+import { TopBar } from "./shell";
+import type { Project } from "./Sidebar";
+import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
 
 type SessionStatus = "running" | "paused" | "exited";
 type Agent = "claude" | "codex";
@@ -87,8 +89,13 @@ export function Agents() {
   const [graph, setGraph] = useState<Graph | null>(null);
   const [tasks, setTasks] = useState(new Map<string, BoardTask>());
   const [connected, setConnected] = useState(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
+  const [active, setActive] = useState(() => localStorage.getItem("tt.project") ?? "");
+  const select = (id: string) => { setActive(id); localStorage.setItem("tt.project", id); };
 
   useEffect(() => {
+    fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
     const es = new EventSource("/api/agents/stream");
     es.onmessage = (e) => { setGraph(JSON.parse(e.data)); setConnected(true); };
     es.onerror = () => setConnected(false);
@@ -108,15 +115,11 @@ export function Agents() {
 
   return (
     <>
-      <header>
-        <h1>Agents</h1>
-        <nav className="nav"><a href="/">Board</a><a href="/agents" className="on">Agents</a></nav>
-        <span className="stat">{stat}</span>
-        <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
-        <ThemeToggle />
-      </header>
-      {!graph || !lay ? <div className="empty">{connected ? "No agents yet" : "Connecting…"}</div>
-        : !graph.nodes.length ? <div className="empty">No agents yet</div>
+      <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={select} connected={connected}
+        right={<span className="stat">{stat}</span>} />
+      {!connected && graph && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
+      {!graph || !lay ? <main className="graph" aria-busy><div className="graph-skeleton"><SkeletonLines n={4} /></div></main>
+        : !graph.nodes.length ? <main className="graph"><EmptyState icon="🤖" title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
         : (
         <main className="graph">
           <svg width={lay.width} height={lay.height}>

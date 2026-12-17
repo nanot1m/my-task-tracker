@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Project } from "./Sidebar";
+import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
 
 interface GitFile { status: string; path: string }
 interface GitCommit { hash: string; short: string; author: string; date: string; message: string; branches: string[] }
@@ -16,9 +17,13 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
-    const r = await fetch(`/api/projects/${project.id}/git`);
-    const body = await r.json().catch(() => ({ error: r.statusText }));
-    if (r.ok) setInfo(body); else setError(body.error);
+    try {
+      const r = await fetch(`/api/projects/${project.id}/git`);
+      const body = await r.json().catch(() => ({ error: r.statusText }));
+      if (r.ok) setInfo(body); else setError(body.error);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
     setLoading(false);
   }, [project.id]);
   useEffect(() => { load(); }, [load]);
@@ -31,7 +36,13 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
         <span className="path" title={project.path}>{project.path}</span>
         <button onClick={load} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
       </div>
-      {error && <div className="err">{error}</div>}
+      {error && <ErrorBanner onRetry={load}>{error}</ErrorBanner>}
+      {!info && !error && loading && (
+        <>
+          <section aria-busy><h3>Status</h3><SkeletonLines n={2} /></section>
+          <section aria-busy><h3>History</h3><SkeletonLines n={5} /></section>
+        </>
+      )}
       {info && (
         <>
           <section>
@@ -42,7 +53,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
               {info.ahead > 0 && <span className="pill ok">↑{info.ahead} ahead</span>}
               {info.behind > 0 && <span className="pill warn">↓{info.behind} behind</span>}
             </div>
-            {info.files.length === 0 ? <div className="muted">Working tree clean</div> : (
+            {info.files.length === 0 ? <EmptyState compact icon="✓" title="Working tree clean" /> : (
               <table>
                 <tbody>
                   {info.files.map((f) => (
@@ -54,7 +65,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
           </section>
           <section>
             <h3>History</h3>
-            {info.commits.length === 0 ? <div className="muted">No commits yet</div> : (
+            {info.commits.length === 0 ? <EmptyState compact title="No commits yet" /> : (
               <table>
                 <tbody>
                   {info.commits.map((c) => (
