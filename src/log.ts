@@ -22,7 +22,7 @@ const parseLine = (raw: string): LogLine | null => {
     return failed.length ? { kind: "stderr", text: `MCP servers failed to connect: ${failed.join(", ")}` } : null;
   }
   if (m.type === "error") return { kind: "stderr", text: String(m.message) };
-  if (m.type === "turn.failed") return { kind: "result", text: `finished: failed` };
+  if (m.type === "turn.failed") return { kind: "stderr", text: String((m.error as { message?: string } | undefined)?.message ?? "turn failed") };
   if (m.type === "turn.completed") return { kind: "result", text: "finished: success" };
   if (m.type === "item.completed") return codexItem(m.item as Record<string, unknown>);
   if (m.type === "result") return { kind: "result", text: `finished: ${String(m.subtype)}${m.total_cost_usd ? ` ($${Number(m.total_cost_usd).toFixed(2)})` : ""}` };

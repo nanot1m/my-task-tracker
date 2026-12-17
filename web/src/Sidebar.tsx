@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export interface Project { id: string; name: string; path: string; auto_merge: boolean }
+export interface Project { id: string; name: string; path: string; auto_merge: boolean; codex_model: string | null }
 
 interface Props {
   projects: Project[];

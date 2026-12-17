@@ -79,6 +79,13 @@ function Actor({ id }: { id: string | null }) {
   return <span className={`actor ${kind}`}>{kind === "agent" ? "🤖" : "👤"} {name ?? id}</span>;
 }
 
+function Avatar({ id }: { id: string | null }) {
+  if (!id) return <span className="avatar unassigned" title="Unassigned">?</span>;
+  const [kind, name = id] = id.split(":", 2);
+  const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+  return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? "🤖" : name.slice(0, 2).toUpperCase()}</span>;
+}
+
 function Log({ id, live }: { id: string; live: boolean }) {
   const [lines, setLines] = useState<LogLine[]>([]);
   useEffect(() => {
@@ -259,35 +266,48 @@ function Question({ t }: { t: Task }) {
 function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
+  const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
+  const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
+  const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={`card ${t.status} ${selected ? "selected" : ""}`} draggable onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; }}>
-      <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
-      <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
-      <div className="meta">
-        <Actor id={t.assignee} />
-        {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
-        {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
-        {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
-        <span className="time">{ago(t.updated_at)}</span>
+    <div className={cls} draggable
+      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={() => setDragging(false)}>
+      <div className="card-head">
+        <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
+        <Avatar id={t.assignee} />
       </div>
+      <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
+      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
+        <div className="badges">
+          {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
+          {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
+          {needsAnswer && <span className="badge warn">❓ needs answer</span>}
+          {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}>☑ {subDone}/{subtasks.length}</span>}
+        </div>
+      )}
       {pr && t.status === "in_review" && (
         <a className="pr" href={pr.url} target="_blank" rel="noreferrer">
           <span className="pr-icon">⎇</span> {pr.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
         </a>
       )}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
-      {t.artifacts.length > 0 && (
+      <Question t={t} />
+      <div className="card-foot">
         <div className="artifacts">
           {t.artifacts.map((a) => (
-            <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>
+            <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{isPR(a.url) ? "⎇ " : ""}{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>
           ))}
         </div>
-      )}
-      <Question t={t} />
+        <span className="time" title={new Date(t.updated_at).toLocaleString()}>{ago(t.updated_at)}</span>
+      </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
       <TaskActions t={t} showLog={showLog} showChat={showChat} onToggleLog={() => setShowLog((v) => !v)} onToggleChat={() => setShowChat((v) => !v)} />
@@ -382,6 +402,14 @@ export function App() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const setCodexModel = async (p: Project, model: string) => {
+    if ((model.trim() || null) === p.codex_model) return;
+    const r = await fetch(`/api/projects/${p.id}/codex-model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const quickAdd = async () => {
     const title = quick.trim();
     if (!title) return;
@@ -432,6 +460,11 @@ export function App() {
             <input type="checkbox" checked={active.auto_merge} onChange={(e) => toggleAutoMerge(active, e.target.checked)} /> Auto-merge
           </label>
         )}
+        {active && (
+          <label className="auto-merge" title="Model passed to Codex with -m; empty uses the Codex CLI default (or TT_CODEX_MODEL)">
+            Codex model <input className="codex-model" key={active.id} defaultValue={active.codex_model ?? ""} placeholder="default" onBlur={(e) => setCodexModel(active, e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }} />
+          </label>
+        )}
         <form className="quick" onSubmit={(e) => { e.preventDefault(); quickAdd(); }}>
           <input value={quick} onChange={(e) => setQuick(e.target.value)} placeholder={active ? `New task in ${active.name}` : projects.length > 1 ? "Select a project to add tasks" : "New task"} disabled={!active && projects.length > 1} />
         </form>
@@ -468,7 +501,7 @@ export function App() {
               onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
-              <h2>{col.title}<span className="count">{items.length}</span></h2>
+              <h2><span className="col-title">{col.title}</span><span className="count">{items.length}</span></h2>
               <div className="cards">
                 {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => { setSelectedId(id); if (layout.hidden.detail) layout.toggle("detail"); }} />)}
               </div>
