@@ -96,16 +96,31 @@ server.registerTool("read_canvas", {
 }));
 
 const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
-const board = async (path: string, payload: object = {}) => {
+const board = async (path: string, payload: object = {}, method = "POST") => {
   let r: Response;
   try {
-    r = await fetch(`${serverUrl}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actor, ...payload }) });
+    r = await fetch(`${serverUrl}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify({ actor, ...payload }) });
   } catch {
     return { isError: true, content: [{ type: "text" as const, text: `board server not reachable at ${serverUrl}; start it with tt-serve` }] };
   }
   const body = await r.text();
   return { isError: !r.ok, content: [{ type: "text" as const, text: body }] };
 };
+
+const shape = z.enum(["rectangle", "ellipse", "diamond"]);
+const canvasOp = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("add_text"), text: z.string(), x: z.number().optional(), y: z.number().optional() }),
+  z.object({ op: z.literal("add_shape"), shape, label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional() }),
+  z.object({ op: z.literal("add_arrow"), from: z.string(), to: z.string(), label: z.string().optional() }),
+  z.object({ op: z.literal("update"), id: z.string(), label: z.string().optional(), x: z.number().optional(), y: z.number().optional() }),
+  z.object({ op: z.literal("delete"), id: z.string() }),
+  z.object({ op: z.literal("clear") }),
+]);
+
+server.registerTool("write_canvas", {
+  description: "Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?}; add_arrow {from, to, label?} where from/to are element ids or labels; update {id, label?, x?, y?}; delete {id}; clear. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.",
+  inputSchema: { project: z.string(), ops: z.array(canvasOp).min(1) },
+}, ({ project, ops }) => board(`/api/projects/${encodeURIComponent(project)}/canvas`, { ops }, "PATCH"));
 
 server.registerTool("list_sessions", {
   description: "Agent sessions for a task, oldest first: status, pid, exit code, working directory.",
