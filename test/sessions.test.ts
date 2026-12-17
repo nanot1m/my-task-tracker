@@ -112,6 +112,47 @@ describe("SessionManager", () => {
     await until(() => store.activeSessions().length === 0);
   });
 
+  it("schedules unassigned in_progress tasks and skips todo", async () => {
+    const { store, mgr } = setup(`sleep 5`, { maxSessions: 1 });
+    const todo = store.create("human:a", { title: "todo" });
+    const first = store.create("human:a", { title: "first" });
+    const second = store.create("human:a", { title: "second" });
+    const taken = store.create("human:a", { title: "taken" });
+    store.claim("human:a", taken.id);
+    store.setStatus("human:a", first.id, "in_progress");
+    store.setStatus("human:a", second.id, "in_progress");
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
+    expect(mgr.waiting()).toEqual([second.id]);
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.activeSessions().map((s) => s.task_id)).toEqual([first.id]);
+    store.setStatus("human:a", second.id, "todo");
+    expect(mgr.waiting()).toEqual([]);
+    mgr.stopAll();
+    await until(() => store.activeSessions().length === 0);
+    expect(mgr.schedule()).toEqual([]);
+    store.setStatus("human:a", second.id, "in_progress");
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([second.id]);
+    expect(store.get(todo.id).status).toBe("todo");
+    expect(store.sessionsForTask(todo.id)).toEqual([]);
+    expect(store.sessionsForTask(taken.id)).toEqual([]);
+    mgr.stopAll();
+    await until(() => store.activeSessions().length === 0);
+  });
+
+  it("launches a queued task only once per stay in progress", async () => {
+    const { store, mgr } = setup(`true`);
+    const t = store.create("human:a", { title: "x" });
+    store.setStatus("human:a", t.id, "in_progress");
+    const [s] = mgr.schedule();
+    await until(() => store.getSession(s!.id).status === "exited");
+    expect(mgr.schedule()).toEqual([]);
+    expect(mgr.waiting()).toEqual([]);
+    store.setStatus("human:a", t.id, "todo");
+    store.setStatus("human:a", t.id, "in_progress");
+    expect(mgr.schedule()).toHaveLength(1);
+    await until(() => store.activeSessions().length === 0);
+  });
+
   it("pause and resume change status", async () => {
     const { store, mgr } = setup(`sleep 5`);
     const t = store.create("human:a", { title: "x" });

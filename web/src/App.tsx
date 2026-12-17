@@ -21,6 +21,7 @@ interface Task {
   artifacts: { label: string | null; url: string }[];
   question: string | null;
   session: { id: string; agent: Agent; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
+  waiting: boolean;
 }
 type Agent = "claude" | "codex";
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
@@ -28,6 +29,7 @@ interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string }
 const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
 
+const DROPPABLE: Status[] = ["todo", "in_progress", "in_review", "done"];
 const COLUMNS: { status: Status; title: string }[] = [
   { status: "todo", title: "Todo" },
   { status: "in_progress", title: "In progress" },
@@ -190,13 +192,14 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const live = s !== null && s.status !== "exited";
   const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
   return (
-    <div className={`card ${t.status} ${selected ? "selected" : ""}`}>
+    <div className={`card ${t.status} ${selected ? "selected" : ""}`} draggable onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; }}>
       <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
       <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
       <div className="meta">
         <Actor id={t.assignee} />
         {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
         {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+        {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
         <span className="time">{ago(t.updated_at)}</span>
       </div>
       {pr && t.status === "in_review" && (
@@ -240,6 +243,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           <Actor id={t.assignee} />
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
         {t.description ? <p className="description">{t.description}</p> : <p className="description muted">No description</p>}
@@ -280,6 +284,7 @@ export function App() {
   }, []);
   const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<Status | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const layout = useLayout({ detail: selected !== null });
   useEffect(() => {
@@ -360,8 +365,20 @@ export function App() {
       : <main className="board">
         {COLUMNS.map((col) => {
           const items = tasks.filter((t) => t.status === col.status);
+          const droppable = DROPPABLE.includes(col.status);
+          const onDrop = (e: React.DragEvent) => {
+            e.preventDefault();
+            setDropTarget(null);
+            const id = e.dataTransfer.getData("text/task-id");
+            const from = parents.get(id);
+            if (!from || from.status === col.status) return;
+            task(id, "status", { status: col.status });
+          };
           return (
-            <section key={col.status} className={`column ${col.status}`}>
+            <section key={col.status} className={`column ${col.status} ${dropTarget === col.status ? "drop" : ""}`}
+              onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
+              onDrop={droppable ? onDrop : undefined}>
               <h2>{col.title}<span className="count">{items.length}</span></h2>
               <div className="cards">
                 {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => { setSelectedId(id); if (layout.hidden.detail) layout.toggle("detail"); }} />)}
