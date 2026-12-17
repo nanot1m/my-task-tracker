@@ -12,6 +12,7 @@ import { GIT_ACTIONS, gitAction, gitInfo, type GitAction } from "./git.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { summarizeCanvas } from "./canvas.js";
+import { PrStatusPoller } from "./prstatus.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -92,7 +93,10 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 };
 
 let lastVersion = store.dataVersion();
-const autoMerger = new AutoMerger(store, () => broadcast());
+const prStatus = new PrStatusPoller(store, () => broadcast());
+const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); });
+setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
+setTimeout(() => void prStatus.tick(), 2000).unref();
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
 setTimeout(() => checkReviews(store, broadcast), 3000).unref();
 
@@ -238,7 +242,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (!s) throw new StoreError(`task ${id} has no running session`);
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
-    case "merge": return json(res, 200, await mergeTaskPr(store, actor, id));
+    case "merge": { const task = await mergeTaskPr(store, actor, id); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id));
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
     case "unassign": return json(res, 200, store.unassign(actor, id));

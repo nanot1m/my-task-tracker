@@ -20,7 +20,7 @@ interface Task {
   assignee: string | null;
   last_update: string | null;
   updated_at: string;
-  artifacts: { label: string | null; url: string }[];
+  artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
@@ -28,6 +28,15 @@ interface Task {
   waiting: boolean;
 }
 type Agent = "claude" | "codex";
+interface PrStatus {
+  state: "open" | "draft" | "merged" | "closed";
+  checks: { state: "none" | "pending" | "passing" | "failing"; total: number; pending: number; failed: number };
+  review: "none" | "approved" | "changes_requested" | "review_required";
+  mergeability: "unknown" | "clean" | "conflicts" | "blocked";
+  error: string | null;
+  fetched_at: string;
+}
+interface Artifact { label: string | null; url: string; pr: PrStatus | null }
 const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
@@ -54,6 +63,31 @@ function MergeChip({ merge }: { merge: Task["merge"] }) {
   return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}>⎇ {text}</a>;
 }
 const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
+
+const PR_STATE: Record<PrStatus["state"], [string, string]> = { open: ["review", "Open"], draft: ["", "Draft"], merged: ["ok", "Merged"], closed: ["danger", "Closed"] };
+const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks", pending: "checks running", passing: "checks passing", failing: "checks failing" };
+const REVIEW: Record<PrStatus["review"], string> = { none: "no review", approved: "approved", changes_requested: "changes requested", review_required: "review required" };
+const MERGEABLE: Record<PrStatus["mergeability"], string> = { unknown: "mergeability unknown", clean: "no conflicts", conflicts: "merge conflicts", blocked: "blocked by branch protection" };
+function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
+  if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}>⎇ …</span>;
+  const [cls, label] = PR_STATE[pr.state];
+  const open = pr.state === "open" || pr.state === "draft";
+  const c = pr.checks;
+  const checks = c.state === "failing" ? `${c.failed} of ${c.total} ${CHECKS.failing}` : c.state === "pending" ? `${c.pending} of ${c.total} ${CHECKS.pending}` : c.state === "passing" ? `${c.total} ${CHECKS.passing}` : CHECKS.none;
+  const parts = open ? [checks, REVIEW[pr.review], MERGEABLE[pr.mergeability]] : [];
+  const tone = !open ? cls
+    : c.state === "failing" || pr.mergeability === "conflicts" || pr.review === "changes_requested" ? "danger"
+    : c.state === "pending" || pr.mergeability === "unknown" ? "review"
+    : pr.mergeability === "blocked" || pr.review === "review_required" ? "warn"
+    : c.state !== "none" || pr.review === "approved" ? "ok" : cls;
+  const icons = open ? [
+    c.state === "failing" ? `✕${c.failed}` : c.state === "pending" ? "◌" : c.state === "passing" ? "✓" : null,
+    pr.review === "approved" ? "👍" : pr.review === "changes_requested" ? "✎" : pr.review === "review_required" ? "👁" : null,
+    pr.mergeability === "conflicts" ? "⚠" : pr.mergeability === "blocked" ? "⛔" : null,
+  ].filter(Boolean).join(" ") : "";
+  const tip = [label, ...parts, pr.error ? `last refresh failed: ${pr.error}` : null, `updated ${ago(pr.fetched_at)}`, url].filter(Boolean).join("\n");
+  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} title={tip}>⎇ {label}{icons ? ` ${icons}` : ""}</span>;
+}
 
 const DROPPABLE: Status[] = ["todo", "in_progress", "in_review", "done"];
 const COLUMNS: { status: Status; title: string }[] = [
@@ -315,13 +349,14 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
           <span className="pr-icon">⎇</span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
         </a>
       )}
+      {prChip && <div className="badges pr-badges"><PrStatusChip pr={prChip.pr} url={prChip.url} /></div>}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
         <div className="artifacts">
-          {chips.map((a) => (
-            <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{isPR(a.url) ? "⎇ " : ""}{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>
-          ))}
+          {chips.map((a) => isPR(a.url)
+            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>{a.label ?? a.url.replace(/^https:\/\/github\.com\//, "")}</span></a>
+            : <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
         </div>
         <span className="time" title={new Date(t.updated_at).toLocaleString()}>{ago(t.updated_at)}</span>
       </div>
@@ -364,7 +399,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
             <div className="artifacts">
               {t.artifacts.map((a) => (
                 <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""} title={a.url}>
-                  {isPR(a.url) && <span>⎇</span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span><span className="ext">↗</span>
+                  {isPR(a.url) && <span>⎇</span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>{isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<span className="ext">↗</span>
                 </a>
               ))}
             </div>

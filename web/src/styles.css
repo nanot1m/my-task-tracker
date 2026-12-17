@@ -439,6 +439,12 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
 .auto-merge { font-size: var(--fs-md); color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; white-space: nowrap; }
 .auto-merge .auto-merge-state { padding: 0 var(--sp-1-5); font-size: var(--fs-2xs); text-transform: uppercase; letter-spacing: 0.04em; }
+.pr-badges { margin-top: var(--sp-1-5); }
+.badge.pr-status { cursor: help; font-variant-numeric: tabular-nums; }
+.badge.pr-status.stale { opacity: 0.6; }
+.artifacts a.pr-artifact { display: inline-flex; align-items: center; gap: var(--sp-1); padding-left: var(--sp-1); }
+.artifacts a.pr-artifact .badge { padding: 0 var(--sp-1-5); }
+.detail .artifacts a.pr-link .badge { margin-left: var(--sp-1); }
 a.merge-chip { text-decoration: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
 a.merge-chip:hover { filter: brightness(0.95); }
 .auto-merge .codex-model { width: 9em; font-size: var(--fs-md); padding: 1px 4px; }

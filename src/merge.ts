@@ -10,11 +10,12 @@ export interface PrInfo {
   isDraft: boolean;
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   mergeStateStatus: string;
+  reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
   headRefName: string;
   statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
 }
 
-const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,headRefName,statusCheckRollup";
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,statusCheckRollup";
 
 const gh = async (args: string[], cwd?: string) => {
   try {
@@ -107,7 +108,7 @@ export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
 
-  constructor(private store: Store, private onChange: () => void) {
+  constructor(private store: Store, private onChange: (taskId: string) => void) {
     this.last = store.lastEventId();
   }
 
@@ -123,7 +124,7 @@ export class AutoMerger {
       this.busy.add(task.id);
       mergeTaskPr(this.store, "system", task.id, { auto: true })
         .catch((err) => this.store.recordMerge("system", task.id, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
-        .finally(() => { this.busy.delete(task.id); this.onChange(); });
+        .finally(() => { this.busy.delete(task.id); this.onChange(task.id); });
     }
   }
 }
