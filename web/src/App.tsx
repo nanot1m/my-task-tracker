@@ -829,8 +829,8 @@ export function App() {
           <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
             <TriangleAlert /> Needs attention ({flagged.length})
           </button>
-          {modelProject && <ModelPicker key={modelProject.id} project={modelProject} models={models} save={setCodexModel} />}
-          <TaskComposer key={active?.id ?? "all"} active={active} projects={projects}
+          {modelProject && <ModelPicker key={`model-picker:${modelProject.id}`} project={modelProject} models={models} save={setCodexModel} />}
+          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
         {attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
