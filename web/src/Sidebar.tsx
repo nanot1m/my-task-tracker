@@ -1,3 +1,4 @@
+import { Activity, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ErrorBanner, Skeleton } from "./ui";
 
@@ -64,7 +65,7 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
           </div>
         </form>
       ) : (
-        <button className="quiet add" onClick={() => setAdding(true)}>+ New project</button>
+        <button className="quiet add" onClick={() => setAdding(true)}><Plus /> New project</button>
       )}
     </nav>
   );
@@ -72,5 +73,5 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
 
 function Badge({ c }: { c: { open: number; running: number } | undefined }) {
   if (!c || (c.open === 0 && c.running === 0)) return null;
-  return <span className="badge">{c.running > 0 && <span className="run">●{c.running} </span>}{c.open}</span>;
+  return <span className="badge">{c.running > 0 && <span className="run"><Activity />{c.running} </span>}{c.open}</span>;
 }

@@ -1,6 +1,7 @@
+import { CircleAlert, X } from "lucide-react";
 import type { ReactNode } from "react";
 
-export function EmptyState({ icon, title, hint, action, compact }: { icon?: string; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
+export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
   return (
     <div className={`empty-state ${compact ? "compact" : ""}`} role="status">
       {icon && <div className="empty-icon" aria-hidden>{icon}</div>}
@@ -37,10 +38,10 @@ export function SkeletonCard() {
 export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactNode; onRetry?: () => void; onDismiss?: () => void }) {
   return (
     <div className="error-banner" role="alert">
-      <span className="error-icon" aria-hidden>!</span>
+      <span className="error-icon" aria-hidden><CircleAlert /></span>
       <span className="error-text">{children}</span>
       {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
-      {onDismiss && <button type="button" className="quiet" onClick={onDismiss} aria-label="Dismiss">✕</button>}
+      {onDismiss && <button type="button" className="quiet" onClick={onDismiss} aria-label="Dismiss"><X /></button>}
     </div>
   );
 }
