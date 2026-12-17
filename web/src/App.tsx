@@ -56,24 +56,31 @@ interface Poll {
   votes: { voter: string; option: number }[];
   result: string | null;
 }
-const WAITING_REASON = /^(checks still running|GitHub has not computed)/;
-function MergeChip({ merge }: { merge: Task["merge"] }) {
-  if (!merge) return null;
-  const prefix = merge.auto ? "Auto-merge: " : "Merge: ";
-  const [cls, text] =
-    merge.outcome === "merged" ? ["ok", "Merged"]
-    : merge.outcome === "failed" ? ["danger", `Merge failed – ${merge.reason}`]
-    : WAITING_REASON.test(merge.reason ?? "") ? ["review", `${prefix}waiting for checks`]
-    : ["warn", `${prefix}skipped – ${merge.reason}`];
-  const tip = `${text}${merge.reason && !text.includes(merge.reason) ? ` (${merge.reason})` : ""}\n${merge.url}`;
-  return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}><GitPullRequest /> {text}</a>;
+function RunState({ session }: { session: NonNullable<Task["session"]> }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const seconds = Math.max(0, Math.floor((now - Date.parse(session.started_at)) / 1000));
+  const minutes = Math.floor(seconds / 60);
+  const elapsed = minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m ${seconds % 60}s`;
+  return <span className={`session ${session.status}`} title={session.model ?? "default"}>
+    {session.status === "running" ? "Running" : "Paused"} · {elapsed}
+  </span>;
 }
+
 const isPR = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/i.test(url);
 
 const PR_STATE: Record<PrStatus["state"], [string, string]> = { open: ["review", "Open"], draft: ["", "Draft"], merged: ["ok", "Merged"], closed: ["danger", "Closed"] };
 const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks", pending: "checks running", passing: "checks passing", failing: "checks failing" };
 const REVIEW: Record<PrStatus["review"], string> = { none: "no review", approved: "approved", changes_requested: "changes requested", review_required: "review required" };
 const MERGEABLE: Record<PrStatus["mergeability"], string> = { unknown: "mergeability unknown", clean: "no conflicts", conflicts: "merge conflicts", blocked: "blocked by branch protection" };
+function conflictLabel(pr: PrStatus | null) {
+  if (pr?.mergeability !== "conflicts" || (pr.state !== "open" && pr.state !== "draft")) return null;
+  return pr.error ? "Last known conflict" : "Merge conflict";
+}
+
 function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
   if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}><GitPullRequest /> …</span>;
   const [cls, label] = PR_STATE[pr.state];
@@ -235,7 +242,9 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
         <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
-          {t.status === "todo" && <SecondaryActions t={t} />}
+          {t.session && t.session.status !== "exited" &&
+            <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
+          {(t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
@@ -286,7 +295,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
       <div className="actions">
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
-        {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
+        {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
             <span className="split">
@@ -313,7 +322,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {pr?.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
-        {(!card || t.status !== "todo") && <SecondaryActions t={t} />}
+        {(!card || (!live && t.status !== "todo")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
     </>
@@ -380,8 +389,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
-  const prChip = t.status === "in_review" ? pr : undefined;
+  const prChip = [...t.artifacts].reverse().find((a) => isPR(a.url));
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
   const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
@@ -397,23 +405,25 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || subtasks.length > 0 || (pr && t.merge)) && (
+      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
-          {live && s && <span className="badge">{s.model || "default"}</span>}
-          {s && (live || s.exit_code !== 0) && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {live && <RunState session={s} />}
+          {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
           {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}><ListChecks /> {subDone}/{subtasks.length}</span>}
-          {pr && <MergeChip merge={t.merge} />}
         </div>
       )}
       {prChip && (
-        <a className="pr" href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
-          <span className="pr-icon"><GitPullRequest /></span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext"><ArrowUpRight /></span>
-        </a>
+        <div className="badges">
+          <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
+            #{prChip.url.match(/\/pull\/(\d+)/i)?.[1]} <ArrowUpRight />
+          </a>
+          <PrStatusChip pr={prChip.pr} url={prChip.url} />
+          {conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
+        </div>
       )}
-      {prChip && <div className="badges pr-badges"><PrStatusChip pr={prChip.pr} url={prChip.url} /></div>}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
@@ -520,7 +530,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
     refresh();
     return () => { stop = true; clearTimeout(timer); };
   }, [tab, t.id, live]);
-  const pr = t.artifacts.find(a => isPR(a.url));
+  const pr = [...t.artifacts].reverse().find(a => isPR(a.url));
   const branch = changes?.branch ?? "task/" + t.id;
   const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
   return (
@@ -539,9 +549,12 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
-          <MergeChip merge={t.merge} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
+        {t.merge && <div className="merge-history">
+          Last {t.merge.auto ? "auto-merge" : "merge"} attempt · <a href={t.merge.url} target="_blank" rel="noreferrer">{t.merge.outcome}</a>
+          {t.merge.reason && <div>{t.merge.reason}</div>}
+        </div>}
         <div className="artifacts">
           {(s || pr || changes || t.artifacts.some(a => a.url === branch)) &&
             (branchUrl ? <a href={branchUrl} target="_blank" rel="noreferrer">{branch} <ArrowUpRight /></a>
@@ -553,6 +566,10 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
               </a>
             : <code key={a.url}>{a.label ?? a.url}</code>)}
         </div>
+        {pr?.pr && (conflictLabel(pr.pr) || pr.pr.error) && <div className="merge-history">
+          {conflictLabel(pr.pr) && <div>{conflictLabel(pr.pr)} · GitHub reported conflicts with the base branch {ago(pr.pr.fetched_at)}.</div>}
+          {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
+        </div>}
         <Question t={t} />
         <TaskActions t={t} />
         <div className="task-tabs">
