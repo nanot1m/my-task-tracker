@@ -62,6 +62,34 @@ describe("Store", () => {
     expect(s.openQuestions()).toEqual([]);
   });
 
+  it("polls block the task and close with the voted options", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x" });
+    s.claim(agent, t.id);
+    expect(() => s.createPoll(agent, t.id, "which db?", ["sqlite"])).toThrow(/at least 2/);
+    const p = s.createPoll(agent, t.id, "which db?", ["sqlite", "postgres", "mysql"]);
+    expect(s.get(t.id)).toMatchObject({ status: "blocked", last_update: "which db?" });
+    expect(s.board().find((b) => b.id === t.id)?.poll?.id).toBe(p.id);
+    expect(() => s.createPoll(agent, t.id, "again?", ["a", "b"])).toThrow(/already has an open poll/);
+    expect(() => s.closePoll(human, p.id)).toThrow(/no votes/);
+    expect(() => s.vote(human, p.id, [0, 1])).toThrow(/single choice/);
+    expect(() => s.vote(human, p.id, [7])).toThrow(/invalid/);
+    s.vote(human, p.id, [1]);
+    s.vote("human:b", p.id, [0]);
+    expect(s.vote("human:b", p.id, [1]).votes).toEqual([{ voter: human, option: 1 }, { voter: "human:b", option: 1 }]);
+    const closed = s.closePoll(human, p.id);
+    expect(closed).toMatchObject({ status: "closed", result: "postgres" });
+    expect(s.get(t.id)).toMatchObject({ status: "in_progress", last_update: "postgres" });
+    expect(s.events(t.id).at(-1)).toMatchObject({ kind: "answer", body: `poll ${p.id}: postgres` });
+    expect(() => s.vote(human, p.id, [0])).toThrow(/closed/);
+    expect(s.polls(t.id)).toHaveLength(1);
+
+    const m = s.createPoll(agent, t.id, "which features?", ["a", "b", "c"], true);
+    s.vote(human, m.id, [2, 0]);
+    s.vote("human:b", m.id, [2]);
+    expect(s.closePoll(human, m.id).result).toBe("c, a");
+  });
+
   it("a pull request artifact moves the task to review and human messages are logged", () => {
     const s = new Store(":memory:");
     const t = s.create(human, { title: "x" });

@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 export const STATUSES = ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "answer", "message"] as const;
+export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -84,9 +84,24 @@ export interface AgentGraph {
   edges: { from: string; to: string }[];
 }
 
+export interface Poll {
+  id: string;
+  task_id: string;
+  actor: string;
+  question: string;
+  options: string[];
+  multi: boolean;
+  status: "open" | "closed";
+  votes: { voter: string; option: number }[];
+  result: string | null;
+  created_at: string;
+  closed_at: string | null;
+}
+
 export interface BoardTask extends Task {
   artifacts: { label: string | null; url: string }[];
   question: string | null;
+  poll: Poll | null;
   session: Session | null;
 }
 
@@ -139,6 +154,26 @@ CREATE TABLE IF NOT EXISTS sessions (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
+CREATE TABLE IF NOT EXISTS polls (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  actor TEXT NOT NULL,
+  question TEXT NOT NULL,
+  options TEXT NOT NULL,
+  multi INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'open',
+  result TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS polls_task ON polls(task_id);
+CREATE TABLE IF NOT EXISTS poll_votes (
+  poll_id TEXT NOT NULL REFERENCES polls(id),
+  voter TEXT NOT NULL,
+  option INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (poll_id, voter, option)
+);
 CREATE TABLE IF NOT EXISTS canvases (
   project_id TEXT PRIMARY KEY REFERENCES projects(id),
   document TEXT NOT NULL,
@@ -364,6 +399,78 @@ export class Store {
     return this.get(id);
   }
 
+  createPoll(actor: string, taskId: string, question: string, options: string[], multi = false): Poll {
+    this.get(taskId);
+    const q = question.trim();
+    if (!q) throw new StoreError("question is required");
+    const opts = options.map((o) => o.trim()).filter(Boolean);
+    if (opts.length < 2) throw new StoreError("a poll needs at least 2 options");
+    if (new Set(opts).size !== opts.length) throw new StoreError("poll options must be distinct");
+    if (this.openPoll(taskId)) throw new StoreError(`task ${taskId} already has an open poll`);
+    const id = newId();
+    this.db.prepare("INSERT INTO polls (id, task_id, actor, question, options, multi, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)")
+      .run(id, taskId, actor, q, JSON.stringify(opts), multi ? 1 : 0, now());
+    this.db.prepare("UPDATE tasks SET status = 'blocked', last_update = ?, updated_at = ? WHERE id = ?").run(q, now(), taskId);
+    this.log(taskId, actor, "poll", `${id} ${q}`);
+    return this.getPoll(id);
+  }
+
+  getPoll(id: string): Poll {
+    const row = this.db.prepare("SELECT * FROM polls WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    if (!row) throw new StoreError(`poll ${id} not found`);
+    return this.hydratePoll(row);
+  }
+
+  polls(taskId: string): Poll[] {
+    this.get(taskId);
+    return (this.db.prepare("SELECT * FROM polls WHERE task_id = ? ORDER BY created_at").all(taskId) as Record<string, unknown>[]).map((r) => this.hydratePoll(r));
+  }
+
+  openPoll(taskId: string): Poll | null {
+    const row = this.db.prepare("SELECT * FROM polls WHERE task_id = ? AND status = 'open' ORDER BY created_at DESC LIMIT 1").get(taskId) as Record<string, unknown> | undefined;
+    return row ? this.hydratePoll(row) : null;
+  }
+
+  vote(voter: string, pollId: string, options: number[]): Poll {
+    const poll = this.getPoll(pollId);
+    if (poll.status !== "open") throw new StoreError(`poll ${pollId} is closed`);
+    const picks = [...new Set(options)];
+    if (picks.some((o) => !Number.isInteger(o) || o < 0 || o >= poll.options.length)) throw new StoreError("invalid poll option");
+    if (!poll.multi && picks.length > 1) throw new StoreError("poll allows a single choice");
+    this.db.prepare("DELETE FROM poll_votes WHERE poll_id = ? AND voter = ?").run(pollId, voter);
+    const ins = this.db.prepare("INSERT INTO poll_votes (poll_id, voter, option, created_at) VALUES (?, ?, ?, ?)");
+    for (const o of picks) ins.run(pollId, voter, o, now());
+    return this.getPoll(pollId);
+  }
+
+  // The result is the voted options by count; without votes the closer must pick, so closing an empty poll is refused.
+  closePoll(actor: string, pollId: string): Poll {
+    const poll = this.getPoll(pollId);
+    if (poll.status !== "open") throw new StoreError(`poll ${pollId} is already closed`);
+    const counts = poll.options.map((_, i) => poll.votes.filter((v) => v.option === i).length);
+    const voted = counts.map((n, i) => ({ n, i })).filter((c) => c.n > 0).sort((a, b) => b.n - a.n || a.i - b.i);
+    if (!voted.length) throw new StoreError("no votes yet");
+    const chosen = poll.multi ? voted : voted.filter((c) => c.n === voted[0]!.n);
+    const result = chosen.map((c) => poll.options[c.i]!).join(", ");
+    const ts = now();
+    this.db.prepare("UPDATE polls SET status = 'closed', result = ?, closed_at = ? WHERE id = ?").run(result, ts, pollId);
+    const task = this.get(poll.task_id);
+    if (task.status === "blocked") {
+      this.db.prepare("UPDATE tasks SET status = ?, last_update = ?, updated_at = ? WHERE id = ?").run(task.assignee ? "in_progress" : "todo", result, ts, poll.task_id);
+    }
+    this.log(poll.task_id, actor, "answer", `poll ${pollId}: ${result}`);
+    return this.getPoll(pollId);
+  }
+
+  private hydratePoll(row: Record<string, unknown>): Poll {
+    const votes = this.db.prepare("SELECT voter, option FROM poll_votes WHERE poll_id = ? ORDER BY created_at").all(String(row.id)) as unknown as Poll["votes"];
+    return {
+      id: String(row.id), task_id: String(row.task_id), actor: String(row.actor), question: String(row.question),
+      options: JSON.parse(String(row.options)) as string[], multi: Number(row.multi) === 1, status: row.status as Poll["status"],
+      votes, result: (row.result as string | null) ?? null, created_at: String(row.created_at), closed_at: (row.closed_at as string | null) ?? null,
+    };
+  }
+
   board(): BoardTask[] {
     const tasks = this.list();
     const artifacts = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'artifact' ORDER BY id")
@@ -375,13 +482,14 @@ export class Store {
       byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), entry]);
     }
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
+    const polls = new Map((this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r)).map((p) => [p.task_id, p]));
     const sessions = new Map<string, Session>();
     for (const s of this.db.prepare("SELECT * FROM sessions ORDER BY started_at").all() as unknown as Session[]) {
       const prev = sessions.get(s.task_id);
       if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
     }
     return tasks.map((t) => ({
-      ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null, session: sessions.get(t.id) ?? null,
+      ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
     }));
   }
 

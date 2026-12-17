@@ -14,7 +14,7 @@ type Queued = Extract<ChatEvent, { type: "queued" }>;
 const toolLabel = (e: Extract<ChatEvent, { type: "tool" }>) => {
   const i = e.input;
   const id = typeof i.id === "string" ? ` ${i.id}` : "";
-  const title = typeof i.title === "string" ? `: ${i.title}` : "";
+  const title = typeof i.title === "string" ? `: ${i.title}` : typeof i.question === "string" ? `: ${i.question}` : "";
   return `${e.name}${id}${title}`;
 };
 

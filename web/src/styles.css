@@ -161,6 +161,21 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .q { font-size: 13px; line-height: 1.4; margin-bottom: 8px; }
 .question input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); }
 .question input:focus { outline: none; border-color: var(--warn); }
+.poll { margin-top: 10px; padding: 10px; border-radius: 8px; background: var(--warn-soft); display: flex; flex-direction: column; gap: 5px; }
+.poll.closed { background: var(--surface-2); }
+.poll .q { margin-bottom: 3px; }
+.poll .hint-inline { color: var(--muted); font-size: 11.5px; }
+.poll .opt { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; border: 1px solid transparent; border-radius: 7px; background: var(--surface); text-align: left; overflow: hidden; font-size: 12.5px; }
+.poll .opt:disabled { cursor: default; opacity: .85; }
+.poll .opt.mine { border-color: var(--accent); }
+.poll .opt.won { border-color: var(--ok); }
+.poll .opt .bar { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); transition: width .2s; }
+.poll .opt .label, .poll .opt .count { position: relative; }
+.poll .opt .label { flex: 1; }
+.poll .opt .count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.poll-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+.tc.has-poll { padding: 0; border: 0; background: transparent; max-width: 100%; align-self: stretch; }
+.tc.has-poll .poll { margin-top: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 button { height: 26px; padding: 0 10px; font-size: 12.5px; font-weight: 500; border-radius: 7px; border: 1px solid var(--line); background: var(--surface); }
 button:hover:not(:disabled) { background: var(--surface-2); border-color: #c9ced8; }
