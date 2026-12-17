@@ -11,7 +11,7 @@ import { defaultActor, defaultDbPath } from "./config.js";
 import { GIT_ACTIONS, gitAction, gitInfo, type GitAction } from "./git.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
-import { summarizeCanvas } from "./canvas.js";
+import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
@@ -50,6 +50,8 @@ const chats = new ChatHub({
 }, store);
 const migrated = chats.migrateLegacy();
 if (migrated) console.log(`chat: moved ${migrated.events} legacy messages to project ${store.getProject(migrated.projectId).name}`);
+const canvasClients = new Map<string, Set<ServerResponse>>();
+const canvasPool = (projectId: string) => { let s = canvasClients.get(projectId); if (!s) { s = new Set(); canvasClients.set(projectId, s); } return s; };
 const chatClients = new Map<string, Set<ServerResponse>>();
 const chatPool = (projectId: string) => { let s = chatClients.get(projectId); if (!s) { s = new Set(); chatClients.set(projectId, s); } return s; };
 chats.subscribe((projectId: string, e: ChatEvent) => {
@@ -154,12 +156,24 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
     }));
   }
-  const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary)?$/.exec(path);
+  const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary|\/stream)?$/.exec(path);
   if (cm) {
     const project = store.resolveProject(decodeURIComponent(cm[1] ?? ""));
-    if (req.method === "GET" && cm[2]) { const c = store.getCanvas(project.id); return json(res, 200, { project_id: c.project_id, updated_at: c.updated_at, summary: summarizeCanvas(c.document) }); }
+    if (req.method === "GET" && cm[2] === "/summary") { const c = store.getCanvas(project.id); return json(res, 200, { project_id: c.project_id, updated_at: c.updated_at, summary: summarizeCanvas(c.document) }); }
+    if (req.method === "GET" && cm[2] === "/stream") return sse(req, res, canvasPool(project.id), ": ok\n\n");
+    if (cm[2]) return json(res, 405, { error: "method not allowed" });
     if (req.method === "GET") return json(res, 200, store.getCanvas(project.id));
     if (req.method === "PUT") return json(res, 200, store.putCanvas(project.id, await readBody(req, 30 << 20)));
+    if (req.method === "PATCH") {
+      const body = await readBody(req);
+      if (!Array.isArray(body.ops) || body.ops.length === 0) throw new StoreError("ops must be a non-empty array");
+      let result;
+      try { result = applyCanvasOps(store.getCanvas(project.id).document, body.ops as CanvasOp[]); } catch (e) { throw new StoreError(e instanceof Error ? e.message : String(e)); }
+      const canvas = store.putCanvas(project.id, result.document);
+      const payload = `data: ${JSON.stringify(canvas)}\n\n`;
+      for (const c of canvasPool(project.id)) c.write(payload);
+      return json(res, 200, { project_id: canvas.project_id, updated_at: canvas.updated_at, created: result.created });
+    }
     return json(res, 405, { error: "method not allowed" });
   }
   if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(board())}\n\n`);

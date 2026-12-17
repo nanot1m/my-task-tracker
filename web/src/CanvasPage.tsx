@@ -41,6 +41,19 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
     return () => { stop = true; clearTimeout(timer.current); };
   }, [project.id, reload]);
 
+  useEffect(() => {
+    const es = new EventSource(`/api/projects/${project.id}/canvas/stream`);
+    es.onmessage = (e) => {
+      const d = (JSON.parse(e.data) as { document: Document }).document;
+      const a = api.current;
+      if (!a) return setDoc(d);
+      const elements = d.elements ?? [];
+      version.current = getSceneVersion(elements);
+      a.updateScene({ elements });
+    };
+    return () => es.close();
+  }, [project.id]);
+
   const flush = async () => {
     const a = api.current;
     if (!a) return;
