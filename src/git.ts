@@ -145,3 +145,26 @@ export const gitAction = async (repo: string, action: GitAction, input: GitActio
     }
   }
 };
+
+// Resolve only the server-owned task ref. Never diff the project's unrelated checkout.
+export async function taskChanges(repo: string, id: string) {
+  const branch = 'task/' + id;
+  const ref = 'refs/heads/' + branch;
+  const read = async (...args: string[]) => (await run('git', args, { cwd: repo, timeout: 10000, maxBuffer: 2 << 20 })).stdout.trimEnd();
+  if (!await read('rev-parse', '--verify', ref).catch(() => null)) return null;
+  const origin = await read('remote', 'get-url', 'origin').catch(() => '');
+  const slug = /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(origin)?.[1]?.replace(/\.git$/, '');
+  const url = slug ? 'https://github.com/' + slug + '/tree/' + branch : null;
+  try {
+    const base = await read('symbolic-ref', 'refs/remotes/origin/HEAD').catch(async () =>
+      await read('rev-parse', '--verify', 'refs/heads/main').then(() => 'refs/heads/main', () => 'refs/heads/master'));
+    const fork = await read('merge-base', base, ref);
+    const trees = (await read('worktree', 'list', '--porcelain', '-z')).split('\0\0');
+    const tree = trees.find(t => t.split('\0').includes('branch ' + ref));
+    const cwd = tree?.split('\0')[0]?.slice('worktree '.length);
+    const diff = await read(...(cwd ? ['-C', cwd] : []), 'diff', '--no-ext-diff', '--no-textconv', '--no-color', fork, ...(cwd ? [] : [ref]), '--');
+    return { branch, url, base: base.split('/').pop(), diff };
+  } catch {
+    return { branch, url, error: 'Cannot compare this branch. Check the base branch and the 2 MiB diff limit.' };
+  }
+}

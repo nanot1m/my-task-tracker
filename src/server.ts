@@ -9,7 +9,7 @@ import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./
 import { SessionManager } from "./sessions.js";
 import { ChatHub, type Attachment, type ChatEvent } from "./chat.js";
 import { defaultActor, defaultDbPath } from "./config.js";
-import { GIT_ACTIONS, LOG_PAGE, gitAction, type GitAction } from "./git.js";
+import { GIT_ACTIONS, LOG_PAGE, taskChanges, gitAction, type GitAction } from "./git.js";
 import { GitCache } from "./gitcache.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
@@ -233,6 +233,16 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (!m) return json(res, 404, { error: "not found" });
   const [, id = "", action] = m;
   if (req.method === "GET" && !action) return json(res, 200, { ...store.get(id), events: store.events(id) });
+  if (req.method === "GET" && action === "changes") {
+    const task = store.get(id);
+    return json(res, 200, task.project_id ? await taskChanges(store.getProject(task.project_id).path, task.id) : null);
+  }
+  if (req.method === "GET" && action === "activity") {
+    return json(res, 200, {
+      items: sessions.conversation(id, true),
+      runs: store.sessionsForTask(id).map(({ id, agent, status, started_at }) => ({ id, agent, status, started_at })),
+    });
+  }
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });

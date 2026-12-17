@@ -45,7 +45,7 @@ Do what it asks: for example resolve merge conflicts, address review comments, o
 
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 
-export interface ConversationItem { role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
 const EARLY_EXIT_MS = 15_000;
 
@@ -269,8 +269,8 @@ export class SessionManager {
     return this.store.getSession(session.id);
   }
 
-  conversation(taskId: string): ConversationItem[] {
-    const events = this.store.events(taskId).filter((e): e is Event => e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll" || e.kind === "merge");
+  conversation(taskId: string, activity = false): ConversationItem[] {
+    const events = this.store.events(taskId).filter((e): e is Event => activity || e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll" || e.kind === "merge");
     const sessions = this.store.sessionsForTask(taskId);
     const items: ConversationItem[] = [];
     let ei = 0;
@@ -280,10 +280,21 @@ export class SessionManager {
         if (e.kind === "poll") {
           const poll = this.store.getPoll(e.body.slice(0, e.body.indexOf(" ")));
           items.push({ role: "agent", text: poll.question, at: e.created_at, actor: e.actor, poll });
+        } else if (activity) {
+          items.push({ role: "system", kind: e.kind, text: e.body, at: e.created_at, actor: e.actor });
         } else items.push({ role: e.kind === "needs_human" ? "agent" : e.kind === "merge" ? "system" : "user", text: e.body, at: e.created_at, actor: e.actor });
       }
     };
     for (const s of sessions) {
+      if (activity) {
+        // Raw transcripts lack line timestamps. Group responses at the run boundary.
+        const at = s.ended_at ?? s.started_at;
+        flush(at);
+        for (const l of readSessionLog(s.id).lines) {
+          if (l.kind === "text") items.push({ role: "agent", kind: s.ended_at ? "session ended" : "session started", text: l.text, at, actor: s.actor });
+        }
+        continue;
+      }
       flush(s.started_at);
       items.push({ role: "system", text: `${AGENT_NAMES[s.agent]} session ${s.id} ${s.status === "exited" ? `ended${s.exit_code !== null ? ` (exit ${s.exit_code})` : ""}` : s.status}`, at: s.started_at, actor: s.actor });
       for (const l of readSessionLog(s.id).lines) {
@@ -293,6 +304,7 @@ export class SessionManager {
       }
     }
     flush(null);
+    if (activity) items.sort((a, b) => a.at.localeCompare(b.at));
     for (const m of this.pending.get(taskId) ?? []) items.push({ role: "queued", text: m, at: "", actor: "" });
     return items;
   }

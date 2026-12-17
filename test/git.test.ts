@@ -96,3 +96,21 @@ describe("gitAction", () => {
     await expect(gitAction(dir, "discard", { path: "a.txt" })).rejects.toThrow(/no changes/);
   });
 });
+
+it("isolates task edits from the main checkout and retains committed changes after cleanup", async () => {
+  const { taskChanges } = await import("../src/git.js");
+  const dir = mkdtempSync(join(tmpdir(), "tt-task-"));
+  sh(dir, "init", "-b", "main");
+  writeFileSync(join(dir, "a"), "base");
+  sh(dir, "add", "a");
+  sh(dir, "commit", "-m", "base");
+  expect(await taskChanges(dir, "abc")).toBeNull();
+  const tree = join(dir, "work tree");
+  sh(dir, "worktree", "add", "-b", "task/abc", tree);
+  writeFileSync(join(dir, "a"), "unrelated");
+  writeFileSync(join(tree, "a"), "edit");
+  expect((await taskChanges(dir, "abc"))?.diff).toContain("+edit");
+  sh(tree, "commit", "-am", "edit");
+  sh(dir, "worktree", "remove", tree);
+  expect((await taskChanges(dir, "abc"))?.diff).toContain("+edit");
+});
