@@ -66,7 +66,7 @@ function MergeChip({ merge }: { merge: Task["merge"] }) {
   const tip = `${text}${merge.reason && !text.includes(merge.reason) ? ` (${merge.reason})` : ""}\n${merge.url}`;
   return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}><GitPullRequest /> {text}</a>;
 }
-const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
+const isPR = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/i.test(url);
 
 const PR_STATE: Record<PrStatus["state"], [string, string]> = { open: ["review", "Open"], draft: ["", "Draft"], merged: ["ok", "Merged"], closed: ["danger", "Closed"] };
 const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks", pending: "checks running", passing: "checks passing", failing: "checks failing" };
