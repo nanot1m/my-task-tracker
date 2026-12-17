@@ -125,10 +125,9 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   );
 }
 
-function Card({ task: t, parents, project }: { task: Task; parents: Map<string, Task>; project: Project | undefined }) {
-  const [answer, setAnswer] = useState("");
-  const [showLog, setShowLog] = useState(false);
-  const [showChat, setShowChat] = useState(false);
+function TaskActions({ t, showLog, showChat, onToggleLog, onToggleChat }: {
+  t: Task; showLog?: boolean; showChat?: boolean; onToggleLog?: () => void; onToggleChat?: () => void;
+}) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, setAgent] = useState<Agent>(() => (localStorage.getItem("tt.agent") as Agent | null) ?? "claude");
@@ -140,14 +139,60 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  return (
+    <>
+      {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
+      <div className="actions">
+        {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
+        {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
+        {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
+        {!live && t.status !== "done" && t.status !== "cancelled" && (
+          <span className="launch">
+            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : `▶ Run ${AGENT_NAMES[agent]}`}</button>
+            <select value={agent} onChange={(e) => pickAgent(e.target.value as Agent)} title="Agent">
+              {(Object.keys(AGENT_NAMES) as Agent[]).map((a) => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
+            </select>
+          </span>
+        )}
+        {onToggleChat && t.status !== "cancelled" && <button className={showChat ? "on" : ""} onClick={onToggleChat}>💬 Chat</button>}
+        {onToggleLog && s && <button className="quiet" onClick={onToggleLog}>{showLog ? "Hide log" : "Log"}</button>}
+        {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
+        {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
+        {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
+        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+        {t.status !== "done" && t.status !== "cancelled" && (
+          <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
+        )}
+        {(t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
+      </div>
+    </>
+  );
+}
+
+function Question({ t }: { t: Task }) {
+  const [answer, setAnswer] = useState("");
+  if (!t.question) return null;
+  return (
+    <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { task(t.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>
+      <div className="q">❓ {t.question}</div>
+      <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer…" />
+    </form>
+  );
+}
+
+function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
+  const [showLog, setShowLog] = useState(false);
+  const [showChat, setShowChat] = useState(false);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
   return (
-    <div className={`card ${t.status}`}>
+    <div className={`card ${t.status} ${selected ? "selected" : ""}`}>
       <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
-      <div className="title">{t.title}</div>
+      <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
       <div className="meta">
         <Actor id={t.assignee} />
         {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
@@ -167,39 +212,56 @@ function Card({ task: t, parents, project }: { task: Task; parents: Map<string, 
           ))}
         </div>
       )}
-      {t.question && (
-        <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { task(t.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>
-          <div className="q">❓ {t.question}</div>
-          <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer…" />
-        </form>
-      )}
-      {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
+      <Question t={t} />
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      <div className="actions">
-        {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
-        {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
-        {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
-        {!live && t.status !== "done" && t.status !== "cancelled" && (
-          <span className="launch">
-            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : `▶ Run ${AGENT_NAMES[agent]}`}</button>
-            <select value={agent} onChange={(e) => pickAgent(e.target.value as Agent)} title="Agent">
-              {(Object.keys(AGENT_NAMES) as Agent[]).map((a) => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
-            </select>
-          </span>
-        )}
-        {t.status !== "cancelled" && <button className={showChat ? "on" : ""} onClick={() => setShowChat((v) => !v)}>💬 Chat</button>}
-        {s && <button className="quiet" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide log" : "Log"}</button>}
-        {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
-        {t.status === "todo" && !t.assignee && <button onClick={() => task(t.id, "claim")}>Take</button>}
-        {!live && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-        {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
-        {t.status !== "done" && t.status !== "cancelled" && (
-          <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
-        )}
-        {(t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
-      </div>
+      <TaskActions t={t} showLog={showLog} showChat={showChat} onToggleLog={() => setShowLog((v) => !v)} onToggleChat={() => setShowChat((v) => !v)} />
     </div>
+  );
+}
+
+function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void }) {
+  const parent = t.parent_id ? parents.get(t.parent_id) : null;
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  const children = [...parents.values()].filter((c) => c.parent_id === t.id);
+  const col = COLUMNS.find((c) => c.status === t.status);
+  return (
+    <aside className="detail">
+      <div className="detail-head">
+        <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
+        <span className="detail-id">#{t.id}</span>
+        <button className="quiet close" onClick={onClose} title="Close (Esc)">✕</button>
+      </div>
+      <div className="detail-body">
+        <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
+        <h2>{t.title}</h2>
+        <div className="meta">
+          <Actor id={t.assignee} />
+          {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
+          {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
+        </div>
+        {t.description ? <p className="description">{t.description}</p> : <p className="description muted">No description</p>}
+        <Question t={t} />
+        {t.last_update && <div className="section"><h3>Last update</h3><div className="full">{t.last_update}</div></div>}
+        {t.artifacts.length > 0 && (
+          <div className="section"><h3>Artifacts</h3>
+            <div className="artifacts">
+              {t.artifacts.map((a) => <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
+            </div>
+          </div>
+        )}
+        {children.length > 0 && (
+          <div className="section"><h3>Subtasks</h3>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title}</li>)}</ul>
+          </div>
+        )}
+        <TaskActions t={t} />
+        {t.status !== "cancelled" && <div className="section"><h3>Chat</h3><TaskChat id={t.id} live={live} /></div>}
+        {s && <div className="section"><h3>Log</h3><Log id={s.id} live={live} /></div>}
+      </div>
+    </aside>
   );
 }
 
@@ -217,7 +279,15 @@ export function App() {
     return () => removeEventListener("hashchange", h);
   }, []);
   const setFilter = (id: string) => { setFilterState(id); localStorage.setItem("tt.project", id); };
-  const layout = useLayout();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = all?.find((t) => t.id === selectedId) ?? null;
+  const layout = useLayout({ detail: selected !== null });
+  useEffect(() => {
+    if (!selectedId) return;
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") setSelectedId(null); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [selectedId]);
 
   const onCreated = (p: Project) => {
     setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -275,9 +345,10 @@ export function App() {
         <span className="stat">{running} agent{running === 1 ? "" : "s"} running{byAgent.length > 1 && ` (${byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ")})`}</span>
         {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
         <span className={`dot ${connected ? "on" : "off"}`} title={connected ? "live" : "disconnected"} />
+        <button className={`quiet toggle ${layout.hidden.detail ? "" : "on"}`} onClick={() => layout.toggle("detail")} title="Toggle task details (⌘I)" aria-pressed={!layout.hidden.detail} disabled={!selected}>▯</button>
         <button className={`quiet toggle ${layout.hidden.chat ? "" : "on"}`} onClick={() => layout.toggle("chat")} title="Toggle chat (⌘J)" aria-pressed={!layout.hidden.chat}>▥</button>
       </header>
-      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--chat-w": `${layout.widths.chat}px` } as React.CSSProperties}>
+      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--chat-w": `${layout.widths.chat}px`, "--detail-w": `${layout.widths.detail}px` } as React.CSSProperties}>
       {!layout.hidden.sidebar && (
         <div className="pane sidebar-pane">
           <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
@@ -293,20 +364,26 @@ export function App() {
             <section key={col.status} className={`column ${col.status}`}>
               <h2>{col.title}<span className="count">{items.length}</span></h2>
               <div className="cards">
-                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} />)}
+                {items.map((t) => <Card key={t.id} task={t} parents={parents} project={t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => { setSelectedId(id); if (layout.hidden.detail) layout.toggle("detail"); }} />)}
               </div>
             </section>
           );
         })}
       </main>}
+      {selected && !layout.hidden.detail && (
+        <div className="pane detail-pane">
+          <Divider panel="detail" side="right" width={layout.widths.detail} onResize={layout.resize} onReset={layout.reset} />
+          <TaskDetail t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={() => setSelectedId(null)} />
+        </div>
+      )}
       {!layout.hidden.chat && (
         <div className="pane chat-pane">
           <Divider panel="chat" side="right" width={layout.widths.chat} onResize={layout.resize} onReset={layout.reset} />
           <Chat project={active?.name ?? null} />
         </div>
       )}
-      {layout.overlay && (!layout.hidden.sidebar || !layout.hidden.chat) && (
-        <div className="scrim" onClick={() => { if (!layout.hidden.sidebar) layout.toggle("sidebar"); if (!layout.hidden.chat) layout.toggle("chat"); }} />
+      {layout.overlay && (!layout.hidden.sidebar || !layout.hidden.chat || (selected && !layout.hidden.detail)) && (
+        <div className="scrim" onClick={() => { if (!layout.hidden.sidebar) layout.toggle("sidebar"); if (!layout.hidden.chat) layout.toggle("chat"); setSelectedId(null); }} />
       )}
       </div>
     </>
