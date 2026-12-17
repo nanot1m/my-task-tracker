@@ -382,6 +382,16 @@ function Question({ t }: { t: Task }) {
   );
 }
 
+function TaskTitle({ title }: { title: string }) {
+  const match = /^\[(P[012])\]\s*/.exec(title);
+  if (!match) return title;
+
+  return <>
+    <span className={`priority ${match[1]}`}><span className="sr-only">Priority </span>{match[1]}</span>{" "}
+    {title.slice(match[0].length)}
+  </>;
+}
+
 function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -401,7 +411,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       onDragEnd={() => setDragging(false)}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <button className="title" onClick={() => onSelect(t.id)} title="Open details">{t.title}</button>
+        <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
@@ -549,7 +559,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
       </div>
       <div className="detail-body">
         <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
-        <h2>{t.title}</h2>
+        <h2><TaskTitle title={t.title} /></h2>
         <div className="meta">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />

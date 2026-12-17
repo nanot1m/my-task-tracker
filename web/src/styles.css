@@ -213,6 +213,10 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .avatar { flex-shrink: 0; width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-size: var(--fs-sm); font-weight: var(--semibold); letter-spacing: 0; background: hsl(var(--hue) 55% 88%); color: hsl(var(--hue) 45% 30%); }
 :root[data-theme="dark"] .avatar { background: hsl(var(--hue) 35% 28%); color: hsl(var(--hue) 70% 85%); }
 .avatar.agent { background: var(--accent-soft); color: var(--accent); font-size: var(--fs-sm); }
+.priority { display: inline-block; padding: 1px 5px; border-radius: 4px; font: var(--semibold) var(--fs-sm)/1.3 var(--font-mono); vertical-align: middle; white-space: nowrap; }
+.priority.P0 { color: var(--danger); background: var(--danger-soft); }
+.priority.P1 { color: var(--warn); background: var(--warn-soft); }
+.priority.P2 { color: var(--accent); background: var(--accent-soft); }
 .title { font-weight: var(--semibold); line-height: 1.35; letter-spacing: -.005em; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); margin-top: var(--sp-2); }
 .badge.subtasks-badge { font-variant-numeric: tabular-nums; }
