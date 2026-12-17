@@ -1,0 +1,46 @@
+import type { ReactNode } from "react";
+
+export function EmptyState({ icon, title, hint, action, compact }: { icon?: string; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
+  return (
+    <div className={`empty-state ${compact ? "compact" : ""}`} role="status">
+      {icon && <div className="empty-icon" aria-hidden>{icon}</div>}
+      <div className="empty-title">{title}</div>
+      {hint && <div className="empty-hint">{hint}</div>}
+      {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
+}
+
+export function Skeleton({ w, h, className = "" }: { w?: string | number; h?: string | number; className?: string }) {
+  return <span className={`skeleton ${className}`} style={{ width: w, height: h }} aria-hidden />;
+}
+
+export function SkeletonLines({ n = 3 }: { n?: number }) {
+  return (
+    <div className="skeleton-lines" aria-busy aria-label="Loading">
+      {Array.from({ length: n }, (_, i) => <Skeleton key={i} w={`${[92, 70, 82, 55][i % 4]}%`} h={12} />)}
+    </div>
+  );
+}
+
+export function SkeletonCard() {
+  return (
+    <div className="card skeleton-card" aria-hidden>
+      <Skeleton w="40%" h={10} />
+      <Skeleton w="85%" h={14} />
+      <Skeleton w="60%" h={14} />
+      <div className="row"><Skeleton w={64} h={18} className="pill" /><Skeleton w={48} h={18} className="pill" /></div>
+    </div>
+  );
+}
+
+export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactNode; onRetry?: () => void; onDismiss?: () => void }) {
+  return (
+    <div className="error-banner" role="alert">
+      <span className="error-icon" aria-hidden>!</span>
+      <span className="error-text">{children}</span>
+      {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
+      {onDismiss && <button type="button" className="quiet" onClick={onDismiss} aria-label="Dismiss">✕</button>}
+    </div>
+  );
+}

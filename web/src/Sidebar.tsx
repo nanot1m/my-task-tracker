@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ErrorBanner, Skeleton } from "./ui";
 
 export interface Project { id: string; name: string; path: string; auto_merge: boolean; codex_model: string | null }
 
@@ -23,8 +24,13 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-    const r = await fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, path }) });
-    const body = await r.json();
+    let r: Response;
+    try {
+      r = await fetch("/api/projects", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, path }) });
+    } catch (e) {
+      return setError(e instanceof Error ? e.message : String(e));
+    }
+    const body = await r.json().catch(() => ({ error: r.statusText }));
     if (!r.ok) return setError(body.error);
     onCreated(body);
     setName(""); setPath(""); setAdding(false);
@@ -39,6 +45,7 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
         <span className="name">All projects</span>
         <Badge c={total} />
       </button>
+      {!loaded && Array.from({ length: 3 }, (_, i) => <div key={i} className="proj" aria-hidden><Skeleton w={`${[60, 45, 70][i]}%`} h={12} /><Skeleton w="80%" h={10} className="sub" /></div>)}
       {projects.map((p) => (
         <button key={p.id} className={`proj ${active === p.id ? "on" : ""}`} onClick={() => onSelect(p.id)} title={p.path}>
           <span className="name">{p.name}</span>
@@ -50,7 +57,7 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
         <form className="add-proj" onSubmit={submit}>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
           <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/absolute/path/to/repo" />
-          {error && <div className="err">{error}</div>}
+          {error && <ErrorBanner onDismiss={() => setError("")}>{error}</ErrorBanner>}
           <div className="row">
             <button className="primary" type="submit" disabled={!name.trim() || !path.trim()}>Create</button>
             {projects.length > 0 && <button type="button" className="quiet" onClick={() => { setAdding(false); setError(""); }}>Cancel</button>}
