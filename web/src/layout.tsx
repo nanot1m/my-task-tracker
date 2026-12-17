@@ -16,7 +16,7 @@ const KEY = "tt.layout";
 const BOARD_MIN = 320;
 const LIMITS = {
   sidebar: { min: 160, max: 480, def: 200 },
-  right: { min: 320, max: 800, def: 420 },
+  right: { min: 320, max: 800, def: 480 },
 };
 const isOverlay = (width: number) => width < BOARD_MIN + LIMITS.sidebar.min + LIMITS.right.min;
 const clamp = (p: Panel, w: number) => Math.round(Math.min(LIMITS[p].max, Math.max(LIMITS[p].min, w)));

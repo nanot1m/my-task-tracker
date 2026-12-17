@@ -70,7 +70,7 @@ function RunState({ session }: { session: NonNullable<Task["session"]> }) {
   </span>;
 }
 
-const isPR = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+\b/i.test(url);
+const prNumber = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\b/i.exec(url)?.[1];
 
 const PR_STATE: Record<PrStatus["state"], [string, string]> = { open: ["review", "Open"], draft: ["", "Draft"], merged: ["ok", "Merged"], closed: ["danger", "Closed"] };
 const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks", pending: "checks running", passing: "checks passing", failing: "checks failing" };
@@ -277,7 +277,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
-  const pr = [...t.artifacts].reverse().find((a) => isPR(a.url));
+  const pr = [...t.artifacts].reverse().find((a) => prNumber(a.url));
   const [merging, setMerging] = useState(false);
   const merge = async () => {
     if (!pr || !confirm(`Squash-merge ${pr.url.replace(/^https:\/\/github\.com\//, "")} and delete its branch?`)) return;
@@ -389,7 +389,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const prChip = [...t.artifacts].reverse().find((a) => isPR(a.url));
+  const prChip = [...t.artifacts].reverse().find((a) => prNumber(a.url));
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
   const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
@@ -418,7 +418,7 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
-            #{prChip.url.match(/\/pull\/(\d+)/i)?.[1]} <ArrowUpRight />
+            #{prNumber(prChip.url)} <ArrowUpRight />
           </a>
           <PrStatusChip pr={prChip.pr} url={prChip.url} />
           {conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
@@ -429,8 +429,8 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
       <div className="card-foot">
         {t.status === "todo" && <TaskActions t={t} card />}
         <div className="artifacts">
-          {chips.map((a) => isPR(a.url)
-            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>{a.label ?? a.url.replace(/^https:\/\/github\.com\//, "")}</span></a>
+          {chips.map((a) => prNumber(a.url)
+            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>#{prNumber(a.url)}</span></a>
             : <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
         </div>
         <span className="time" title={new Date(t.updated_at).toLocaleString()}>{ago(t.updated_at)}</span>
@@ -456,7 +456,15 @@ function FollowUp({ id, live }: { id: string; live: boolean }) {
   };
   return (
       <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input aria-label="Task follow-up" value={text} onChange={(e) => setText(e.target.value)} placeholder={live ? "Message is delivered when this run ends" : "Tell the agent what to do next…"} disabled={sending} />
+        <textarea aria-label="Task follow-up" rows={2} value={text} disabled={sending}
+          placeholder={live ? "Send after this run…" : "Tell the agent what to do next…"}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              send();
+            }
+          }} />
         <button className="primary" type="submit" disabled={sending || !text.trim()}>Send</button>
       </form>
   );
@@ -530,7 +538,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
     refresh();
     return () => { stop = true; clearTimeout(timer); };
   }, [tab, t.id, live]);
-  const pr = [...t.artifacts].reverse().find(a => isPR(a.url));
+  const pr = [...t.artifacts].reverse().find(a => prNumber(a.url));
   const branch = changes?.branch ?? "task/" + t.id;
   const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
   return (
@@ -558,11 +566,11 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         <div className="artifacts">
           {(s || pr || changes || t.artifacts.some(a => a.url === branch)) &&
             (branchUrl ? <a href={branchUrl} target="_blank" rel="noreferrer">{branch} <ArrowUpRight /></a>
-              : <button onClick={() => select("Changes")}>{branch} · View changes</button>)}
+              : <code>{branch}</code>)}
           {t.artifacts.filter(a => a.url !== branch).map(a => /^https?:\/\//i.test(a.url)
-            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""}>
-                {isPR(a.url) && <GitPullRequest />}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>
-                {isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<ArrowUpRight />
+            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" title={a.url} className={prNumber(a.url) ? "pr-link" : ""}>
+                {prNumber(a.url) && <GitPullRequest />}<span className="name">{prNumber(a.url) ? `#${prNumber(a.url)}` : a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>
+                {prNumber(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<ArrowUpRight />
               </a>
             : <code key={a.url}>{a.label ?? a.url}</code>)}
         </div>
