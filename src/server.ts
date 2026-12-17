@@ -67,8 +67,9 @@ const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<s
 };
 
 const agentClients = new Set<ServerResponse>();
+const board = () => { const waiting = new Set(sessions.waiting()); return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id) })); };
 const broadcast = () => {
-  const payload = `data: ${JSON.stringify(store.board())}\n\n`;
+  const payload = `data: ${JSON.stringify(board())}\n\n`;
   for (const c of clients) c.write(payload);
   if (agentClients.size) {
     const graph = `data: ${JSON.stringify(store.agentGraph())}\n\n`;
@@ -88,12 +89,13 @@ setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_P
 setTimeout(() => checkReviews(store, broadcast), 3000).unref();
 
 setInterval(() => {
+  sessions.schedule();
   const v = store.dataVersion();
   if (v !== lastVersion) { lastVersion = v; broadcast(); }
 }, 500).unref();
 
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
-  if (req.method === "GET" && path === "/api/board") return json(res, 200, store.board());
+  if (req.method === "GET" && path === "/api/board") return json(res, 200, board());
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
     const body = await readBody(req);
@@ -117,7 +119,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     if (req.method === "PUT") return json(res, 200, store.putCanvas(project.id, await readBody(req, 30 << 20)));
     return json(res, 405, { error: "method not allowed" });
   }
-  if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(store.board())}\n\n`);
+  if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(board())}\n\n`);
   if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
   if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
   if (path === "/api/chat/stream" && req.method === "GET") return sse(req, res, chatClients, ": ok\n\n");
@@ -213,7 +215,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
-      if (req.method === "POST") broadcast();
+      if (req.method === "POST") { sessions.schedule(); broadcast(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(res, path);
   } catch (e) {

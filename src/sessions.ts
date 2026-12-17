@@ -138,6 +138,51 @@ export class SessionManager {
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
   }
 
+  private hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
+    if (active.length >= this.cfg.maxSessions) return false;
+    const root = this.store.rootOf(taskId);
+    return active.filter((s) => this.store.rootOf(s.task_id) === root).length < this.cfg.maxPerGoal;
+  }
+
+  private tried = new Map<string, number>();
+
+  // Each move into in_progress (identified by its status event) launches at most once, so a session that exits without claiming does not loop.
+  private statusKey(t: Task) {
+    return this.store.events(t.id).findLast((e) => e.kind === "status")?.id ?? 0;
+  }
+
+  private isTried(t: Task) {
+    const key = this.statusKey(t);
+    if (this.tried.get(t.id) === key) return true;
+    this.tried.set(t.id, key);
+    return false;
+  }
+
+  // Unassigned in_progress tasks form the launch queue; leaving that state (claim, drag back to Todo) drops a task from it.
+  schedule(): Session[] {
+    const queue = this.store.list({ status: "in_progress" }).filter((t) => !t.assignee);
+    const queued = new Set(queue.map((t) => t.id));
+    for (const id of this.tried.keys()) if (!queued.has(id)) this.tried.delete(id);
+    const launched: Session[] = [];
+    let active = this.store.activeSessions();
+    for (const t of queue) {
+      if (active.some((s) => s.task_id === t.id) || !this.hasSlot(t.id, active) || this.isTried(t)) continue;
+      try {
+        launched.push(this.launch(t.id));
+        active = this.store.activeSessions();
+      } catch (e) {
+        this.store.update("system", t.id, `could not start agent: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    if (launched.length) this.onChange();
+    return launched;
+  }
+
+  waiting(): string[] {
+    const active = new Set(this.store.activeSessions().map((s) => s.task_id));
+    return this.store.list({ status: "in_progress" }).filter((t) => !t.assignee && !active.has(t.id) && this.tried.get(t.id) !== this.statusKey(t)).map((t) => t.id);
+  }
+
   private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {
     const project: Project | null = task.project_id ? this.store.getProject(task.project_id) : null;
     const rawRepo = project?.path ?? this.cfg.fallbackCwd;

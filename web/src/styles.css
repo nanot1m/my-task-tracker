@@ -147,6 +147,9 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .session { padding: 2px 8px; border-radius: 999px; font-size: 11.5px; background: var(--surface-2); color: var(--muted); }
 .session.running { background: var(--ok-soft); color: var(--ok); animation: pulse 1.6s infinite; }
 .session.paused { background: var(--warn-soft); color: var(--warn); }
+.session.waiting { background: var(--accent-soft); color: var(--accent); }
+.card[draggable] { cursor: grab; }
+.column.drop { border-color: var(--accent); background: var(--accent-soft); }
 @keyframes pulse { 50% { opacity: .45; } }
 .time { margin-left: auto; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .update { margin-top: 8px; font-size: 13px; color: var(--muted); line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
