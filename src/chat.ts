@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StoreError } from "./store.js";
+import { StoreError, type ChatSession, type Project } from "./store.js";
 import { mcpCommand } from "./config.js";
 
 export interface ChatConfig {
@@ -12,6 +12,15 @@ export interface ChatConfig {
   serverUrl: string;
   claudeBin: string;
   actor: string;
+}
+
+export interface ChatStore {
+  getProject(id: string): Project;
+  projects(): Project[];
+  chatSession(projectId: string): ChatSession | null;
+  setChatSession(projectId: string, session: ChatSession): void;
+  appendChatEvent(projectId: string, sessionId: string, event: unknown): void;
+  chatHistory(projectId: string, sessionId: string): unknown[];
 }
 
 export interface Attachment { name: string; type: string; data: string }
@@ -30,7 +39,7 @@ export type ChatEvent =
   | { type: "error"; text: string };
 
 export interface QueuedMessage { id: string; text: string; files?: string[] }
-type Turn = QueuedMessage & { project?: string; blocks: Record<string, unknown>[] };
+type Turn = QueuedMessage & { blocks: Record<string, unknown>[] };
 
 const SYSTEM = `You are the planning assistant for a small team's task board. Humans and Claude Code agents both work tasks there.
 
@@ -41,6 +50,57 @@ When the user asks about status, use list_tasks or task_tree and answer in a few
 When the user answers a blocked task's question, call set_status with status in_progress and the answer as the message.
 Reply in plain short sentences. No markdown headers. Mention task ids so the user can find cards.`;
 
+export class ChatHub {
+  private chats = new Map<string, ChatManager>();
+  private listeners = new Set<(projectId: string, e: ChatEvent) => void>();
+
+  constructor(private cfg: ChatConfig, private store: ChatStore) {
+    mkdirSync(cfg.dir, { recursive: true });
+  }
+
+  for(projectId: string): ChatManager {
+    let chat = this.chats.get(projectId);
+    if (!chat) {
+      this.store.getProject(projectId);
+      chat = new ChatManager(this.cfg, this.store, projectId);
+      chat.subscribe((e) => { for (const l of this.listeners) l(projectId, e); });
+      this.chats.set(projectId, chat);
+    }
+    return chat;
+  }
+
+  subscribe(fn: (projectId: string, e: ChatEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  // Pre-per-project history lived in <dir>/current.json + <sessionId>.jsonl; imported once, into the project its tool calls named most.
+  migrateLegacy(): { projectId: string; events: number } | null {
+    const metaPath = join(this.cfg.dir, "current.json");
+    if (!existsSync(metaPath)) return null;
+    const projects = [...this.store.projects()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    if (projects.length === 0) return null;
+    let meta: { sessionId: string; started: boolean };
+    try { meta = JSON.parse(readFileSync(metaPath, "utf8")); } catch { return null; }
+    const historyPath = join(this.cfg.dir, `${meta.sessionId}.jsonl`);
+    const events = existsSync(historyPath) ? readFileSync(historyPath, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ChatEvent) : [];
+    const counts = new Map<string, number>();
+    for (const e of events) {
+      if (e.type !== "tool") continue;
+      const ref = (e.input as { project?: unknown } | null)?.project;
+      const p = typeof ref === "string" ? projects.find((x) => x.id === ref || x.name === ref) : undefined;
+      if (p) counts.set(p.id, (counts.get(p.id) ?? 0) + 1);
+    }
+    const target = projects.reduce((best, p) => ((counts.get(p.id) ?? 0) > (counts.get(best.id) ?? 0) ? p : best), projects[0]!);
+    if (!this.store.chatSession(target.id)) {
+      this.store.setChatSession(target.id, { session_id: meta.sessionId, started: meta.started });
+      for (const e of events) this.store.appendChatEvent(target.id, meta.sessionId, e);
+    }
+    renameSync(metaPath, `${metaPath}.migrated`);
+    return { projectId: target.id, events: events.length };
+  }
+}
+
 export class ChatManager {
   private listeners = new Set<(e: ChatEvent) => void>();
   private busy = false;
@@ -48,17 +108,14 @@ export class ChatManager {
   private sessionId: string;
   private started: boolean;
 
-  constructor(private cfg: ChatConfig) {
-    mkdirSync(cfg.dir, { recursive: true });
-    const meta = this.readMeta();
-    this.sessionId = meta.sessionId;
+  constructor(private cfg: ChatConfig, private store: ChatStore, private projectId: string) {
+    const meta = store.chatSession(projectId) ?? { session_id: randomUUID(), started: false };
+    this.sessionId = meta.session_id;
     this.started = meta.started;
   }
 
   history(): ChatEvent[] {
-    const p = this.historyPath();
-    if (!existsSync(p)) return [];
-    return readFileSync(p, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as ChatEvent);
+    return this.store.chatHistory(this.projectId, this.sessionId) as ChatEvent[];
   }
 
   subscribe(fn: (e: ChatEvent) => void) {
@@ -71,7 +128,6 @@ export class ChatManager {
     this.sessionId = randomUUID();
     this.started = false;
     this.writeMeta();
-    writeFileSync(this.historyPath(), "");
   }
 
   queued(): QueuedMessage[] {
@@ -85,7 +141,7 @@ export class ChatManager {
     this.emit({ type: "unqueued", id });
   }
 
-  send(message: string, project?: string, files: Attachment[] = []): { queued: boolean; id?: string } {
+  send(message: string, files: Attachment[] = []): { queued: boolean; id?: string } {
     const text = message.trim();
     if (!text && files.length === 0) throw new StoreError("message is required");
     const total = files.reduce((n, f) => n + f.data.length, 0);
@@ -101,9 +157,9 @@ export class ChatManager {
       else if (isText(f)) blocks.push({ type: "text", text: `Attached file ${name}:\n\n${Buffer.from(f.data, "base64").toString("utf8").slice(0, 200_000)}` });
       else blocks.push({ type: "text", text: `(The user attached ${name} of type ${f.type || "unknown"}; its contents cannot be shown here.)` });
     }
-    const lead = project ? `(The user has project "${project}" selected on the board. Use it for new root tasks and status questions unless they say otherwise.)\n\n` : "";
+    const lead = `(This chat belongs to project "${this.store.getProject(this.projectId).name}". Use it for new root tasks and status questions unless the user says otherwise.)\n\n`;
     blocks.push({ type: "text", text: lead + (text || "See the attached files.") });
-    const turn: Turn = { id: randomUUID(), text, files: saved.length ? saved : undefined, project, blocks };
+    const turn: Turn = { id: randomUUID(), text, files: saved.length ? saved : undefined, blocks };
     if (this.busy) {
       this.queue.push(turn);
       this.emit({ type: "queued", id: turn.id, text, files: turn.files });
@@ -174,15 +230,10 @@ export class ChatManager {
   }
 
   private emit(e: ChatEvent) {
-    if (e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") appendFileSync(this.historyPath(), JSON.stringify(e) + "\n");
+    if (e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") this.store.appendChatEvent(this.projectId, this.sessionId, e);
     for (const l of this.listeners) l(e);
   }
 
   private uploadDir() { const d = join(this.cfg.dir, "uploads"); mkdirSync(d, { recursive: true }); return d; }
-  private historyPath() { return join(this.cfg.dir, `${this.sessionId}.jsonl`); }
-  private metaPath() { return join(this.cfg.dir, "current.json"); }
-  private readMeta(): { sessionId: string; started: boolean } {
-    try { return JSON.parse(readFileSync(this.metaPath(), "utf8")); } catch { return { sessionId: randomUUID(), started: false }; }
-  }
-  private writeMeta() { writeFileSync(this.metaPath(), JSON.stringify({ sessionId: this.sessionId, started: this.started })); }
+  private writeMeta() { this.store.setChatSession(this.projectId, { session_id: this.sessionId, started: this.started }); }
 }

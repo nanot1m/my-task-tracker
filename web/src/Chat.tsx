@@ -30,7 +30,7 @@ const readFile = (f: File) => new Promise<Pending>((res, rej) => {
   r.readAsDataURL(f);
 });
 
-export function Chat({ project }: { project: string | null }) {
+export function Chat({ project }: { project: { id: string; name: string } | null }) {
   const [events, setEvents] = useState<ChatEvent[]>([]);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<Pending[]>([]);
@@ -46,10 +46,16 @@ export function Chat({ project }: { project: string | null }) {
     setFiles((f) => [...f, ...read]);
   };
 
+  const base = project ? `/api/projects/${project.id}/chat` : null;
+
   useEffect(() => {
-    fetch("/api/chat").then((r) => r.json()).then(setEvents);
-    fetch("/api/chat/queue").then((r) => r.json()).then((q: Queued[]) => { setQueue(q); if (q.length) setBusy(true); });
-    const es = new EventSource("/api/chat/stream");
+    setEvents([]);
+    setQueue([]);
+    setBusy(false);
+    if (!base) return;
+    fetch(base).then((r) => r.json()).then(setEvents);
+    fetch(`${base}/queue`).then((r) => r.json()).then((q: Queued[]) => { setQueue(q); if (q.length) setBusy(true); });
+    const es = new EventSource(`${base}/stream`);
     es.onmessage = (m) => {
       const e = JSON.parse(m.data) as ChatEvent;
       if (e.type === "done") setBusy(false);
@@ -61,36 +67,37 @@ export function Chat({ project }: { project: string | null }) {
       }
     };
     return () => es.close();
-  }, []);
+  }, [base]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [events, busy, queue]);
 
   const send = async () => {
     const text = input.trim();
-    if (!text && files.length === 0) return;
+    if (!base || (!text && files.length === 0)) return;
     setInput("");
     const payload = files.map(({ name, type, data }) => ({ name, type, data }));
     setFiles([]);
-    const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, project, files: payload }) });
+    const r = await fetch(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: text, files: payload }) });
     if (!r.ok) { const err = (await r.json()) as { error: string }; setEvents((p) => [...p, { type: "error", text: err.error }]); }
   };
 
-  const unqueue = (id: string) => fetch(`/api/chat/queue/${id}`, { method: "DELETE" });
+  const unqueue = (id: string) => fetch(`${base}/queue/${id}`, { method: "DELETE" });
 
   const reset = async () => {
-    if (busy || !confirm("Start a new chat? The board is unaffected.")) return;
-    await fetch("/api/chat/reset", { method: "POST" });
+    if (!base || busy || !confirm(`Start a new chat for ${project!.name}? The board is unaffected.`)) return;
+    await fetch(`${base}/reset`, { method: "POST" });
     setEvents([]);
   };
 
   return (
     <aside className="chat">
       <div className="chat-head">
-        <span>Chat{project && <span className="scope"> · {project}</span>}</span>
-        <button className="quiet" onClick={reset}>New chat</button>
+        <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
+        <button className="quiet" onClick={reset} disabled={!project}>New chat</button>
       </div>
       <div className="chat-log">
-        {events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
+        {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
+        {project && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {events.map((e, i) =>
           e.type === "user" ? (
             <div key={i} className="msg user">
@@ -139,10 +146,11 @@ export function Chat({ project }: { project: string | null }) {
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
             onPaste={(e) => { const fs = [...e.clipboardData.files]; if (fs.length) { e.preventDefault(); addFiles(fs); } }}
-            placeholder={busy ? "Working… messages you send now are queued" : project ? `What should happen in ${project}?` : "Tell me what you want done"}
+            placeholder={!project ? "Select a project first" : busy ? "Working… messages you send now are queued" : `What should happen in ${project.name}?`}
+            disabled={!project}
             rows={2}
           />
-          <button className="primary" type="submit" disabled={!input.trim() && files.length === 0}>{busy ? "Queue" : "Send"}</button>
+          <button className="primary" type="submit" disabled={!project || (!input.trim() && files.length === 0)}>{busy ? "Queue" : "Send"}</button>
         </div>
       </form>
     </aside>

@@ -550,7 +550,7 @@ export function App() {
       {!layout.hidden.chat && (
         <div className="pane chat-pane">
           <Divider panel="chat" side="right" width={layout.widths.chat} onResize={layout.resize} onReset={layout.reset} />
-          <Chat project={active?.name ?? null} />
+          <Chat project={active ?? (projects.length === 1 ? projects[0]! : null)} />
         </div>
       )}
       {layout.overlay && (!layout.hidden.sidebar || !layout.hidden.chat || (selected && !layout.hidden.detail)) && (
