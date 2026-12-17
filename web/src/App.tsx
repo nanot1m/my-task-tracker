@@ -1,3 +1,4 @@
+import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, Play, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -60,7 +61,7 @@ function MergeChip({ merge }: { merge: Task["merge"] }) {
     : WAITING_REASON.test(merge.reason ?? "") ? ["review", `${prefix}waiting for checks`]
     : ["warn", `${prefix}skipped – ${merge.reason}`];
   const tip = `${text}${merge.reason && !text.includes(merge.reason) ? ` (${merge.reason})` : ""}\n${merge.url}`;
-  return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}>⎇ {text}</a>;
+  return <a className={`badge merge-chip ${cls}`} href={merge.url} target="_blank" rel="noreferrer" title={tip}><GitPullRequest /> {text}</a>;
 }
 const isPR = (url: string) => /github\.com\/[^/]+\/[^/]+\/pull\/\d+/.test(url);
 
@@ -69,7 +70,7 @@ const CHECKS: Record<PrStatus["checks"]["state"], string> = { none: "no checks",
 const REVIEW: Record<PrStatus["review"], string> = { none: "no review", approved: "approved", changes_requested: "changes requested", review_required: "review required" };
 const MERGEABLE: Record<PrStatus["mergeability"], string> = { unknown: "mergeability unknown", clean: "no conflicts", conflicts: "merge conflicts", blocked: "blocked by branch protection" };
 function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
-  if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}>⎇ …</span>;
+  if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}><GitPullRequest /> …</span>;
   const [cls, label] = PR_STATE[pr.state];
   const open = pr.state === "open" || pr.state === "draft";
   const c = pr.checks;
@@ -80,13 +81,13 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
     : c.state === "pending" || pr.mergeability === "unknown" ? "review"
     : pr.mergeability === "blocked" || pr.review === "review_required" ? "warn"
     : c.state !== "none" || pr.review === "approved" ? "ok" : cls;
-  const icons = open ? [
-    c.state === "failing" ? `✕${c.failed}` : c.state === "pending" ? "◌" : c.state === "passing" ? "✓" : null,
-    pr.review === "approved" ? "👍" : pr.review === "changes_requested" ? "✎" : pr.review === "review_required" ? "👁" : null,
-    pr.mergeability === "conflicts" ? "⚠" : pr.mergeability === "blocked" ? "⛔" : null,
-  ].filter(Boolean).join(" ") : "";
+  const icons = open && (<>
+    {c.state === "failing" ? <><X aria-label="Failed" />{c.failed}</> : c.state === "pending" ? <Clock /> : c.state === "passing" ? <Check /> : null}
+    {pr.review === "approved" ? <ThumbsUp /> : pr.review === "changes_requested" ? <Pencil /> : pr.review === "review_required" ? <Eye /> : null}
+    {pr.mergeability === "conflicts" ? <TriangleAlert /> : pr.mergeability === "blocked" ? <Ban /> : null}
+  </>);
   const tip = [label, ...parts, pr.error ? `last refresh failed: ${pr.error}` : null, `updated ${ago(pr.fetched_at)}`, url].filter(Boolean).join("\n");
-  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} title={tip}>⎇ {label}{icons ? ` ${icons}` : ""}</span>;
+  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip}><GitPullRequest /> {label}{icons}</span>;
 }
 
 const DROPPABLE: Status[] = ["todo", "in_progress", "in_review", "done"];
@@ -119,19 +120,19 @@ const ago = (iso: string) => {
   return `${Math.floor(s / 86400)}d ago`;
 };
 
-const actorName = (id: string) => { const [kind, name] = id.split(":", 2); return kind === "agent" ? `🤖 ${name ?? id}` : name ?? id; };
+const actorName = (id: string) => { const [kind, name] = id.split(":", 2); return kind === "agent" ? `Agent ${name ?? id}` : name ?? id; };
 
 function Actor({ id }: { id: string | null }) {
   if (!id) return <span className="actor unassigned">unassigned</span>;
   const [kind, name] = id.split(":", 2);
-  return <span className={`actor ${kind}`}>{kind === "agent" ? "🤖" : "👤"} {name ?? id}</span>;
+  return <span className={`actor ${kind}`}>{kind === "agent" ? <Bot /> : <User />} {name ?? id}</span>;
 }
 
 function Avatar({ id }: { id: string | null }) {
   if (!id) return <span className="avatar unassigned" title="Unassigned">?</span>;
   const [kind, name = id] = id.split(":", 2);
   const hue = [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
-  return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? "🤖" : name.slice(0, 2).toUpperCase()}</span>;
+  return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? <Bot /> : name.slice(0, 2).toUpperCase()}</span>;
 }
 
 function Log({ id, live }: { id: string; live: boolean }) {
@@ -184,10 +185,11 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
     <div className="task-chat">
       <div className="task-chat-log">
         {items === null ? <SkeletonLines n={3} />
-          : items.length === 0 ? <EmptyState compact icon="💬" title="No activity yet" hint="A message here starts an agent on this task." />
+          : items.length === 0 ? <EmptyState compact icon={<MessageCircle />} title="No activity yet" hint="A message here starts an agent on this task." />
           : items.map((it, i) => it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
+                {it.role === "tool" && <Wrench />}
                 {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
                 {it.text}
               </div>)}
@@ -220,7 +222,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
         }
       }}>
       <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
-        onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}>•••</button>
+        onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
         <div className="card-options" onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
@@ -265,7 +267,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {live && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && t.status !== "done" && t.status !== "cancelled" && (
           <span className="launch">
-            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : `▶ Run ${AGENT_NAMES[agent]}`}</button>
+            <button className="primary" disabled={launching} onClick={launch}>{launching ? "Starting…" : <><Play /> Run {AGENT_NAMES[agent]}</>}</button>
             <select value={agent} onChange={(e) => pickAgent(e.target.value as Agent)} title="Agent">
               {(Object.keys(AGENT_NAMES) as Agent[]).map((a) => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
             </select>
@@ -306,7 +308,7 @@ function PollView({ poll: initial }: { poll: Poll }) {
   };
   return (
     <div className={`poll ${poll.status}`}>
-      <div className="q">📊 {poll.question}{poll.multi && open && <span className="hint-inline"> · choose any</span>}</div>
+      <div className="q"><ChartColumn /> {poll.question}{poll.multi && open && <span className="hint-inline"> · choose any</span>}</div>
       {poll.options.map((o, i) => (
         <button
           key={i} type="button" disabled={!open}
@@ -332,7 +334,7 @@ function Question({ t }: { t: Task }) {
   if (!t.question) return null;
   return (
     <form className="question" onSubmit={(e) => { e.preventDefault(); if (answer.trim()) { task(t.id, "answer", { message: answer.trim() }); setAnswer(""); } }}>
-      <div className="q">❓ {t.question}</div>
+      <div className="q"><CircleHelp /> {t.question}</div>
       <input value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Answer…" />
     </form>
   );
@@ -365,15 +367,15 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && (live || s.exit_code !== 0) && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
-          {needsAnswer && <span className="badge warn">❓ needs answer</span>}
-          {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}>☑ {subDone}/{subtasks.length}</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
+          {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
+          {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}><ListChecks /> {subDone}/{subtasks.length}</span>}
           {pr && <MergeChip merge={t.merge} />}
         </div>
       )}
       {prChip && (
         <a className="pr" href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
-          <span className="pr-icon">⎇</span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext">↗</span>
+          <span className="pr-icon"><GitPullRequest /></span> {prChip.label ?? prChip.url.replace(/^https:\/\/github\.com\//, "")} <span className="ext"><ArrowUpRight /></span>
         </a>
       )}
       {prChip && <div className="badges pr-badges"><PrStatusChip pr={prChip.pr} url={prChip.url} /></div>}
@@ -406,7 +408,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
       <div className="detail-head">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
         <span className="detail-id">#{t.id}</span>
-        <button className="quiet close" onClick={onClose} title="Close (Esc)">✕</button>
+        <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
       <div className="detail-body">
         <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
@@ -415,7 +417,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           <Actor id={t.assignee} />
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up">⏳ waiting for slot</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           <MergeChip merge={t.merge} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
@@ -427,7 +429,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
             <div className="artifacts">
               {t.artifacts.map((a) => (
                 <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={isPR(a.url) ? "pr-link" : ""} title={a.url}>
-                  {isPR(a.url) && <span>⎇</span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>{isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<span className="ext">↗</span>
+                  {isPR(a.url) && <span><GitPullRequest /></span>}<span className="name">{a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>{isPR(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<span className="ext"><ArrowUpRight /></span>
                 </a>
               ))}
             </div>
@@ -435,7 +437,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         )}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title}</li>)}</ul>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{c.status.replace("_", " ")}</small></li>)}</ul>
           </div>
         )}
         <TaskActions t={t} />
@@ -485,7 +487,7 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
     <button className="primary" onClick={() => {
       dialog.current?.showModal();
       title.current?.focus();
-    }}>+ New task</button>
+    }}><Plus /> New task</button>
     <dialog className="composer" ref={dialog} aria-labelledby="composer-heading"
       onCancel={e => { if (saving) e.preventDefault(); }}
       onClose={() => { if (title.current) title.current.value = ""; const description = dialog.current?.querySelector("textarea"); if (description) description.value = ""; setError(null); }}>
@@ -660,14 +662,14 @@ export function App() {
   return (
     <>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
-        left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}>▤</button>}
+        left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
           <span className="stat" title={byAgent.map(([a, n]) => `${n} ${AGENT_NAMES[a]}`).join(", ") || undefined}>
             <span className={`dot-inline ${running > 0 ? "on" : ""}`} aria-hidden />{running} agent{running === 1 ? "" : "s"} running
           </span>
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
-          <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}>▯</button>
-          <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}>▥</button>
+          <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
+          <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
         </>}
       />
       {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
@@ -686,7 +688,7 @@ export function App() {
             models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
         </div>
         {tasks.length === 0 ? (
-          <EmptyState icon="▦" title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
+          <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
         ) : <div className="board">
         {COLUMNS.map((col) => {

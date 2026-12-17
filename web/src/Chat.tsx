@@ -1,3 +1,4 @@
+import { Paperclip, Wrench, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 type ChatEvent =
@@ -102,11 +103,11 @@ export function Chat({ project }: { project: { id: string; name: string } | null
           e.type === "user" ? (
             <div key={e.id ?? i} className="msg user">
               {e.text}
-              {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
+              {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
             </div>
           )
           : e.type === "text" ? <div key={i} className="msg bot">{e.text}</div>
-          : e.type === "tool" ? <div key={i} className="msg tool" title={toolLabel(e)}>{toolLabel(e)}</div>
+          : e.type === "tool" ? <div key={i} className="msg tool" title={toolLabel(e)}><Wrench />{toolLabel(e)}</div>
           : e.type === "error" ? <div key={i} className="msg error">{e.text}</div>
           : null,
         )}
@@ -114,11 +115,11 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         {queue.map((q) => (
           <div key={q.id} className="msg user queued">
             {q.text}
-            {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file">📎 {f}</span>)}</div>}
+            {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
             <span className="queue-meta">
               <i className="clock" aria-hidden />
               Queued
-              <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue" onClick={() => unqueue(q.id)}>×</button>
+              <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue" onClick={() => unqueue(q.id)}><X /></button>
             </span>
           </div>
         ))}
@@ -135,14 +136,14 @@ export function Chat({ project }: { project: { id: string; name: string } | null
           <div className="pending">
             {files.map((f, i) => (
               <span key={i} className="file">
-                {f.preview ? <img src={f.preview} alt="" /> : "📎"} {f.name}
-                <button type="button" className="x" onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))}>×</button>
+                {f.preview ? <img src={f.preview} alt="" /> : <Paperclip />} {f.name}
+                <button type="button" className="x" aria-label="Remove attachment" onClick={() => setFiles((fs) => fs.filter((_, j) => j !== i))}><X /></button>
               </span>
             ))}
           </div>
         )}
         <div className="row">
-          <button type="button" className="quiet attach" title="Attach files" onClick={() => picker.current?.click()}>📎</button>
+          <button type="button" className="quiet attach" title="Attach files" onClick={() => picker.current?.click()}><Paperclip /></button>
           <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
           <textarea
             value={input}

@@ -1,3 +1,4 @@
+import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { TopBar } from "./shell";
 import type { Project } from "./Sidebar";
@@ -119,7 +120,7 @@ export function Agents() {
         right={<span className="stat">{stat}</span>} />
       {!connected && graph && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       {!graph || !lay ? <main className="graph" aria-busy><div className="graph-skeleton"><SkeletonLines n={4} /></div></main>
-        : !graph.nodes.length ? <main className="graph"><EmptyState icon="🤖" title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
+        : !graph.nodes.length ? <main className="graph"><EmptyState icon={<Bot />} title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
         : (
         <main className="graph">
           <svg width={lay.width} height={lay.height}>
@@ -147,7 +148,7 @@ export function Agents() {
                   <title>{`agent:${n.id} (${AGENT_NAMES[n.agent]})\n${title(n.task_id)}\n${label(n)}\nstarted ${n.started_at}${n.ended_at ? `\nended ${n.ended_at}` : ""}`}</title>
                   <rect width={W} height={H} rx="10" />
                   <rect width="4" height={H - 16} x="0" y="8" rx="2" fill={colour(n)} />
-                  <text x="14" y="21" className="nid">🤖 {n.id} <tspan className="nagent">{AGENT_NAMES[n.agent]}</tspan></text>
+                  <Bot x={14} y={9} size={14} /><text x="32" y="21" className="nid">{n.id} <tspan className="nagent">{AGENT_NAMES[n.agent]}</tspan></text>
                   <text x="14" y="41" className="ntitle">{clip(title(n.task_id))}</text>
                   <circle cx={W - 14} cy="17" r="4" fill={colour(n)} />
                   <text x={W - 24} y="21" textAnchor="end" className="nstatus" fill={colour(n)}>{label(n)}</text>

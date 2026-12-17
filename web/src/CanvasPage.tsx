@@ -1,3 +1,4 @@
+import { ArrowLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -88,7 +89,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
   return (
     <main className="canvas">
       <div className="canvas-head">
-        <button className="quiet" onClick={onBack}>← Board</button>
+        <button className="quiet" onClick={onBack}><ArrowLeft /> Board</button>
         <h2>{project.name}</h2>
         <span className={`save ${save}`}>
           {save === "saved" ? "Saved" : save === "dirty" ? "Unsaved changes" : save === "saving" ? "Saving…" : "Save failed"}

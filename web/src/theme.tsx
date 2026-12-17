@@ -1,3 +1,4 @@
+import { Moon, Sun } from "lucide-react";
 import { useSyncExternalStore } from "react";
 
 export type Theme = "light" | "dark";
@@ -30,7 +31,7 @@ export function ThemeToggle() {
   const dark = useTheme() === "dark";
   return (
     <button className="quiet toggle" onClick={toggleTheme} title={dark ? "Switch to light theme" : "Switch to dark theme"} aria-label="Toggle theme">
-      {dark ? "☾" : "☀"}
+      {dark ? <Moon /> : <Sun />}
     </button>
   );
 }

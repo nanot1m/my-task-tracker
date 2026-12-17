@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowLeft, ArrowUp, Check, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
@@ -113,7 +114,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
   return (
     <main className="git">
       <div className="git-head">
-        <button className="quiet" onClick={onBack}>← Board</button>
+        <button className="quiet" onClick={onBack}><ArrowLeft /> Board</button>
         <h2>{project.name}</h2>
         <span className="path" title={project.path}>{project.path}</span>
         <span className="git-head-right">
@@ -135,8 +136,8 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
             <div className="git-branch">
               <span className="ref">{info.branch}</span>
               {info.upstream && <span className="muted">tracking {info.upstream}</span>}
-              {info.ahead > 0 && <span className="pill ok">↑{info.ahead} ahead</span>}
-              {info.behind > 0 && <span className="pill warn">↓{info.behind} behind</span>}
+              {info.ahead > 0 && <span className="pill ok"><ArrowUp />{info.ahead} ahead</span>}
+              {info.behind > 0 && <span className="pill warn"><ArrowDown />{info.behind} behind</span>}
               {info.stashes > 0 && <span className="pill">{info.stashes} stashed</span>}
             </div>
             <div className="git-actions">
@@ -161,7 +162,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
                 <b>{output.action}</b> {output.ok ? "" : "failed: "}{output.text}
               </pre>
             )}
-            {info.files.length === 0 ? <EmptyState compact icon="✓" title="Working tree clean" /> : (
+            {info.files.length === 0 ? <EmptyState compact icon={<Check />} title="Working tree clean" /> : (
               <table>
                 <tbody>
                   {info.files.map((f) => (
@@ -203,7 +204,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
                 <tbody>
                   {events.map((e) => (
                     <tr key={e.id}>
-                      <td className={`st ${e.ok ? "" : "st-D"}`}>{e.action}{e.ok ? "" : " ✕"}</td>
+                      <td className={`st ${e.ok ? "" : "st-D"}`}>{e.action}{e.ok ? "" : <X aria-label="Failed" />}</td>
                       <td className="mono git-event-body">{e.body}</td>
                       <td className="muted">{e.actor}</td>
                       <td className="muted" title={e.created_at}>{new Date(e.created_at).toLocaleString()}</td>
