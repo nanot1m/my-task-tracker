@@ -52,6 +52,16 @@ export interface Event {
   created_at: string;
 }
 
+export interface GitEvent {
+  id: number;
+  project_id: string;
+  actor: string;
+  action: string;
+  body: string;
+  ok: boolean;
+  created_at: string;
+}
+
 export interface CreateInput {
   title: string;
   description?: string;
@@ -141,6 +151,16 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
+CREATE TABLE IF NOT EXISTS git_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  body TEXT NOT NULL DEFAULT '',
+  ok INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS git_events_project ON git_events(project_id);
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id),
@@ -591,6 +611,17 @@ export class Store {
     this.db.prepare("UPDATE sessions SET status = ?, exit_code = COALESCE(?, exit_code), ended_at = COALESCE(?, ended_at) WHERE id = ?")
       .run(status, exitCode ?? null, ended, id);
     return this.getSession(id);
+  }
+
+  logGitAction(projectId: string, actor: string, action: string, body: string, ok: boolean): void {
+    this.getProject(projectId);
+    this.db.prepare("INSERT INTO git_events (project_id, actor, action, body, ok, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(projectId, actor, action, body, ok ? 1 : 0, now());
+  }
+
+  gitEvents(projectId: string, limit = 50): GitEvent[] {
+    const rows = this.db.prepare("SELECT * FROM git_events WHERE project_id = ? ORDER BY id DESC LIMIT ?").all(projectId, limit) as unknown as (Omit<GitEvent, "ok"> & { ok: number })[];
+    return rows.map((r) => ({ ...r, ok: r.ok === 1 }));
   }
 
   dataVersion(): number {

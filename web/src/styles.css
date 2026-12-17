@@ -422,6 +422,16 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .git .pill { padding: 1px var(--sp-2); font-size: var(--fs-sm); border: 0; }
 .git .pill.ok { background: var(--ok-soft); color: var(--ok); }
 .git .pill.warn { background: var(--warn-soft); color: var(--warn); }
+.git-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); margin-bottom: var(--sp-2-5); }
+.git-actions select, .git-actions input { font-size: var(--fs-md); }
+.git-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 var(--sp-1); }
+.git-new-branch { display: flex; gap: var(--sp-1-5); }
+.git-hint { margin-bottom: var(--sp-2); }
+.git-output { margin: 0 0 var(--sp-2-5); padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-sm); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-sm-plus); white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.git-output.fail { background: var(--danger-soft); color: var(--danger); }
+.git-row-actions { width: 1%; white-space: nowrap; text-align: right; }
+.git-row-actions button { padding: 1px var(--sp-2); font-size: var(--fs-sm); }
+.git-event-body { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git .st { width: 80px; font-size: var(--fs-sm); color: var(--muted); }
 .git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
 .auto-merge { font-size: var(--fs-md); color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; white-space: nowrap; }

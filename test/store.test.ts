@@ -248,4 +248,13 @@ describe("canvas", () => {
     expect(s.getCanvas(p.id).document).toEqual({ nodes: [] });
     expect(() => s.putCanvas(p.id, [] as never)).toThrow(StoreError);
   });
+
+  it("logs git actions per project", () => {
+    const s = new Store(":memory:");
+    const p = s.addProject("p", "/tmp/p");
+    s.logGitAction(p.id, human, "pull", "Already up to date.", true);
+    s.logGitAction(p.id, human, "pull", "pull refused", false);
+    expect(s.gitEvents(p.id).map((e) => [e.action, e.ok])).toEqual([["pull", false], ["pull", true]]);
+    expect(() => s.logGitAction("nope", human, "fetch", "", true)).toThrow(StoreError);
+  });
 });
