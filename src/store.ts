@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 export const STATUSES = ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message"] as const;
+export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -100,8 +100,12 @@ export interface Poll {
   closed_at: string | null;
 }
 
+export type MergeOutcome = "merged" | "skipped" | "failed";
+export interface MergeDecision { outcome: MergeOutcome; auto: boolean; reason: string | null; url: string }
+
 export interface BoardTask extends Task {
   artifacts: { label: string | null; url: string }[];
+  merge: MergeDecision | null;
   question: string | null;
   poll: Poll | null;
   session: Session | null;
@@ -201,6 +205,20 @@ const dedupeArtifacts = (entries: Artifact[]): Artifact[] => {
   }
   return [...seen.values()];
 };
+export const mergeBody = (d: MergeDecision): string => {
+  const head = d.auto ? "auto-merge" : "merge";
+  if (d.outcome === "merged") return `${d.auto ? "auto-merged" : "merged"} ${d.url}`;
+  return `${head} ${d.outcome}: ${d.reason ?? ""} (${d.url})`;
+};
+
+export const parseMerge = (body: string): MergeDecision | null => {
+  const merged = /^(auto-)?merged (\S+)$/.exec(body);
+  if (merged) return { outcome: "merged", auto: !!merged[1], reason: null, url: merged[2]! };
+  const m = /^(auto-)?merge (skipped|failed): (.*) \((\S+)\)$/s.exec(body);
+  if (!m) return null;
+  return { outcome: m[2] as MergeOutcome, auto: !!m[1], reason: m[3]!, url: m[4]! };
+};
+
 export const isPullRequest = (url: string) => /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+/.test(url);
 const newId = () => randomBytes(3).toString("hex");
 
@@ -388,6 +406,14 @@ export class Store {
     return this.get(id);
   }
 
+  recordMerge(actor: string, id: string, decision: MergeDecision): Task {
+    this.get(id);
+    const body = mergeBody(decision);
+    this.db.prepare("UPDATE tasks SET last_update = ?, updated_at = ? WHERE id = ?").run(body, now(), id);
+    this.log(id, actor, "merge", body);
+    return this.get(id);
+  }
+
   setStatus(actor: string, id: string, status: Status, message?: string): Task {
     this.get(id);
     this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
@@ -527,6 +553,8 @@ export class Store {
     const byTask = new Map<string, BoardTask["artifacts"]>();
     for (const a of artifacts) byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), parseArtifact(a.body)]);
     for (const [k, v] of byTask) byTask.set(k, dedupeArtifacts(v));
+    const merges = new Map<string, MergeDecision | null>();
+    for (const m of this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'merge' ORDER BY id").all() as unknown as { task_id: string; body: string }[]) merges.set(m.task_id, parseMerge(m.body));
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
     const polls = new Map((this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r)).map((p) => [p.task_id, p]));
     const sessions = new Map<string, Session>();
@@ -535,7 +563,7 @@ export class Store {
       if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
     }
     return tasks.map((t) => ({
-      ...t, artifacts: byTask.get(t.id) ?? [], question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
+      ...t, artifacts: byTask.get(t.id) ?? [], merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
     }));
   }
 
