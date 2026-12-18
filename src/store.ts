@@ -604,6 +604,7 @@ export class Store {
   }
 
   private transaction<T>(write: () => T): T {
+    if (this.db.isTransaction) return write();
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = write();
@@ -821,20 +822,36 @@ export class Store {
     return this.get(id).status === "done" && event?.kind === "manual_done";
   }
 
-  setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge"): Task {
-    const task = this.get(id);
-    if (status === "in_progress" && task.status !== "in_progress") this.assertChildrenFinished(id);
-    if (actor.startsWith("agent:") && status === "in_review" && this.scheduling(id)?.attempted) {
-      const pending = this.list({ parent_id: id }).find(child => child.status !== "done" || this.awaitingMerge(child.id));
-      if (pending) throw new StoreError(`Child ${pending.id} still needs completion or PR merge before review`);
+  setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge", cascade = true): Task & { moved?: string[] } {
+    return this.transaction(() => {
+      const task = this.get(id);
+      if (status === "in_progress" && task.status !== "in_progress") this.assertChildrenFinished(id);
+      if (actor.startsWith("agent:") && status === "in_review" && this.scheduling(id)?.attempted) {
+        const pending = this.list({ parent_id: id }).find(child => child.status !== "done" || this.awaitingMerge(child.id));
+        if (pending) throw new StoreError(`Child ${pending.id} still needs completion or PR merge before review`);
+      }
+      const manual = status === "done" && actor.startsWith("human:") && !source && !!this.pullRequest(id);
+      if (manual) message ??= "Completed manually without changing the PR";
+      this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
+        .run(status, message ?? null, now(), id);
+      this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
+      if ((status === "done" || status === "cancelled") && task.parent_id) this.readyForVerification(task.parent_id);
+      const moved = cascade ? this.moveChildrenWith(actor, id, task.status, status) : [];
+      return moved.length ? { ...this.get(id), moved } : this.get(id);
+    });
+  }
+
+  // Readying a parent readies the Backlog subtasks it waits on and parking it parks the Todo ones; finished,
+  // running, reviewed or person-held subtasks keep their column. Dependency order is enforced at pickup time.
+  private moveChildrenWith(actor: string, id: string, from: Status, to: Status): string[] {
+    if (!((from === "backlog" && to === "todo") || (from === "todo" && to === "backlog"))) return [];
+    const moved: string[] = [];
+    for (const child of this.list({ parent_id: id })) {
+      if (child.status !== from || child.assignee?.startsWith("human:")) continue;
+      this.setStatus(actor, child.id, to, `with parent #${id}`, undefined, false);
+      moved.push(child.id, ...this.moveChildrenWith(actor, child.id, from, to));
     }
-    const manual = status === "done" && actor.startsWith("human:") && !source && !!this.pullRequest(id);
-    if (manual) message ??= "Completed manually without changing the PR";
-    this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
-      .run(status, message ?? null, now(), id);
-    this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
-    if ((status === "done" || status === "cancelled") && task.parent_id) this.readyForVerification(task.parent_id);
-    return this.get(id);
+    return moved;
   }
 
   // The last finished child makes its parent ready: a Backlog parent moves to Todo, keeping the options Run chose.
@@ -848,13 +865,14 @@ export class Store {
   }
 
   // Reorders skip the event log and updated_at so dragging cards around does not read as task activity.
-  move(actor: string, id: string, target: { status?: Status; before?: string | null }): Task {
+  move(actor: string, id: string, target: { status?: Status; before?: string | null }, cascade = true): Task & { moved?: string[] } {
     return this.transaction(() => {
       const task = this.get(id);
       const status = target.status ?? task.status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
-      if (status !== task.status) this.setStatus(actor, id, status);
-      if (target.before === undefined && status === task.status) return this.get(id);
+      const moved = status !== task.status ? this.setStatus(actor, id, status, undefined, undefined, cascade).moved : undefined;
+      const result = () => (moved ? { ...this.get(id), moved } : this.get(id));
+      if (target.before === undefined && status === task.status) return result();
       const column = this.list({ status }).filter((t) => t.id !== id);
       const index = target.before == null ? column.length : column.findIndex((t) => t.id === target.before);
       if (index === -1) throw new StoreError(`task ${target.before} is not in ${status}`);
@@ -867,7 +885,7 @@ export class Store {
         position = index + 1;
       }
       this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?").run(position, id);
-      return this.get(id);
+      return result();
     });
   }
 
