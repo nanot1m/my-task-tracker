@@ -6,7 +6,7 @@ import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
-import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
+import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
 import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -1120,16 +1120,16 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   </>;
 }
 
-function BulkBar({ tasks, project, onMove, onStatus, onCancel, onRun, onClear }: {
+function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
   tasks: Task[]; project: Project | null; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
-  onCancel: () => void; onRun: (steps: { id: string; action: string; body: object }[]) => void; onClear: () => void;
+  onCancel: () => void; onDelete: () => void; onRun: (steps: { id: string; action: string; body: object }[]) => void; onClear: () => void;
 }) {
   const [agent, pickAgent] = useProjectAgent(project?.id);
   const models = useContext(CodexModels);
   const scope = project?.id ?? "global";
   const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(`tt.model.${scope}.${agent}`) ?? "");
   const pickModel = (next: Agent, id: string) => { localStorage.setItem(`tt.model.${scope}.${next}`, id); pickAgent(next); };
-  const ready = readyCandidates(tasks), backlog = backlogCandidates(tasks), take = takeCandidates(tasks), run = runCandidates(tasks), cancel = cancelCandidates(tasks);
+  const ready = readyCandidates(tasks), backlog = backlogCandidates(tasks), take = takeCandidates(tasks), run = runCandidates(tasks), cancel = cancelCandidates(tasks), remove = deleteCandidates(tasks);
   const n = (items: Task[]) => items.length < tasks.length ? ` (${items.length})` : "";
   return (
     <div className="bulk-bar" role="toolbar" aria-label="Selected tasks">
@@ -1147,6 +1147,7 @@ function BulkBar({ tasks, project, onMove, onStatus, onCancel, onRun, onClear }:
         <AgentModelPicker label="Agent and model for selection" agent={agent} model={model} codexModels={models} onChange={pickModel} />
       </span>}
       {cancel.length > 0 && <button className="danger" onClick={onCancel}>Cancel{n(cancel)}</button>}
+      {remove.length > 0 && <button className="danger" title="Permanently delete the selected tasks with their subtasks" onClick={onDelete}><Trash2 /> Delete{n(remove)}</button>}
       <button className="quiet" onClick={onClear} aria-label="Clear selection"><X /> Clear</button>
     </div>
   );
@@ -1390,6 +1391,18 @@ export function App() {
     if (!confirm(`Cancel ${items.length === 1 ? "this task" : `${items.length} tasks`}?`)) return;
     return bulkStatus(items, "cancelled");
   };
+  const bulkDelete = async () => {
+    const items = deleteCandidates(pickedTasks);
+    const subtasks = all.filter((t) => t.parent_id && items.some((p) => p.id === t.parent_id)).length;
+    const what = items.length === 1 ? `"${items[0]!.title}"` : `${items.length} tasks`;
+    if (!confirm(`Delete ${what}${subtasks ? ` and ${subtasks} subtask${subtasks === 1 ? "" : "s"}` : ""}? History and session records are removed too. This cannot be undone.`)) return;
+    for (const t of items) {
+      const r = await fetch(`/api/tasks/${t.id}`, { method: "DELETE" });
+      if (!r.ok) { alert(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`); break; }
+      if (t.id === selectedId) closeDetail();
+    }
+    setPicked(new Set());
+  };
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
     const droppable = DROPPABLE.includes(col.status);
@@ -1455,7 +1468,7 @@ export function App() {
               setCollapsed([]);
             }}>Reset view</button>}
           {pickedTasks.length > 0 && <BulkBar tasks={pickedTasks} project={active ?? null} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
-            onStatus={bulkStatus} onCancel={bulkCancel} onRun={runSteps} onClear={() => setPicked(new Set())} />}
+            onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
         </div>
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
