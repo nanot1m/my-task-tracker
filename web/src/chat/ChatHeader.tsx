@@ -36,7 +36,7 @@ export function ChatHeader({ project, planner, models, busy, saving, onChoose, o
         <AgentModelPicker label="Planner agent and model" className="planner-picker" agent={planner?.agent ?? "claude"}
           model={planner?.model ?? ""} codexModels={models ?? []} codexStatus={models ? "error" : "loading"}
           disabled={!planner || busy || saving} onChange={(agent, model) => onChoose(agent, model)} />
-        <BoardAccessPicker value={(planner?.access ?? "default") as Access} disabled={!planner || busy || saving}
+        <BoardAccessPicker value={(planner?.access ?? "manage") as Access} disabled={!planner || busy || saving}
           onChange={(access) => { if (planner) void onChoose(planner.agent, planner.model, access); }} />
       </div>}
     </div>
