@@ -54,18 +54,18 @@ export class ProcessLauncher implements Launcher {
     if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
   }
 
-  // A session whose process died with the previous server is resumed once; a second loss stays lost.
+  // A session whose process died with the previous server is resumed once; a second loss releases the task instead.
   private recover(s: Session) {
     const outcome = loggedOutcome(s.id);
-    this.store.setSessionStatus(s.id, "exited", null, outcome ?? "lost");
+    if (outcome) return this.store.setSessionStatus(s.id, "exited", outcome === "completed" ? 0 : null, outcome);
     const task = this.store.get(s.task_id);
-    if (outcome || task.assignee !== s.actor || task.status !== "in_progress") return;
-    const resumedOnce = this.store.events(s.task_id).some(e => e.body === resumeNote(s));
-    if (resumedOnce) return this.store.update("system", s.task_id, "agent session was lost again while the server was down; not resuming automatically");
+    const resumable = task.assignee === s.actor && task.status === "in_progress" && !this.store.events(s.task_id).some(e => e.body === resumeNote(s));
+    this.store.setSessionStatus(s.id, "exited", null, "lost");
+    if (!resumable) return this.markLost(s);
     try {
       this.resume(task, [{ text: RESTART_MESSAGE, human: false }], s);
     } catch (e) {
-      this.store.update("system", s.task_id, `agent session was lost while the server was down and could not be resumed: ${e instanceof Error ? e.message : String(e)}`);
+      this.markLost(s, `agent session was lost while the server was down and could not be resumed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -75,14 +75,28 @@ export class ProcessLauncher implements Launcher {
       if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
       this.adopted.delete(id);
       if (s.status !== "exited") {
-        const reason = this.stopping.delete(id) ? "stopped" : loggedOutcome(id) ?? "lost";
-        this.store.setSessionStatus(id, "exited", reason === "completed" ? 0 : null, reason);
-        const t = this.store.get(s.task_id);
-        if (reason === "lost" && t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended without a result while detached from the server");
+        const outcome = loggedOutcome(id);
+        if (this.stopping.delete(id)) {
+          this.store.setSessionStatus(id, "exited", null, "stopped");
+          const t = this.store.get(s.task_id);
+          if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        } else if (outcome) this.store.setSessionStatus(id, "exited", outcome === "completed" ? 0 : null, outcome);
+        else this.markLost(s, "agent session ended without a result while detached from the server");
         releaseWorktree(this.store, this.cfg.worktreeDir, s);
         this.hooks.onExit(s.task_id);
       }
     }
+  }
+
+  // A lost agent cannot come back, so its claim is released; Resume continues in its worktree.
+  private markLost(s: Session, note = "agent session was lost while the server was down"): Session {
+    const session = this.store.setSessionStatus(s.id, "exited", null, "lost");
+    const t = this.store.get(s.task_id);
+    if (t.assignee === s.actor && t.status !== "done" && t.status !== "cancelled") {
+      this.store.unassign("system", s.task_id);
+      this.store.update("system", s.task_id, note);
+    }
+    return session;
   }
 
   launch(taskId: string, opts: LaunchOptions = {}): Session {
@@ -204,7 +218,7 @@ export class ProcessLauncher implements Launcher {
     if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
     const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
     if (action === "stop") this.stopping.add(id);
-    if (!s.pid || !alive(s.pid)) { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
+    if (!s.pid || !alive(s.pid)) { this.stopping.delete(id); return this.markLost(s); }
     signalGroup(s.pid, sig);
     if (action === "stop") {
       const pid = s.pid;

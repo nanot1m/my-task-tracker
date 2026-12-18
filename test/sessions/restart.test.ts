@@ -114,7 +114,7 @@ describe("sessions across server restarts", () => {
     new SessionManager(store, cfg, () => {});
     expect(store.getSession(resumed.id).exit_reason).toBe("lost");
     expect(store.sessionsForTask(t.id)).toHaveLength(2);
-    expect(store.get(t.id).last_update).toContain("not resuming automatically");
+    expect(store.get(t.id)).toMatchObject({ assignee: null, last_update: "agent session was lost while the server was down" });
   });
 
   it("does not resume a dead session that already reported a result or no longer owns its task", () => {

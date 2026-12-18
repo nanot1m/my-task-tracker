@@ -32,6 +32,7 @@ const states: Record<string, Partial<Task>> = {
   in_review: { status: "in_review", assignee: "agent:bf23c3", artifacts: [pr], session: { ...session, status: "exited", exit_code: 0, exit_reason: "completed" } },
   in_review_conflicted: { status: "in_review", assignee: "agent:bf23c3", artifacts: [{ ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } }] },
   in_review_no_pr: { status: "in_review", assignee: "agent:bf23c3" },
+  lost: { session: { ...session, status: "exited", exit_code: null, exit_reason: "lost" } },
   queued: { status: "in_progress", assignee: "agent:bf23c3", waiting: true, slot: "waiting for a slot (3/3 running), position 2" },
   parent_waiting: { id: "parent" },
   done: { status: "done", artifacts: [pr] },
@@ -81,7 +82,7 @@ test("each state shows only its own actions and never a bare Cancel or Unassign"
   const expected: Record<string, string[]> = {
     backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
     in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
-    queued: [], parent_waiting: [], done: [], cancelled: [],
+    lost: ["Resume", "Run", "Ready"], queued: [], parent_waiting: [], done: [], cancelled: [],
   };
   for (const [name, state] of Object.entries(states)) {
     const { host, unmount } = await render({ ...base, ...state });
