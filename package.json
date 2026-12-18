@@ -24,6 +24,7 @@
     "dev:mcp": "tsx src/mcp.ts",
     "dev": "node scripts/dev.mjs",
     "build:web": "vite build web",
+    "build:site": "vite build site",
     "serve": "node dist/server.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
