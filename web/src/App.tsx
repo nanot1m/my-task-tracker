@@ -7,7 +7,9 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Chec
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
-import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type Ref, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { CommandPalette } from "./CommandPalette";
+import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -648,6 +650,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           requestAnimationFrame(() => el.current?.focus());
           return;
         }
+        if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onSelect(t.id); return; }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
         if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
       }}>
@@ -1050,7 +1053,10 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
   </label>;
 }
 
-function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+export interface ComposerHandle { open: () => void }
+
+function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+  ref?: Ref<ComposerHandle>;
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
@@ -1069,12 +1075,15 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const open = () => {
+    if (dialog.current?.open) return;
+    dialog.current?.showModal();
+    title.current?.focus();
+  };
+  useImperativeHandle(ref, () => ({ open }));
 
   return <>
-    <button className="primary" onClick={() => {
-      dialog.current?.showModal();
-      title.current?.focus();
-    }}><Plus /> New task</button>
+    <button className="primary" onClick={open}><Plus /> New task</button>
     <dialog className="composer" ref={dialog} aria-labelledby="composer-heading"
       onCancel={e => { if (saving) e.preventDefault(); }}
       onClose={() => { if (title.current) title.current.value = ""; const description = dialog.current?.querySelector("textarea"); if (description) description.value = ""; setError(null); }}>
@@ -1260,6 +1269,29 @@ export function App() {
   const anchor = useRef<string | null>(null);
   const [marquee, setMarquee] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const boardEl = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const [palette, setPalette] = useState(false);
+  const focusCard = (direction: -1 | 1) => {
+    const cards = [...(boardEl.current?.querySelectorAll<HTMLElement>(".card[data-task-id]") ?? [])];
+    const current = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>(".card[data-task-id]")?.dataset.taskId ?? null : null;
+    const next = stepFocus(cards.map(c => c.dataset.taskId!), current, direction);
+    cards.find(c => c.dataset.taskId === next)?.focus();
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const shortcut = shortcutFor(e, isTyping(e.target));
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut === "palette") setPalette(v => !v);
+      else if (shortcut === "create") composer.current?.open();
+      else if (shortcut === "search") { search.current?.focus(); search.current?.select(); }
+      else focusCard(shortcut === "next" ? 1 : -1);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
   useEffect(() => {
     if (!picked.size) return;
     const on = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(new Set()); };
@@ -1459,6 +1491,26 @@ export function App() {
     }
     setPicked(new Set());
   };
+  const commands: Command[] = [
+    { id: "create", label: "New task", hint: "C", run: () => composer.current?.open() },
+    { id: "search", label: "Search tasks", hint: "/", run: () => { search.current?.focus(); search.current?.select(); } },
+    { id: "sidebar", label: `${layout.sidebarOpen ? "Hide" : "Show"} projects sidebar`, hint: "⌘B", run: layout.toggleSidebar },
+    { id: "chat", label: `${chatVisible ? "Hide" : "Show"} project chat`, hint: "⌘J", run: () => layout.show("chat", undefined, true) },
+    { id: "detail", label: `${taskVisible ? "Hide" : "Show"} task details`, hint: "⌘I", run: () => layout.show("detail", undefined, true) },
+    { id: "attention", label: `${attention ? "Show all tasks" : "Show only tasks that need attention"} (${flagged.length})`, run: () => setAttention(!attention) },
+    { id: "hide-empty", label: `${hideEmpty ? "Show" : "Hide"} empty columns`, run: () => setHideEmpty(!hideEmpty) },
+    { id: "reset", label: "Reset view", run: () => { resetFilters(); setGroup(""); setHideEmpty(false); setCollapsed([]); } },
+    ...(running > 0 ? [{ id: "stop-all", label: `Stop all running agents (${running})`, run: () => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); } }] : []),
+    { id: "page-board", label: "Board", group: "Go to", run: () => { location.hash = ""; } },
+    { id: "page-agents", label: "Agents", group: "Go to", run: () => { location.href = "/agents"; } },
+    ...(active ? [
+      { id: "page-git", label: "Git", group: "Go to", run: () => { location.hash = `#/git/${active.id}`; } },
+      { id: "page-canvas", label: "Canvas", group: "Go to", run: () => { location.hash = `#/canvas/${active.id}`; } },
+    ] : []),
+    { id: "project-all", label: "All projects", group: "Project", run: () => setFilter("") },
+    ...projects.map(p => ({ id: `project-${p.id}`, label: p.name, group: "Project", run: () => setFilter(p.id) })),
+    ...scoped.filter(t => t.status !== "done" && t.status !== "cancelled").map(t => ({ id: `task-${t.id}`, label: `${t.title} · #${t.id}`, group: "Open task", run: () => openTask(t.id) })),
+  ];
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
     const droppable = DROPPABLE.includes(col.status);
@@ -1489,10 +1541,10 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
-          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
+          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
             models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
           {active && <ProjectCleanup project={active} />}
-          <input id="board-search" className="input" type="search" aria-label="Search tasks"
+          <input id="board-search" ref={search} className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
             <option value="">All statuses</option>
@@ -1618,6 +1670,7 @@ export function App() {
       {layout.overlay && (layout.sidebarOpen || layout.open) && (
         <div className="scrim" onClick={layout.dismiss} />
       )}
+      {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
       </div>
     </CodexModels.Provider>
   );
