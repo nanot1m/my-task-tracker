@@ -26,6 +26,7 @@ export interface Task {
   created_by: string;
   assignee: string | null;
   last_update: string | null;
+  position: number;
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
@@ -106,6 +107,14 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
 }
 
 const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
+// Cards disable pointer events while a drag is over the column, so the slot comes from geometry rather than the event target.
+const dropSlot = (column: HTMLElement, y: number): string | null => {
+  for (const card of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
+    const rect = card.getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return card.dataset.taskId!;
+  }
+  return null;
+};
 const COLUMNS: { status: Status; title: string; hint?: string }[] = [
   { status: "backlog", title: "Backlog", hint: "Not ready yet. Nothing here starts on its own; drag a card to Todo when it is ready." },
   { status: "todo", title: "Todo", hint: "Ready for pickup. Unassigned cards start an agent automatically when a slot is free; cards taken by a person wait for them." },
@@ -424,7 +433,7 @@ function PickupBadge({ t }: { t: Task }) {
   return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
 }
 
-export function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
+export function Card({ task: t, parents, project, selected, onSelect, onReorder }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -437,13 +446,19 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} draggable tabIndex={0}
+    <div className={cls} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={() => setDragging(false)}
       onKeyDown={(e) => {
+        if (onReorder && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
+          requestAnimationFrame(() => e.currentTarget.focus());
+          return;
+        }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
         if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
-      }}
-      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
-      onDragEnd={() => setDragging(false)}>
+      }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
@@ -829,7 +844,7 @@ export function App() {
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [draggingCard, setDraggingCard] = useState(false);
-  const [dropTarget, setDropTarget] = useState<Status | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
@@ -1002,19 +1017,41 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {columns.map(({ col, items, droppable, folded }) => {
           const action = folded ? "Expand" : "Collapse";
+          const move = (id: string, before: string | null) => {
+            const from = parents.get(id);
+            if (!from) return;
+            if (from.status === col.status) {
+              const i = items.findIndex((t) => t.id === id);
+              if (before === id || items[i + 1]?.id === before || (before === null && i === items.length - 1)) return;
+              return task(id, "move", { before });
+            }
+            if (col.status === "done") return markDone(from);
+            task(id, "move", { status: col.status, before });
+          };
+          const reorder = (id: string, direction: -1 | 1) => {
+            const i = items.findIndex((t) => t.id === id);
+            const target = direction === -1 ? items[i - 1] : items[i + 2];
+            if (direction === -1 && i <= 0) return;
+            if (direction === 1 && i >= items.length - 1) return;
+            move(id, target?.id ?? null);
+          };
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
+            const before = dropTarget?.status === col.status ? dropTarget.before : null;
             setDraggingCard(false);
             setDropTarget(null);
-            const id = e.dataTransfer.getData("text/task-id");
-            const from = parents.get(id);
-            if (!from || from.status === col.status) return;
-            if (col.status === "done") markDone(from);
-            else task(id, "status", { status: col.status });
+            move(e.dataTransfer.getData("text/task-id"), before);
           };
+          const onDragOver = (e: React.DragEvent) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const before = dropSlot(e.currentTarget, e.clientY);
+            if (dropTarget?.status !== col.status || dropTarget.before !== before) setDropTarget({ status: col.status, before });
+          };
+          const line = dropTarget?.status === col.status ? dropTarget.before : undefined;
           return (
-            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget === col.status ? "drop" : ""}`}
-              onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
+            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget?.status === col.status ? "drop" : ""}`}
+              onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
               <h2>
@@ -1023,7 +1060,7 @@ export function App() {
                   onClick={() => setCollapsed(prev => prev.includes(col.status)
                     ? prev.filter(status => status !== col.status) : [...prev, col.status])}>
                   <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget === col.status ? "Drop here" : "Empty")}</span>
+                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
                   <ChevronDown />
                 </button>
               </h2>
@@ -1034,9 +1071,13 @@ export function App() {
                     {group && <h3 className="task-group">
                       {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
                     </h3>}
-                    {members.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                    {members.map((t) => <Fragment key={t.id}>
+                      {line === t.id && <div className="drop-line" aria-hidden />}
+                      <Card task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} onReorder={group ? undefined : reorder} />
+                    </Fragment>)}
                   </Fragment>
                 ))}
+                {line === null && <div className="drop-line" aria-hidden />}
               </div>}
             </section>
           );

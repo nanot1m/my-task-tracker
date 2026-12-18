@@ -228,7 +228,8 @@ Post evidence via post_update including revision, commands, results and coverage
     const visit = (task: Task) => {
       const entry = this.store.scheduling(task.id);
       if (task.assignee || active.has(task.id) || entry?.attempted || !this.store.ready(task.id)) return;
-      const children = this.store.list({ parent_id: task.id });
+      // Positions are per column, so queued (in_progress) children keep their place ahead of newly ready Todo ones.
+      const children = this.store.list({ parent_id: task.id }).sort((a, b) => Number(b.status === "in_progress") - Number(a.status === "in_progress"));
       if (!children.length) {
         leaves.push(task);
         return;

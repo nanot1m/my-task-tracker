@@ -339,3 +339,64 @@ describe("canvas", () => {
     expect(s.pickup(blocked.id)).toBe(false);
   });
 });
+
+describe("ordering", () => {
+  it("lists columns by position with new tasks at the bottom", () => {
+    const s = new Store(":memory:");
+    const a = s.create(human, { title: "a", status: "todo" });
+    const b = s.create(human, { title: "b", status: "todo" });
+    const c = s.create(human, { title: "c", status: "todo" });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([a.id, b.id, c.id]);
+    s.move(human, c.id, { before: a.id });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([c.id, a.id, b.id]);
+    s.move(human, c.id, { before: null });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([a.id, b.id, c.id]);
+    s.move(human, a.id, { before: c.id });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([b.id, a.id, c.id]);
+    expect(s.events(a.id).map((e) => e.kind)).toEqual(["created"]);
+    expect(() => s.move(human, a.id, { before: "nope" })).toThrow(/not in todo/);
+  });
+
+  it("drops into another column at a position or at the bottom", () => {
+    const s = new Store(":memory:");
+    const x = s.create(human, { title: "x", status: "todo" });
+    const y = s.create(human, { title: "y", status: "todo" });
+    const z = s.create(human, { title: "z" });
+    s.move(human, z.id, { status: "todo", before: y.id });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([x.id, z.id, y.id]);
+    expect(s.events(z.id).map((e) => e.kind)).toEqual(["created", "status"]);
+    s.setStatus(human, x.id, "backlog");
+    const w = s.create(human, { title: "w" });
+    expect(s.list({ status: "backlog" }).map((t) => t.id)).toEqual([x.id, w.id]);
+    s.move(human, w.id, { status: "backlog", before: x.id });
+    expect(s.list({ status: "backlog" }).map((t) => t.id)).toEqual([w.id, x.id]);
+    s.claim(agent, w.id);
+    s.release(agent, w.id);
+    expect(s.list({ status: "backlog" }).map((t) => t.id)).toEqual([x.id, w.id]);
+  });
+
+  it("renumbers a column when fractional gaps run out", () => {
+    const s = new Store(":memory:");
+    const a = s.create(human, { title: "a", status: "todo" });
+    const b = s.create(human, { title: "b", status: "todo" });
+    const ids = Array.from({ length: 40 }, (_, i) => s.create(human, { title: `t${i}`, status: "todo" }).id);
+    for (const id of ids) s.move(human, id, { before: b.id });
+    expect(s.list({ status: "todo" }).map((t) => t.id)).toEqual([a.id, ...ids, b.id]);
+    const positions = s.list({ status: "todo" }).map((t) => t.position);
+    expect(positions.every((p, i) => i === 0 || p > positions[i - 1]!)).toBe(true);
+  });
+
+  it("assigns positions by creation order when upgrading", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "tt-store-")), "t.db");
+    const seed = new Store(path);
+    const first = seed.create(human, { title: "first", status: "todo" });
+    const second = seed.create(human, { title: "second", status: "todo" });
+    seed.close();
+    const db = new DatabaseSync(path);
+    db.exec("DROP TRIGGER move_to_column_bottom; ALTER TABLE tasks DROP COLUMN position");
+    db.close();
+    const upgraded = new Store(path);
+    expect(upgraded.list({ status: "todo" }).map((t) => [t.id, t.position])).toEqual([[first.id, 1], [second.id, 2]]);
+    upgraded.close();
+  });
+});

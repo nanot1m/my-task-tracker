@@ -113,6 +113,16 @@ program.command("status <id> <status>").description(`set status: ${STATUSES.join
       out(opts, t, () => fmt(t));
     })());
 
+program.command("move <id>").description("reorder a task within its column, or drop it into another one")
+  .option("-s, --status <status>", `one of ${STATUSES.join(", ")}`)
+  .option("--before <id>", "place above this task; omit for the bottom of the column")
+  .action((id: string, o: { status?: Status; before?: string }) =>
+    withStore((s, actor, opts) => {
+      if (o.status && !STATUSES.includes(o.status)) throw new StoreError(`invalid status ${o.status}`);
+      const t = s.move(actor, id, { status: o.status, before: o.before ?? null });
+      out(opts, t, () => fmt(t));
+    })());
+
 program.command("done <id>").description("mark a task done")
   .option("-m, --message <text>")
   .action((id: string, o: { message?: string }) =>

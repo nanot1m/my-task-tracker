@@ -43,6 +43,7 @@ export interface Task {
   created_by: string;
   assignee: string | null;
   last_update: string | null;
+  position: number;
   created_at: string;
   updated_at: string;
 }
@@ -328,6 +329,15 @@ export class Store {
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     if (!columns("sessions").includes("exit_reason")) this.db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
+    if (!columns("tasks").includes("position")) {
+      this.db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");
+      this.db.exec(`UPDATE tasks SET position = (SELECT COUNT(*) FROM tasks o WHERE o.status = tasks.status
+        AND (o.created_at < tasks.created_at OR (o.created_at = tasks.created_at AND o.rowid <= tasks.rowid)))`);
+    }
+    this.db.exec(`CREATE TRIGGER IF NOT EXISTS move_to_column_bottom AFTER UPDATE OF status ON tasks
+      WHEN NEW.status != OLD.status BEGIN
+        UPDATE tasks SET position = (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = NEW.status AND id != NEW.id) WHERE id = NEW.id;
+      END`);
     this.migrateOnce("backlog", () => {
       // Todo becomes the automatic-pickup column, so pre-existing unassigned Todo work must not launch on upgrade.
       const ts = now();
@@ -455,7 +465,7 @@ export class Store {
       if (filter.parent_id === null) where.push("parent_id IS NULL");
       else { where.push("parent_id = ?"); args.push(filter.parent_id); }
     }
-    const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at`;
+    const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY position, created_at`;
     return this.db.prepare(sql).all(...args) as unknown as Task[];
   }
 
@@ -564,9 +574,9 @@ export class Store {
     const ts = now();
     this.transaction(() => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
@@ -683,6 +693,30 @@ export class Store {
       .run(status, message ?? null, now(), id);
     this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
     return this.get(id);
+  }
+
+  // Reorders skip the event log and updated_at so dragging cards around does not read as task activity.
+  move(actor: string, id: string, target: { status?: Status; before?: string | null }): Task {
+    return this.transaction(() => {
+      const task = this.get(id);
+      const status = target.status ?? task.status;
+      if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
+      if (status !== task.status) this.setStatus(actor, id, status);
+      if (target.before === undefined && status === task.status) return this.get(id);
+      const column = this.list({ status }).filter((t) => t.id !== id);
+      const index = target.before == null ? column.length : column.findIndex((t) => t.id === target.before);
+      if (index === -1) throw new StoreError(`task ${target.before} is not in ${status}`);
+      const prev = column[index - 1]?.position ?? 0;
+      const next = column[index]?.position;
+      let position = next === undefined ? prev + 1 : (prev + next) / 2;
+      if (next !== undefined && next - prev < 1e-6) {
+        column.splice(index, 0, task);
+        column.forEach((t, i) => this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?").run(i + 1, t.id));
+        position = index + 1;
+      }
+      this.db.prepare("UPDATE tasks SET position = ? WHERE id = ?").run(position, id);
+      return this.get(id);
+    });
   }
 
   addArtifact(actor: string, id: string, url: string, label?: string): Task {
