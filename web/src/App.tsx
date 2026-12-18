@@ -39,6 +39,7 @@ export interface Task {
   poll: Poll | null;
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null; resolving: 0 | 1 } | null;
   waiting: boolean;
+  next_in_line: boolean;
   slot: string | null;
   pickup: string | null;
   depends_on: string[];
@@ -277,7 +278,7 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
                 {it.role === "tool" && <Wrench />}
-                {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
+                {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
                 {it.text}
               </div>)}
         <div ref={bottom} />
@@ -650,12 +651,13 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         <Avatar id={t.assignee} />
         <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || pickupHint(t)) && (
+      {(s || t.waiting || t.next_in_line || needsAnswer || pickupHint(t)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+          {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
+            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -832,7 +834,8 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+          {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
+            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -1025,7 +1028,7 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
   </label>;
 }
 
-function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, setCodexModel }: {
+function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
@@ -1033,6 +1036,7 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   saveLimits: (patch: Partial<Limits>) => Promise<void>;
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
+  toggleReserveChatSlot: (project: Project, enabled: boolean) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
@@ -1098,6 +1102,12 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
             <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per master commit)">
               <input type="checkbox" checked={project.auto_resolve} onChange={(e) => toggleAutoResolve(project, e.target.checked).catch(() => alert("Could not save auto-resolve"))} /> Auto-resolve conflicts
               <span className={`badge auto-merge-state ${project.auto_resolve ? "ok" : ""}`} aria-live="polite">{project.auto_resolve ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && (
+            <label className="auto-merge" title="Keep one agent slot free for human chat messages; automatic pickups and scheduled work use one slot fewer">
+              <input type="checkbox" checked={project.reserve_chat_slot} onChange={(e) => toggleReserveChatSlot(project, e.target.checked).catch(() => alert("Could not save reserve slot"))} /> Reserve one slot for chat
+              <span className={`badge auto-merge-state ${project.reserve_chat_slot ? "ok" : ""}`} aria-live="polite">{project.reserve_chat_slot ? "On" : "Off"}</span>
             </label>
           )}
           {!active && projects.length > 1 && project &&
@@ -1255,6 +1265,13 @@ export function App() {
 
   const toggleAutoResolve = async (p: Project, enabled: boolean) => {
     const r = await fetch(`/api/projects/${p.id}/auto-resolve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
+  const toggleReserveChatSlot = async (p: Project, enabled: boolean) => {
+    const r = await fetch(`/api/projects/${p.id}/reserve-chat-slot`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
     const body = (await r.json()) as Project & { error?: string };
     if (!r.ok) return alert(body.error);
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
@@ -1434,7 +1451,7 @@ export function App() {
       : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
+            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
           {active && <ProjectCleanup project={active} />}
           <input id="board-search" className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />

@@ -87,8 +87,9 @@ const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<s
 const agentClients = new Set<ServerResponse>();
 const board = () => {
   const waiting = new Set(sessions.waiting());
+  const chat = new Set(sessions.chatWaiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), next_in_line: chat.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) || chat.has(t.id) ? null : sessions.pickupReason(t, active) }));
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -151,6 +152,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && ar) {
     const body = await readBody(req);
     return json(res, 200, store.setAutoResolve(store.resolveProject(decodeURIComponent(ar[1]!)).id, body.enabled === true));
+  }
+  const rc = /^\/api\/projects\/([^/]+)\/reserve-chat-slot$/.exec(path);
+  if (req.method === "POST" && rc) {
+    const body = await readBody(req);
+    return json(res, 200, store.setReserveChatSlot(store.resolveProject(decodeURIComponent(rc[1]!)).id, body.enabled === true));
   }
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
