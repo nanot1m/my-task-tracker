@@ -161,6 +161,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       title: String(body.title ?? ""),
       description: typeof body.description === "string" ? body.description : undefined,
       project: typeof body.project === "string" ? body.project : undefined,
+      depends_on: body.depends_on as string[] | undefined,
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
     }));
   }
@@ -254,7 +255,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
   switch (action) {
-    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id }));
+    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id, depends_on: body.depends_on as string[] | undefined }));
     case "status": {
       const status = body.status as Status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
@@ -274,7 +275,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       const parent = by && store.findSession(by) ? by : null;
       const agent = (body.agent ?? "claude") as Agent;
       if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
-      return json(res, 200, sessions.launch(id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
+      return json(res, 200, sessions.run(actor, id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
     }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);

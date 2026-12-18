@@ -2,7 +2,8 @@ import { ModelPicker, useModels } from "./ModelPicker";
 import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
@@ -122,6 +123,17 @@ const post = async (path: string, body: object = {}): Promise<string | null> => 
   }
 };
 const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body).then((err) => { if (err) alert(err); });
+const latestPr = (t: Task) => t.artifacts.findLast(a => prNumber(a.url));
+
+function markDone(t: Task) {
+  const pr = t.status === "in_review" ? latestPr(t) : undefined;
+
+  if (pr && pr.pr?.state !== "merged" && (pr.pr?.state !== "closed" || pr.pr.error)) {
+    if (!confirm(`Mark done without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
+  }
+  return task(t.id, "status", { status: "done" });
+}
+
 const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`).then((err) => { if (err) alert(err); });
 
 const ago = (iso: string) => {
@@ -277,7 +289,8 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
     setLaunching(false);
     if (err) setError(`Launch failed: ${err}`);
   };
-  const pr = [...t.artifacts].reverse().find((a) => prNumber(a.url));
+  const pr = latestPr(t);
+  const canMerge = pr && pr.pr?.state !== "closed" && pr.pr?.state !== "merged";
   const [merging, setMerging] = useState(false);
   const merge = async () => {
     if (!pr || !confirm(`Squash-merge ${pr.url.replace(/^https:\/\/github\.com\//, "")} and delete its branch?`)) return;
@@ -319,14 +332,11 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
             <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
         )}
-        {pr?.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
-        {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && (
-          <button disabled={merging} onClick={() => {
-            if (pr && !confirm("Mark this task Done? The pull request will stay unchanged.")) return;
-            task(t.id, "status", { status: "done", message: pr ? "Marked Done manually, PR unchanged" : undefined });
-          }}>Mark Done</button>
-        )}
+        {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
+        {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
+        {t.status === "in_review" && <button disabled={merging} onClick={() => markDone(t)}>
+          {pr && pr.pr?.state !== "merged" ? "Mark done without merging" : "Mark done"}
+        </button>}
         {(!card || (!live && t.status !== "todo")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>
@@ -397,17 +407,16 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
-function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
+export function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const prChip = [...t.artifacts].reverse().find((a) => prNumber(a.url));
+  const prChip = latestPr(t);
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
-  const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
@@ -420,16 +429,16 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
+      {(s || t.waiting || needsAnswer) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
-          {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}><ListChecks /> {subDone}/{subtasks.length}</span>}
         </div>
       )}
+      <ChildProgress parent={t} tasks={subtasks} />
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -553,7 +562,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
     refresh();
     return () => { stop = true; clearTimeout(timer); };
   }, [tab, t.id, live]);
-  const pr = [...t.artifacts].reverse().find(a => prNumber(a.url));
+  const pr = latestPr(t);
   const branch = changes?.branch ?? "task/" + t.id;
   const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
   return (
@@ -565,6 +574,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
       <div className="detail-body">
         <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
         <h2><TaskTitle title={t.title} /></h2>
+        <ChildProgress parent={t} tasks={children} />
         <div className="meta">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />
@@ -606,7 +616,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{c.status.replace("_", " ")}</small></li>)}</ul>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{childReason(c)}</small></li>)}</ul>
           </div>
         )}
         <ol className="timeline">
@@ -951,7 +961,8 @@ export function App() {
             const id = e.dataTransfer.getData("text/task-id");
             const from = parents.get(id);
             if (!from || from.status === col.status) return;
-            task(id, "status", { status: col.status });
+            if (col.status === "done") markDone(from);
+            else task(id, "status", { status: col.status });
           };
           return (
             <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget === col.status ? "drop" : ""}`}

@@ -219,7 +219,8 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .priority.P2 { color: var(--accent); background: var(--accent-soft); }
 .title { font-weight: var(--semibold); line-height: 1.35; letter-spacing: -.005em; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); margin-top: var(--sp-2); }
-.badge.subtasks-badge { font-variant-numeric: tabular-nums; }
+.child-progress { font-size: var(--fs-sm); line-height: 1.5; font-variant-numeric: tabular-nums; }
+.child-progress div:last-child { color: var(--muted); }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2-5); }
 .card.todo .card-foot { flex-wrap: wrap; }
 .card.todo .actions { flex: 1 1 110px; margin: 0; padding: 0; border: 0; min-width: 0; }
