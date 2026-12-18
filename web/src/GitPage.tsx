@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Check, X } from "lucide-react";
+import { fetchGit, fetchGitEvents, fetchGitLog, runGitAction } from "./api/git";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
@@ -48,7 +49,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
     setLoading(true);
     setError("");
     try {
-      const [r, re] = await Promise.all([fetch(`/api/projects/${project.id}/git${refresh ? "?refresh" : ""}`), fetch(`/api/projects/${project.id}/git/events`)]);
+      const [r, re] = await Promise.all([fetchGit(project.id, refresh), fetchGitEvents(project.id)]);
       const body = await r.json().catch(() => ({ error: r.statusText }));
       const ev: GitEvent[] = re.ok ? await re.json() : [];
       if (r.ok) apply(body, ev); else { setError(body.error); setStale(false); }
@@ -65,7 +66,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
     setLoadingMore(true);
     try {
       const skip = info.commits.length + more.length;
-      const r = await fetch(`/api/projects/${project.id}/git/log?skip=${skip}&limit=50`);
+      const r = await fetchGitLog(project.id, skip, 50);
       if (r.ok) {
         const page: { commits: GitCommit[]; hasMore: boolean } = await r.json();
         setMore((m) => [...m, ...page.commits]);
@@ -87,7 +88,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
     setBusy(action);
     setOutput(null);
     try {
-      const r = await fetch(`/api/projects/${project.id}/git/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+      const r = await runGitAction(project.id, action, input);
       const body = await r.json().catch(() => ({ error: r.statusText }));
       if (r.ok) {
         apply(body.info, body.events);
