@@ -43,7 +43,7 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
       }}>
       <button ref={trigger} type="button" className="agent-model-trigger" aria-label={label} aria-haspopup="dialog"
         aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
-        title={`${AGENT_NAMES[agent]} · ${model || "default"}`}
+        title={`Choose agent and model · ${AGENT_NAMES[agent]} · ${model || "default"}`}
         onClick={e => { e.currentTarget.focus(); setOpen(!open); }}>
         <AgentIcon agent={agent} /> {shortLabel(agent, model)} <ChevronDown />
       </button>
