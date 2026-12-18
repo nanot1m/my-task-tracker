@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { expect, test, vi } from "vitest";
 import { ago, cycle, filterTasks, holder, move, prChip, scrollWindow, usesColor, type UiTask } from "../src/ui/board.js";
 import { Api, parseSse, subscribe } from "../src/ui/client.js";
+import { Mutations } from "../src/ui/actions.js";
 
 const task = (id: string, fields: Partial<UiTask> = {}): UiTask => ({
   id, title: `Task ${id}`, description: "", status: "todo", project_id: "p", parent_id: null, depth: 0, created_by: "human:a", assignee: null,
@@ -57,6 +58,8 @@ test("cursor moves between columns and clamps rows; windows follow the focus", (
   expect(move({ col: 2, row: 4 }, "left", lengths)).toEqual({ col: 1, row: 0 });
   expect(move({ col: 0, row: 0 }, "up", lengths)).toEqual({ col: 0, row: 0 });
   expect(move({ col: 0, row: 0 }, "left", [])).toEqual({ col: 0, row: 0 });
+  expect(move({ col: 2, row: 9 }, "clamp", lengths)).toEqual({ col: 2, row: 4 });
+  expect(move({ col: 0, row: 1 }, "clamp", lengths)).toEqual({ col: 0, row: 1 });
   expect(scrollWindow(6, 6, 5, 0)).toBe(0);
   expect(scrollWindow(6, 2, 0, 0)).toBe(0);
   expect(scrollWindow(6, 2, 2, 0)).toBe(1);
@@ -82,8 +85,9 @@ test("subscribe goes live on SSE and reconnects when the stream ends", async () 
   const calls: string[] = [];
   const boards: unknown[] = [];
   const modes: string[] = [];
-  const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+  const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
+    if (init?.method === "DELETE") return Response.json({ deleted: [u.split("/").pop()] });
     calls.push(u);
     if (u.endsWith("/api/stream")) return calls.filter((c) => c.endsWith("/api/stream")).length === 1 ? sseResponse(['[{"id":"a"}]']) : sseResponse(['[{"id":"b"}]'], true);
     throw new Error(`unexpected ${u}`);
@@ -161,6 +165,7 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
     const u = String(url);
     if (u.endsWith("/api/projects")) return Response.json([{ id: "p", name: "Alpha", path: "/a" }, { id: "q", name: "Beta", path: "/b" }]);
     if (u.endsWith("/api/stream")) return sseResponse([JSON.stringify(tasks)], true);
+    if (u.endsWith("/api/codex-models")) return Response.json([]);
     if (u.endsWith("/api/tasks/t1")) return Response.json({ ...tasks[1], events: [
       { id: 1, task_id: "t1", actor: "human:bob", kind: "created", body: "Ship the TUI", created_at: "2026-12-18T10:00:00.000Z" },
       { id: 2, task_id: "t1", actor: "agent:6a6dc1", kind: "update", body: "writing tests", created_at: "2026-12-18T10:05:00.000Z" },
@@ -169,7 +174,7 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
   });
   const stdout = new FakeStdout();
   const stdin = new FakeStdin();
-  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch) }), {
+  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch), mutations: new Mutations("http://x", fetchImpl as never) }), {
     stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false,
   });
   const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -201,6 +206,14 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
   expect(plain()).toContain("⚙6a6dc1 update writing tests");
   stdin.type("\u001b"); await settle();
   expect(plain()).not.toContain("timeline");
+
+  stdin.type("D"); await settle();
+  expect(plain()).toContain("Delete task t1");
+  stdin.type("n"); await settle();
+  expect(plain()).not.toContain("Delete task t1");
+  expect(fetchImpl).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+  stdin.type("D"); await settle(); stdin.type("y"); await settle();
+  expect(fetchImpl).toHaveBeenCalledWith("http://x/api/tasks/t1", expect.objectContaining({ method: "DELETE" }));
 
   stdout.columns = 50;
   stdout.emit("resize"); await settle();

@@ -16,6 +16,7 @@ import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
 import { Cleaner, planSweep, runSweep } from "./cleanup.js";
+import { deleteTask } from "./delete.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -33,12 +34,14 @@ const actor = defaultActor();
 const gitCache = new GitCache(Number(process.env.TT_GIT_CACHE_MS ?? 3000));
 const clients = new Set<ServerResponse>();
 const codexBin = codexBinary();
+const WORKTREE_DIR = join(homedir(), ".my-task-tracker", "worktrees");
 const sessions = new SessionManager(store, {
-  worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
+  worktreeDir: WORKTREE_DIR,
   fallbackCwd: WORKDIR,
   dbPath: DB_PATH,
   maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
+  maxResolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1),
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
   codexBin,
@@ -85,7 +88,7 @@ const agentClients = new Set<ServerResponse>();
 const board = () => {
   const waiting = new Set(sessions.waiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -129,6 +132,11 @@ setInterval(() => {
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && path === "/api/board") return json(res, 200, board());
+  if (req.method === "GET" && path === "/api/settings") return json(res, 200, sessions.limits());
+  if (req.method === "POST" && path === "/api/settings") {
+    const body = await readBody(req);
+    return json(res, 200, sessions.setLimits({ max_sessions: body.max_sessions, max_per_goal: body.max_per_goal, max_resolvers: body.max_resolvers }));
+  }
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
     const body = await readBody(req);
@@ -191,6 +199,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       depends_on: body.depends_on as string[] | undefined,
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
       status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
+      auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
     }));
   }
   const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary|\/stream)?$/.exec(path);
@@ -279,6 +288,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
+  if (req.method === "DELETE" && !action) return json(res, 200, deleteTask(store, actor, id, WORKTREE_DIR));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -294,6 +304,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
       return json(res, 200, store.move(actor, id, { status, before }));
+    }
+    case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
+    case "auto-merge": {
+      if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
+      return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
     }
     case "answer":
       if (!message) throw new StoreError("message is required");
@@ -357,7 +372,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
-      if (req.method === "POST") { sessions.schedule(); broadcast(); }
+      if (req.method === "POST" || req.method === "DELETE") { sessions.schedule(); broadcast(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(res, path);
   } catch (e) {

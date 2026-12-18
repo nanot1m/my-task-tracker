@@ -43,10 +43,14 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
     const todo = host.querySelector(".column.todo")!;
     expect(todo.querySelector(".col-hint")).toBeNull();
     const tipBtn = todo.querySelector("h2 .info-tip-btn")!;
-    const tip = todo.querySelector(`#${tipBtn.getAttribute("aria-describedby")}`)!;
+    act(() => { tipBtn.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    const tip = document.getElementById(tipBtn.getAttribute("aria-describedby")!)!;
     expect(tip.getAttribute("role")).toBe("tooltip");
     expect(tip.textContent).toContain("start an agent automatically");
-    expect(host.querySelector(".column.backlog [role=tooltip]")?.textContent).toContain("Nothing here starts on its own");
+    act(() => { tipBtn.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })); });
+    expect(document.getElementById("col-hint-todo")).toBeNull();
+    act(() => { host.querySelector(".column.backlog .info-tip-btn")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    expect(document.querySelector("[role=tooltip]")?.textContent).toContain("Nothing here starts on its own");
     expect(todo.querySelector(".card .pickup.ready")?.textContent).toContain("ready for automatic pickup");
     expect(todo.querySelector(".card .pickup.human")?.textContent).toContain("tim will do this · no automatic pickup");
     expect(host.querySelector(".column.backlog .card .pickup")).toBeNull();

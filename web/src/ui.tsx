@@ -1,5 +1,6 @@
 import { CircleAlert, Info, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { Popover } from "./popover";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
   return (
@@ -47,10 +48,13 @@ export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactN
 }
 
 export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+  const [shown, setShown] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
   return (
-    <span className="info-tip">
-      <button type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
-      <span role="tooltip" id={id} className="tooltip">{text}</span>
+    <span className="info-tip" onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)}
+      onFocus={() => setShown(true)} onBlur={() => setShown(false)}>
+      <button ref={button} type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
+      {shown && <Popover anchor={button} align="center" role="tooltip" id={id} className="tooltip">{text}</Popover>}
     </span>
   );
 }

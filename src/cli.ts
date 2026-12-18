@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { resolve } from "node:path";
-import { Store, StoreError, STATUSES, type Status, type Task } from "./store.js";
+import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { dataDir, defaultActor, defaultDbPath } from "./config.js";
+import { deleteTask } from "./delete.js";
 import { fmtSize, planSweep, runSweep } from "./cleanup.js";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
@@ -74,6 +75,20 @@ project.command("cleanup <name>").description("remove worktrees and task branche
       store.close();
     }
   });
+const DEFAULT_LIMITS = { max_sessions: Number(process.env.TT_MAX_SESSIONS ?? 3), max_per_goal: Number(process.env.TT_MAX_PER_GOAL ?? 2), max_resolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1) };
+const fmtLimits = (l: Limits) => `max parallel agents: ${l.max_sessions}\nmax parallel agents per parent task: ${l.max_per_goal}\nmax parallel conflict resolvers: ${l.max_resolvers}`;
+const settings = program.command("settings").description("show scheduler settings");
+settings.action(() => withStore((s, _actor, opts) => { const l = s.limits(DEFAULT_LIMITS); out(opts, l, () => fmtLimits(l)); })());
+settings.command("set").description(`change scheduler settings (${LIMIT_RANGE.min}..${LIMIT_RANGE.max}); the running server applies them without a restart`)
+  .option("--max-sessions <n>", "max parallel agents")
+  .option("--max-per-goal <n>", "max parallel agents per parent task")
+  .option("--max-resolvers <n>", "max parallel conflict resolvers (their own pool, not counted against the caps above)")
+  .action((o: { maxSessions?: string; maxPerGoal?: string; maxResolvers?: string }) =>
+    withStore((s, _actor, opts) => {
+      if (o.maxSessions === undefined && o.maxPerGoal === undefined && o.maxResolvers === undefined) throw new StoreError("pass --max-sessions, --max-per-goal and/or --max-resolvers");
+      const l = s.setLimits({ max_sessions: o.maxSessions, max_per_goal: o.maxPerGoal, max_resolvers: o.maxResolvers }, DEFAULT_LIMITS);
+      out(opts, l, () => fmtLimits(l));
+    })());
 
 program.command("create <title>")
   .description("create a task")
@@ -82,9 +97,11 @@ program.command("create <title>")
   .option("-p, --parent <id>")
   .option("-a, --assignee <actor>")
   .option("--ready", "start in todo, ready for pickup, instead of backlog")
-  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean }) =>
+  .option("--auto-merge", "merge the PR automatically once checks pass (default: the project toggle)")
+  .option("--no-auto-merge", "never merge the PR automatically")
+  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean; autoMerge?: boolean }) =>
     withStore((s, actor, opts) => {
-      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog" });
+      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog", auto_merge: o.autoMerge });
       out(opts, t, () => fmt(t));
     })());
 
@@ -119,7 +136,7 @@ program.command("show <id>")
       const t = s.get(id);
       const events = s.events(id);
       out(opts, { ...t, events }, () =>
-        [fmt(t), t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
+        [fmt(t), `auto-merge: ${s.autoMerge(t) ? "on" : "off"}${t.auto_merge === null ? " (project default)" : ""}`, t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
           .filter(Boolean).join("\n"));
     })());
 
@@ -159,6 +176,20 @@ program.command("done <id>").description("mark a task done")
   .option("-m, --message <text>")
   .action((id: string, o: { message?: string }) =>
     withStore((s, actor, opts) => { const t = s.setStatus(actor, id, "done", o.message); out(opts, t, () => fmt(t)); })());
+
+program.command("delete <id>").description("permanently delete a task and its subtasks; removes the task worktree and local branch, keeps any PR")
+  .action((id: string) =>
+    withStore((s, actor, opts) => {
+      const r = deleteTask(s, actor, id);
+      out(opts, r, () => [`deleted ${r.deleted.join(", ")}`, ...r.cleanup].join("\n"));
+    })());
+
+program.command("auto-merge <id> <on|off>").description("merge the task's PR automatically once checks pass")
+  .action((id: string, value: string) => withStore((s, actor, opts) => {
+    if (value !== "on" && value !== "off") throw new StoreError("expected on or off");
+    const t = s.setTaskAutoMerge(actor, id, value === "on");
+    out(opts, t, () => fmt(t));
+  })());
 
 program.command("artifact <id> <url>").description("attach a PR, branch, or file link")
   .option("-l, --label <text>")

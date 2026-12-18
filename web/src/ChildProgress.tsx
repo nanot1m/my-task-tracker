@@ -6,6 +6,7 @@ function stage(t: Task) {
   if (t.status === "cancelled") return "cancelled";
   if (t.question || t.poll?.status === "open") return "blocked on input";
   if (t.waiting) return "queued for slot";
+  if ((t.status === "todo" || t.status === "backlog") && t.blocked_by?.length) return "waiting on " + t.blocked_by.map((id) => "#" + id).join(", ");
   if (t.session?.status === "paused") return "blocked (paused)";
   if (t.status === "blocked") return "blocked";
   if (t.status === "in_review") return "in review";
@@ -26,7 +27,7 @@ export function ChildProgress({ parent, tasks }: { parent: Task; tasks: Task[] }
   const pending = tasks.length - done - (counts.get("cancelled") ?? 0);
   const state = stage(parent);
   const verification = parent.status === "cancelled" ? "parent cancelled"
-    : pending ? "waiting for children"
+    : pending ? `waiting on ${pending} of ${tasks.length} subtasks`
     : !done ? "all children cancelled"
     : parent.status === "done" ? "parent completed"
     : state === "to start" ? "ready"
@@ -37,7 +38,7 @@ export function ChildProgress({ parent, tasks }: { parent: Task; tasks: Task[] }
     {[...counts].map(([label, count]) => <span key={label}> · {count} {label}</span>)}
     <div>Final verification · {verification}</div>
     {parent.status !== "cancelled" && parent.status !== "done" &&
-      <div>Run starts only the parent. Run children separately.</div>}
+      <div>{pending ? "Run schedules the ready subtasks; the parent waits here until all are done." : "Run starts the verification session."}</div>}
   </div>;
 }
 

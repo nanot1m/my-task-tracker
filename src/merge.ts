@@ -13,10 +13,11 @@ export interface PrInfo {
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
   headRefName: string;
   baseRefOid?: string;
+  createdAt?: string;
   statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
 }
 
-const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,statusCheckRollup";
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,createdAt,statusCheckRollup";
 
 const gh = async (args: string[], cwd?: string) => {
   try {
@@ -79,8 +80,8 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   return store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
 };
 
-// Auto-merge fires once per "done" status event posted by an agent on a project that opted in,
-// then re-polls PRs it skipped only because GitHub was still computing checks or mergeability.
+// Auto-merge fires once per "done" status event posted by an agent on a task that opted in (or when
+// a human turns the task's auto-merge on after that), then re-polls PRs it skipped only because GitHub was still computing checks or mergeability.
 export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
@@ -94,10 +95,12 @@ export class AutoMerger {
     if (!events.length) return;
     this.last = events.at(-1)!.id;
     for (const e of events) {
-      if (e.kind !== "status" || !e.body.startsWith("done") || !e.actor.startsWith("agent:") || this.busy.has(e.task_id)) continue;
+      const agentDone = e.kind === "status" && e.body.startsWith("done") && e.actor.startsWith("agent:");
+      const enabled = e.kind === "update" && e.body === "auto-merge on";
+      if (!(agentDone || enabled) || this.busy.has(e.task_id)) continue;
       const task = this.store.get(e.task_id);
       const url = this.store.pullRequest(task.id);
-      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      if ((enabled && task.status !== "done") || this.store.manuallyDone(task.id) || !this.store.autoMerge(task) || !url) continue;
       this.start(task.id, url);
     }
   }
@@ -107,7 +110,7 @@ export class AutoMerger {
       if (this.busy.has(id)) continue;
       const task = this.store.get(id);
       const url = this.store.pullRequest(id);
-      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      if (this.store.manuallyDone(task.id) || !this.store.autoMerge(task) || !url) continue;
       this.start(id, url, true);
     }
   }
