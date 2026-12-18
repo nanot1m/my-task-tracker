@@ -661,6 +661,18 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
   }
   .msg.user :focus-visible, .tc.user :focus-visible { outline-color: var(--on-accent); }
 }
+.nested { margin-top: var(--sp-2); }
+.nested-toggle { padding: 0; font-size: var(--fs-sm); color: var(--muted); }
+.nested-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.nested-list { list-style: none; margin: var(--sp-1) 0 0; padding: 0 0 0 var(--sp-2); border-left: 2px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); }
+.nested-child { padding: var(--sp-1) var(--sp-1-5); border-radius: var(--radius); background: var(--surface-2); transition: opacity .12s; }
+.nested-child.dragging { opacity: .45; }
+.nested-child.selected { outline: 2px solid var(--accent); }
+.nested-child.needs-answer { background: color-mix(in srgb, var(--warn-soft) 35%, var(--surface)); }
+.nested-child.done .title, .nested-child.cancelled .title { color: var(--muted); }
+.nested-child.cancelled .title { text-decoration: line-through; }
+.nested-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1-5); }
+.nested-row .title { flex: 1 1 120px; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .agent-tabs .input { height: var(--control-h); }
 details.agent-group summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: var(--sp-1-5); color: var(--muted); }
 details.agent-group summary::before { content: "▸"; font-size: var(--fs-sm); }

@@ -5,7 +5,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
+import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -418,7 +418,65 @@ function PickupBadge({ t }: { t: Task }) {
   return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
 }
 
-export function Card({ task: t, parents, project, selected, onSelect, onReorder }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
+function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; onSelect: (id: string) => void }) {
+  const [showChat, setShowChat] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [agent] = useProjectAgent(t.project_id);
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const run = async () => {
+    setError(null);
+    setLaunching(true);
+    const model = localStorage.getItem(`tt.model.${t.project_id ?? "global"}.${agent}`) || undefined;
+    const err = await post(`/api/tasks/${t.id}/launch`, { agent, model });
+    setLaunching(false);
+    if (err) setError(`Launch failed: ${err}`);
+  };
+  const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
+  return (
+    <li className={cls} draggable
+      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}>
+      <div className="nested-row">
+        <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
+        {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
+        <Avatar id={t.assignee} />
+        {!live && t.status !== "done" && t.status !== "cancelled" &&
+          <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
+        {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
+      </div>
+      {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+      {showChat && <TaskChat id={t.id} live={live} />}
+    </li>
+  );
+}
+
+function NestedChildren({ parent, children, selectedId, onSelect }: { parent: Task; children: Task[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const key = `tt.nest.${parent.id}`;
+  const [stored, setStored] = useState(() => localStorage.getItem(key));
+  const collapsed = stored === null ? children.length > 5 : stored === "1";
+  const toggle = () => {
+    const next = collapsed ? "0" : "1";
+    localStorage.setItem(key, next);
+    setStored(next);
+  };
+  const done = children.filter(c => c.status === "done").length;
+  return (
+    <div className="nested">
+      <button className="quiet nested-toggle" aria-expanded={!collapsed} onClick={toggle}>
+        <ChevronDown /> {children.length} subtask{children.length === 1 ? "" : "s"} here{done ? ` · ${done} done` : ""}
+      </button>
+      {!collapsed && <ul className="nested-list">
+        {children.map(c => <NestedChild key={c.id} t={c} selected={c.id === selectedId} onSelect={onSelect} />)}
+      </ul>}
+    </div>
+  );
+}
+
+export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -461,6 +519,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder 
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
+      {nested.length > 0 && <NestedChildren parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} />}
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -1014,10 +1073,11 @@ export function App() {
             task(id, "move", { status: col.status, before });
           };
           const reorder = (id: string, direction: -1 | 1) => {
-            const i = items.findIndex((t) => t.id === id);
-            const target = direction === -1 ? items[i - 1] : items[i + 2];
+            const { roots } = nestTasks(items, parents);
+            const i = roots.findIndex((t) => t.id === id);
+            const target = direction === -1 ? roots[i - 1] : roots[i + 2];
             if (direction === -1 && i <= 0) return;
-            if (direction === 1 && i >= items.length - 1) return;
+            if (direction === 1 && i >= roots.length - 1) return;
             move(id, target?.id ?? null);
           };
           const onDrop = (e: React.DragEvent) => {
@@ -1056,10 +1116,10 @@ export function App() {
                     {group && <h3 className="task-group">
                       {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
                     </h3>}
-                    {members.map((t) => <Fragment key={t.id}>
+                    {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
                       {line === t.id && <div className="drop-line" aria-hidden />}
-                      <Card task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} onReorder={group ? undefined : reorder} />
-                    </Fragment>)}
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} onReorder={group ? undefined : reorder} />
+                    </Fragment>); })()}
                   </Fragment>
                 ))}
                 {line === null && <div className="drop-line" aria-hidden />}
