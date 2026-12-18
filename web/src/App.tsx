@@ -391,7 +391,7 @@ function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; ca
         {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
         {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
         {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
-        {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
+        {!live && !t.waiting && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
             <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
               {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
@@ -510,6 +510,17 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
+function QueuedBadge({ t }: { t: Task }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!t.waiting) return null;
+  const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
+  return <>
+    <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> Queued, {t.slot ?? "waiting for a slot"}</span>
+    <button className="quiet" title="Remove this task from the launch queue" onClick={cancel}>Cancel queue</button>
+    {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+  </>;
+}
+
 function PickupBadge({ t }: { t: Task }) {
   const hint = pickupHint(t);
   if (!hint) return null;
@@ -555,7 +566,7 @@ function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: 
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
         <Avatar id={t.assignee} />
-        {!live && t.status !== "done" && t.status !== "cancelled" &&
+        {!live && !t.waiting && t.status !== "done" && t.status !== "cancelled" &&
           <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
         {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
       </div>
@@ -629,7 +640,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+          <QueuedBadge t={t} />
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -806,7 +817,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+          <QueuedBadge t={t} />
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>

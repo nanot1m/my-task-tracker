@@ -66,6 +66,7 @@ export interface AgentNode extends Session {
   last_activity_at: string | null;
   last_activity: string | null;
 }
+export type QueuedLaunch = Task & { queued: true; slot: string };
 export interface AgentGraphView { nodes: AgentNode[]; edges: AgentGraph["edges"] }
 
 export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
@@ -117,9 +118,7 @@ export class SessionManager {
     const parentSessionId = opts.parent ?? null;
     if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model))) throw new StoreError("invalid model id");
     const agent: Agent = opts.agent ?? "claude";
-    const task = this.store.get(taskId);
-    if ((!opts.onResolved && task.status === "done") || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
-    if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
+    const task = this.assertLaunchable(taskId, !!opts.onResolved);
     this.checkCaps(taskId, !!opts.onResolved);
     const url = opts.onResolved && this.store.pullRequest(taskId);
     if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
@@ -133,6 +132,13 @@ export class SessionManager {
       return this.spawn(task, { cwd, branch, resumed, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
     }
     return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
+  }
+
+  private assertLaunchable(taskId: string, resolving: boolean): Task {
+    const task = this.store.get(taskId);
+    if ((!resolving && task.status === "done") || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
+    if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
+    return task;
   }
 
   message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
@@ -220,16 +226,33 @@ export class SessionManager {
       return busy >= max_resolvers ? `waiting for a resolver slot, ${busy} of ${max_resolvers} resolving` : null;
     }
     const normal = workers(active);
-    if (normal.length >= max_sessions) return `waiting for a slot, ${normal.length}/${max_sessions} running`;
+    if (normal.length >= max_sessions) return `waiting for a slot (${normal.length}/${max_sessions} running)`;
     const root = this.store.rootOf(taskId);
     const inGoal = normal.filter((s) => this.store.rootOf(s.task_id) === root).length;
-    return inGoal >= max_per_goal ? `waiting for a slot, ${inGoal}/${max_per_goal} running under this parent task` : null;
+    return inGoal >= max_per_goal ? `waiting for a slot (${inGoal}/${max_per_goal} running under this parent task)` : null;
   }
 
-  // Explicit Run keeps the direct session response for leaves and conflict resolution.
-  run(actor: string, id: string, opts: Parameters<SessionManager["launch"]>[1] = {}) {
+  // Why a queued task has not started, with its place in the launch order; null once it is no longer waiting.
+  queuedState(id: string, active = this.store.activeSessions(), order = this.waiting()): string | null {
+    const position = order.indexOf(id);
+    if (position < 0) return null;
+    return `${this.slotReason(id, active) ?? "waiting for a slot"}, position ${position + 1}`;
+  }
+
+  // Explicit Run keeps the direct session response for leaves and conflict resolution; a full pool queues the leaf instead.
+  run(actor: string, id: string, opts: Parameters<SessionManager["launch"]>[1] = {}): Session | Task | QueuedLaunch {
     if (opts.onResolved) return this.launch(id, opts);
     if (!this.store.list({ parent_id: id }).length) {
+      if (this.slotReason(id)) {
+        this.assertLaunchable(id, false);
+        if (this.store.activeSessions().some((s) => s.task_id === id)) throw new StoreError(`task ${id} already has a running session`);
+        if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model))) throw new StoreError("invalid model id");
+        this.store.enqueue(actor, id, false, { agent: opts.agent, model: opts.model, parent: opts.parent });
+        const state = this.queuedState(id)!;
+        this.store.update(actor, id, `queued, ${state}`);
+        this.onChange();
+        return { ...this.store.get(id), queued: true, slot: state };
+      }
       const session = this.launch(id, opts);
       // A manual launch also consumes any pending scheduler attempt.
       this.store.reserveLaunch(id);
@@ -244,6 +267,13 @@ export class SessionManager {
     this.store.enqueue(actor, id, false, opts);
     this.schedule();
     return this.store.get(id);
+  }
+
+  cancelQueued(actor: string, id: string): Task {
+    if (!this.waiting().includes(id)) throw new StoreError(`task ${id} is not queued`);
+    const task = this.store.dequeue(actor, id);
+    this.onChange();
+    return task;
   }
 
   private initialPrompt(task: Task, actor: string, branch: string | null, resumed: boolean) {

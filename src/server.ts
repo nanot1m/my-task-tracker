@@ -85,9 +85,10 @@ const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<s
 
 const agentClients = new Set<ServerResponse>();
 const board = () => {
-  const waiting = new Set(sessions.waiting());
+  const order = sessions.waiting();
+  const waiting = new Set(order);
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), slot: waiting.has(t.id) ? sessions.queuedState(t.id, active, order) : null, pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -313,6 +314,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
       return json(res, 200, sessions.run(actor, id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
     }
+    case "cancel-queue": return json(res, 200, sessions.cancelQueued(actor, id));
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
       if (!s) throw new StoreError(`task ${id} has no running session`);

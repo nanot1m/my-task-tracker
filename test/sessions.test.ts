@@ -46,7 +46,7 @@ describe("SessionManager", () => {
 
     const busy = store.create("human:a", { title: "busy" });
     mgr.run("human:a", busy.id);
-    expect(mgr.pickupReason(store.get(ready.id))).toBe("waiting for a slot, 1/1 running");
+    expect(mgr.pickupReason(store.get(ready.id))).toBe("waiting for a slot (1/1 running)");
     const queued = store.create("human:a", { title: "queued" });
     store.setStatus("human:a", queued.id, "in_progress");
     expect(mgr.waiting()).toEqual([queued.id, ready.id]);
@@ -73,12 +73,12 @@ describe("SessionManager", () => {
     const other = store.create("human:a", { title: "other", status: "todo" });
     expect(mgr.limits()).toEqual({ max_sessions: 1, max_per_goal: 1, max_resolvers: 1 });
     expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
-    expect(mgr.pickupReason(store.get(other.id))).toBe("waiting for a slot, 1/1 running");
+    expect(mgr.pickupReason(store.get(other.id))).toBe("waiting for a slot (1/1 running)");
 
     expect(mgr.setLimits({ max_sessions: 3 })).toEqual({ max_sessions: 3, max_per_goal: 1, max_resolvers: 1 });
     expect(store.activeSessions().map((s) => s.task_id)).toEqual([first.id, other.id]);
-    expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for a slot, 1/1 running under this parent task");
-    expect(mgr.slotReason(second.id)).toBe("waiting for a slot, 1/1 running under this parent task");
+    expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for a slot (1/1 running under this parent task)");
+    expect(mgr.slotReason(second.id)).toBe("waiting for a slot (1/1 running under this parent task)");
 
     expect(() => mgr.setLimits({ max_per_goal: 0 })).toThrow(/between 1 and 20/);
     expect(() => mgr.setLimits({ max_sessions: 21 })).toThrow(/between 1 and 20/);
@@ -90,7 +90,7 @@ describe("SessionManager", () => {
     expect(store.activeSessions()).toHaveLength(3);
     const late = store.create("human:a", { title: "late", status: "todo" });
     expect(mgr.schedule()).toEqual([]);
-    expect(mgr.pickupReason(store.get(late.id))).toBe("waiting for a slot, 3/1 running");
+    expect(mgr.pickupReason(store.get(late.id))).toBe("waiting for a slot (3/1 running)");
     expect(() => mgr.launch(late.id)).toThrow(/max 1 concurrent/);
 
     const again = new SessionManager(store, { ...setup("true").cfg, dbPath: join(tmpdir(), "unused.db") }, () => {});
@@ -215,6 +215,52 @@ describe("SessionManager", () => {
     expect(() => mgr.launch(third.id)).toThrow(/concurrent/);
     expect(mgr.stopAll()).toBe(2);
     await until(() => store.activeSessions().length === 0);
+  });
+
+  it("queues a Run that hits the cap, keeping its agent, and starts it when a session exits", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+    const busy = store.create("human:a", { title: "busy" });
+    const first = store.create("human:a", { title: "first" });
+    const second = store.create("human:a", { title: "second" });
+    expect(mgr.run("human:a", busy.id)).toMatchObject({ task_id: busy.id });
+    expect(mgr.run("human:a", first.id, { agent: "codex", model: "o4-mini" })).toMatchObject({ id: first.id, queued: true, status: "in_progress", slot: "waiting for a slot (1/1 running), position 1" });
+    expect(mgr.run("human:a", second.id)).toMatchObject({ queued: true, slot: "waiting for a slot (1/1 running), position 2" });
+    expect(store.get(first.id).last_update).toBe("queued, waiting for a slot (1/1 running), position 1");
+    expect(store.scheduling(first.id)).toMatchObject({ attempted: false, options: { agent: "codex", model: "o4-mini" } });
+    expect(mgr.waiting()).toEqual([first.id, second.id]);
+    expect(mgr.queuedState(second.id)).toBe("waiting for a slot (1/1 running), position 2");
+    expect(store.sessionsForTask(first.id)).toEqual([]);
+    const held = store.create("human:a", { title: "held", assignee: "human:tim" });
+    expect(() => mgr.run("human:a", held.id)).toThrow(/assigned to human:tim/);
+    expect(() => mgr.run("human:a", busy.id)).toThrow(/already has a running session/);
+
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
+    const started = store.sessionsForTask(first.id)[0]!;
+    expect(started).toMatchObject({ agent: "codex", model: "o4-mini" });
+    expect(store.get(first.id).last_update).toMatch(/launched Codex session/);
+    expect(mgr.waiting()).toEqual([second.id]);
+    expect(mgr.queuedState(second.id)).toBe("waiting for a slot (1/1 running), position 1");
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("cancelling a queued launch removes it from the queue and returns the task to Backlog", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+    const busy = store.create("human:a", { title: "busy" });
+    const queued = store.create("human:a", { title: "queued" });
+    mgr.run("human:a", busy.id);
+    mgr.run("human:a", queued.id);
+    expect(mgr.waiting()).toEqual([queued.id]);
+    expect(() => mgr.cancelQueued("human:a", busy.id)).toThrow(/not queued/);
+    expect(mgr.cancelQueued("human:a", queued.id)).toMatchObject({ status: "backlog", last_update: "launch cancelled" });
+    expect(mgr.waiting()).toEqual([]);
+    expect(store.scheduling(queued.id)).toBeUndefined();
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.get(queued.id).status).toBe("backlog");
   });
 
   it.each(["run", "todo"])("schedules ready descendants in parallel via %s and leaves the goal in its column", async mode => {
@@ -799,7 +845,7 @@ describe("automatic conflict resolution", () => {
     expect(store.events(review.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve started (base aaa) ${url}`]);
     expect(store.get(todo.id).status).toBe("todo");
     expect(mgr.waiting()).toEqual([todo.id]);
-    expect(mgr.pickupReason(store.get(todo.id))).toBe("waiting for a slot, 1/1 running");
+    expect(mgr.pickupReason(store.get(todo.id))).toBe("waiting for a slot (1/1 running)");
     expect(() => mgr.launch(todo.id)).toThrow(/max 1 concurrent sessions/);
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
