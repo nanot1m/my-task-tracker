@@ -44,6 +44,8 @@ export interface Task {
   assignee: string | null;
   last_update: string | null;
   position: number;
+  // null inherits the project toggle; see Store.autoMerge.
+  auto_merge: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -77,6 +79,7 @@ export interface CreateInput {
   project?: string | null;
   parent_id?: string | null;
   assignee?: string | null;
+  auto_merge?: boolean;
 }
 
 export const AGENTS = ["claude", "codex"] as const;
@@ -142,6 +145,7 @@ export interface PrStatus {
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
 
 export interface BoardTask extends Task {
+  auto_merge_effective: boolean;
   artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
@@ -273,6 +277,8 @@ CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NO
 const now = () => new Date().toISOString();
 type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve"> & { auto_merge: number; auto_resolve: number };
 const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1 });
+type TaskRow = Omit<Task, "auto_merge"> & { auto_merge: number | null };
+const hydrateTask = (r: TaskRow): Task => ({ ...r, auto_merge: r.auto_merge === null ? null : r.auto_merge === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
 type Artifact = { label: string | null; url: string };
 const parseArtifact = (body: string): Artifact => {
@@ -322,6 +328,7 @@ export class Store {
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    if (!columns("tasks").includes("auto_merge")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
     if (!columns("sessions").includes("model")) this.db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");
@@ -450,9 +457,22 @@ export class Store {
   }
 
   get(id: string): Task {
-    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Task | undefined;
+    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined;
     if (!row) throw new StoreError(`task ${id} not found`);
-    return row;
+    return hydrateTask(row);
+  }
+
+  // Task setting first, then the project toggle; tasks without a project never auto-merge.
+  autoMerge(task: Task): boolean {
+    if (task.auto_merge !== null) return task.auto_merge;
+    return task.project_id ? this.getProject(task.project_id).auto_merge : false;
+  }
+
+  setTaskAutoMerge(actor: string, id: string, on: boolean): Task {
+    this.get(id);
+    this.db.prepare("UPDATE tasks SET auto_merge = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, now(), id);
+    this.log(id, actor, "update", `auto-merge ${on ? "on" : "off"}`);
+    return this.get(id);
   }
 
   list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] {
@@ -466,7 +486,7 @@ export class Store {
       else { where.push("parent_id = ?"); args.push(filter.parent_id); }
     }
     const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY position, created_at`;
-    return this.db.prepare(sql).all(...args) as unknown as Task[];
+    return (this.db.prepare(sql).all(...args) as unknown as TaskRow[]).map(hydrateTask);
   }
 
   events(taskId: string): Event[] {
@@ -572,11 +592,12 @@ export class Store {
     if (status !== "backlog" && status !== "todo") throw new StoreError("a new task starts in backlog or todo");
     const id = newId();
     const ts = now();
+    const autoMerge = input.auto_merge ?? (projectId ? this.getProject(projectId).auto_merge : null);
     this.transaction(() => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
@@ -918,7 +939,7 @@ export class Store {
         : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
         : null;
       return {
-        ...t, artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
+        ...t, auto_merge_effective: this.autoMerge(t), artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
       };
     });
   }

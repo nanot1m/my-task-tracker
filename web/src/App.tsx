@@ -3,7 +3,7 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
@@ -28,6 +28,8 @@ export interface Task {
   assignee: string | null;
   last_update: string | null;
   position: number;
+  auto_merge: boolean | null;
+  auto_merge_effective: boolean;
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
@@ -85,8 +87,9 @@ function conflictLabel(pr: PrStatus | null) {
   return pr.error ? "Last known conflict" : "Merge conflict";
 }
 
-function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
-  if (!pr) return <span className="badge pr-status" title={`Waiting for GitHub status\n${url}`}><GitPullRequest /> …</span>;
+function PrStatusChip({ pr, url, autoMerge }: { pr: PrStatus | null; url: string; autoMerge?: boolean }) {
+  const am = autoMerge === undefined ? null : `auto-merge ${autoMerge ? "on" : "off"}`;
+  if (!pr) return <span className="badge pr-status" title={["Waiting for GitHub status", am, url].filter(Boolean).join("\n")}><GitPullRequest /> …{autoMerge && <Zap aria-label="Auto-merge on" />}</span>;
   const [cls, label] = PR_STATE[pr.state];
   const open = pr.state === "open" || pr.state === "draft";
   const c = pr.checks;
@@ -102,8 +105,17 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
     {pr.review === "approved" ? <ThumbsUp /> : pr.review === "changes_requested" ? <Pencil /> : pr.review === "review_required" ? <Eye /> : null}
     {pr.mergeability === "conflicts" ? <TriangleAlert /> : pr.mergeability === "blocked" ? <Ban /> : null}
   </>);
-  const tip = [label, ...parts, pr.error ? `last refresh failed: ${pr.error}` : null, `updated ${ago(pr.fetched_at)}`, url].filter(Boolean).join("\n");
-  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip}><GitPullRequest /> {label}{icons}</span>;
+  const tip = [label, ...parts, open ? am : null, pr.error ? `last refresh failed: ${pr.error}` : null, `updated ${ago(pr.fetched_at)}`, url].filter(Boolean).join("\n");
+  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip}><GitPullRequest /> {label}{icons}{open && autoMerge && <Zap aria-label="Auto-merge on" />}</span>;
+}
+
+function AutoMergeToggle({ t }: { t: Task }) {
+  const inherited = t.auto_merge === null;
+  return (
+    <label className="auto-merge" title={`Squash-merge this task's PR once an agent marks it done, checks pass and there are no conflicts${inherited ? "\nCurrently following the project setting" : ""}`}>
+      <input type="checkbox" checked={t.auto_merge_effective} onChange={(e) => task(t.id, "auto-merge", { enabled: e.target.checked })} /> Auto-merge
+    </label>
+  );
 }
 
 const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
@@ -536,7 +548,8 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
             #{prNumber(prChip.url)} <ArrowUpRight />
           </a>
-          <PrStatusChip pr={prChip.pr} url={prChip.url} />
+          <PrStatusChip pr={prChip.pr} url={prChip.url} autoMerge={t.auto_merge_effective} />
+          <AutoMergeToggle t={t} />
           {t.conflict_resolution === "resolving" ? <span className="badge review"><Wrench /> Resolving conflicts</span>
             : t.conflict_resolution === "manual" ? <span className="badge danger" title="Automatic conflict resolution gave up; use Resolve conflicts"><TriangleAlert /> needs manual conflict resolution</span>
             : conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
@@ -680,6 +693,7 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           <PickupBadge t={t} />
+          <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
         {t.merge && <div className="merge-history">
@@ -693,7 +707,7 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
           {t.artifacts.filter(a => a.url !== branch).map(a => /^https?:\/\//i.test(a.url)
             ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" title={a.url} className={prNumber(a.url) ? "pr-link" : ""}>
                 {prNumber(a.url) && <GitPullRequest />}<span className="name">{prNumber(a.url) ? `#${prNumber(a.url)}` : a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>
-                {prNumber(a.url) && <PrStatusChip pr={a.pr} url={a.url} />}<ArrowUpRight />
+                {prNumber(a.url) && <PrStatusChip pr={a.pr} url={a.url} autoMerge={t.auto_merge_effective} />}<ArrowUpRight />
               </a>
             : <code key={a.url}>{a.label ?? a.url}</code>)}
         </div>

@@ -50,9 +50,11 @@ program.command("create <title>")
   .option("-p, --parent <id>")
   .option("-a, --assignee <actor>")
   .option("--ready", "start in todo, ready for pickup, instead of backlog")
-  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean }) =>
+  .option("--auto-merge", "merge the PR automatically once checks pass (default: the project toggle)")
+  .option("--no-auto-merge", "never merge the PR automatically")
+  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean; autoMerge?: boolean }) =>
     withStore((s, actor, opts) => {
-      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog" });
+      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog", auto_merge: o.autoMerge });
       out(opts, t, () => fmt(t));
     })());
 
@@ -87,7 +89,7 @@ program.command("show <id>")
       const t = s.get(id);
       const events = s.events(id);
       out(opts, { ...t, events }, () =>
-        [fmt(t), t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
+        [fmt(t), `auto-merge: ${s.autoMerge(t) ? "on" : "off"}${t.auto_merge === null ? " (project default)" : ""}`, t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
           .filter(Boolean).join("\n"));
     })());
 
@@ -127,6 +129,13 @@ program.command("done <id>").description("mark a task done")
   .option("-m, --message <text>")
   .action((id: string, o: { message?: string }) =>
     withStore((s, actor, opts) => { const t = s.setStatus(actor, id, "done", o.message); out(opts, t, () => fmt(t)); })());
+
+program.command("auto-merge <id> <on|off>").description("merge the task's PR automatically once checks pass")
+  .action((id: string, value: string) => withStore((s, actor, opts) => {
+    if (value !== "on" && value !== "off") throw new StoreError("expected on or off");
+    const t = s.setTaskAutoMerge(actor, id, value === "on");
+    out(opts, t, () => fmt(t));
+  })());
 
 program.command("artifact <id> <url>").description("attach a PR, branch, or file link")
   .option("-l, --label <text>")

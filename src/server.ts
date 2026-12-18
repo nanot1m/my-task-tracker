@@ -178,6 +178,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       depends_on: body.depends_on as string[] | undefined,
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
       status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
+      auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
     }));
   }
   const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary|\/stream)?$/.exec(path);
@@ -281,6 +282,10 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
       return json(res, 200, store.move(actor, id, { status, before }));
+    }
+    case "auto-merge": {
+      if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
+      return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
     }
     case "answer":
       if (!message) throw new StoreError("message is required");
