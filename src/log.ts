@@ -13,6 +13,16 @@ export const readSessionLog = (id: string, after = 0): { lines: LogLine[]; next:
   return { lines: raw.slice(after).map(parseLine).filter((l): l is LogLine => l !== null), next: raw.length };
 };
 
+// stdout and stderr pipes race, so an agent's own error message beats trailing raw stderr noise.
+export const startupError = (id: string): string | undefined => {
+  const path = sessionLogPath(id);
+  if (!existsSync(path)) return undefined;
+  const raw = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  const errors = raw.map((r) => ({ parsed: parseLine(r), structured: !r.startsWith('{"type":"stderr"') })).filter((l) => l.parsed?.kind === "stderr");
+  const pick = errors.findLast((l) => l.structured) ?? errors.at(-1);
+  return pick?.parsed?.text.split("\n").filter(Boolean).at(-1);
+};
+
 const parseLine = (raw: string): LogLine | null => {
   let m: Record<string, unknown>;
   try { m = JSON.parse(raw); } catch { return { kind: "stderr", text: raw }; }
