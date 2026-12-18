@@ -1,5 +1,5 @@
 import { ModelPicker, useModels } from "./ModelPicker";
-import { activity, needsAttention } from "./activity";
+import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
@@ -31,7 +31,7 @@ export interface Task {
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
-  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
+  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null } | null;
   waiting: boolean;
   pickup: string | null;
 }
@@ -453,7 +453,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
-          {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
+          {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
@@ -601,7 +601,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           <Actor id={t.assignee} />
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && s && <span className="badge">{s.model || "default"}</span>}
-          {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
+          {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           <PickupBadge t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
