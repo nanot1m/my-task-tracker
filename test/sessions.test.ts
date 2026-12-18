@@ -154,12 +154,13 @@ describe("SessionManager", () => {
   it.each(["run", "status"])("schedules ready descendants in parallel via %s", async mode => {
     const { store, mgr } = setup("sleep 5");
     const goal = store.create("human:a", { title: "goal" });
-    const child = (title: string, parent_id = goal.id) => store.create("human:a", { title, parent_id });
+    const child = (title: string, parent_id = goal.id) => store.create("human:a", { title, parent_id, status: "todo" });
     const nested = child("nested");
+    const parked = store.create("human:a", { title: "parked", parent_id: goal.id });
     const first = child("first", nested.id);
     const second = child("second");
     const third = child("third");
-    const dependent = store.create("human:a", { title: "later", parent_id: goal.id, depends_on: [first.id] });
+    const dependent = store.create("human:a", { title: "later", parent_id: goal.id, depends_on: [first.id], status: "todo" });
     const owned = child("owned");
     store.claim("human:a", owned.id);
     const unrelated = store.create("human:a", { title: "unrelated" });
@@ -173,11 +174,13 @@ describe("SessionManager", () => {
     expect(mgr.waiting()).toEqual([third.id]);
     expect(store.get(dependent.id).status).toBe("todo");
     expect(store.get(unrelated.id).status).toBe("backlog");
+    expect(store.get(parked.id).status).toBe("backlog");
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
     store.setStatus("human:a", first.id, "done");
     const next = mgr.schedule();
     expect(next.map(s => s.task_id)).toEqual([third.id, dependent.id]);
+    expect(store.get(parked.id).status).toBe("backlog");
     expect(next.every(s => s.agent === (mode === "run" ? "codex" : "claude"))).toBe(true);
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
@@ -186,7 +189,7 @@ describe("SessionManager", () => {
   it("recovers child failures and waits for merge evidence before one verification across restarts", async () => {
     const { dir, store, mgr, cfg } = setup("exit 1");
     const goal = store.create("human:a", { title: "goal" });
-    const child = store.create("human:a", { title: "implementation", parent_id: goal.id });
+    const child = store.create("human:a", { title: "implementation", parent_id: goal.id, status: "todo" });
     mgr.run("human:a", goal.id);
     await until(() => !store.activeSessions().length);
     for (const status of ["in_progress", "blocked", "cancelled"] as const) {
@@ -223,7 +226,7 @@ describe("SessionManager", () => {
   it("keeps reservations across retries and restart and skips existing sessions", async () => {
     const { dir, store, mgr, cfg } = setup("true", { maxSessions: 1 });
     const goal = store.create("human:a", { title: "goal" });
-    const child = (title: string) => store.create("human:a", { title, parent_id: goal.id });
+    const child = (title: string) => store.create("human:a", { title, parent_id: goal.id, status: "todo" });
     const previous = child("previous");
     mgr.run("human:a", previous.id);
     await until(() => !store.activeSessions().length);
@@ -245,7 +248,6 @@ describe("SessionManager", () => {
   it("schedules unassigned in_progress tasks and skips backlog", async () => {
     const { store, mgr } = setup(`sleep 5`, { maxSessions: 1 });
     const todo = store.create("human:a", { title: "backlog" });
-    store.setStatus("human:a", todo.id, "backlog");
     const first = store.create("human:a", { title: "first" });
     const second = store.create("human:a", { title: "second" });
     const taken = store.create("human:a", { title: "taken" });
@@ -272,13 +274,12 @@ describe("SessionManager", () => {
 
   it("picks up ready Todo leaves when slots open and skips humans, backlog and dependencies", async () => {
     const { store, mgr, cfg } = setup("sleep 5", { maxSessions: 1 });
-    const first = store.create("human:a", { title: "first" });
-    const second = store.create("human:a", { title: "second" });
-    const taken = store.create("human:a", { title: "taken" });
+    const first = store.create("human:a", { title: "first", status: "todo" });
+    const second = store.create("human:a", { title: "second", status: "todo" });
+    const taken = store.create("human:a", { title: "taken", status: "todo" });
     store.claim("human:a", taken.id);
     const backlog = store.create("human:a", { title: "backlog" });
-    store.setStatus("human:a", backlog.id, "backlog");
-    const dependent = store.create("human:a", { title: "dependent", depends_on: [first.id] });
+    const dependent = store.create("human:a", { title: "dependent", depends_on: [first.id], status: "todo" });
     expect(mgr.waiting()).toEqual([first.id, second.id]);
     expect(store.get(first.id).status).toBe("todo");
     expect(mgr.schedule().map(s => s.task_id)).toEqual([first.id]);
@@ -302,14 +303,14 @@ describe("SessionManager", () => {
 
   it("does not restart a Todo task after a failure unless a human moves it back", async () => {
     const { store, mgr } = setup("exit 1");
-    const t = store.create("human:a", { title: "x" });
+    const t = store.create("human:a", { title: "x", status: "todo" });
     const [s] = mgr.schedule();
     await until(() => store.getSession(s!.id).status === "exited");
     expect(store.get(t.id).status).toBe("in_progress");
     expect(mgr.schedule()).toEqual([]);
     store.claim("agent:x", t.id);
     store.release("agent:x", t.id);
-    expect(store.get(t.id).status).toBe("todo");
+    expect(store.get(t.id).status).toBe("backlog");
     expect(mgr.waiting()).toEqual([]);
     expect(mgr.schedule()).toEqual([]);
     store.setStatus("agent:x", t.id, "todo");
@@ -322,10 +323,9 @@ describe("SessionManager", () => {
 
   it("promotes a Todo goal, starts its ready Todo children and leaves Backlog children alone", async () => {
     const { store, mgr } = setup("sleep 5");
-    const goal = store.create("human:a", { title: "goal" });
-    const ready = store.create("human:a", { title: "ready", parent_id: goal.id });
+    const goal = store.create("human:a", { title: "goal", status: "todo" });
+    const ready = store.create("human:a", { title: "ready", parent_id: goal.id, status: "todo" });
     const later = store.create("human:a", { title: "later", parent_id: goal.id });
-    store.setStatus("human:a", later.id, "backlog");
     expect(mgr.waiting()).toEqual([ready.id]);
     expect(store.get(goal.id).status).toBe("todo");
     expect(mgr.schedule().map(s => s.task_id)).toEqual([ready.id]);

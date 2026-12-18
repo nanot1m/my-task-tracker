@@ -65,8 +65,11 @@ export interface GitEvent {
   created_at: string;
 }
 
+export type InitialStatus = "backlog" | "todo";
+
 export interface CreateInput {
   depends_on?: string[];
+  status?: InitialStatus;
   title: string;
   description?: string;
   project?: string | null;
@@ -152,7 +155,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'todo',
+  status TEXT NOT NULL DEFAULT 'backlog',
   project_id TEXT REFERENCES projects(id),
   parent_id TEXT REFERENCES tasks(id),
   depth INTEGER NOT NULL DEFAULT 0,
@@ -253,6 +256,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(project_id, session_id);
+CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
@@ -312,6 +316,23 @@ export class Store {
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
+    this.migrateOnce("backlog", () => {
+      // Todo becomes the automatic-pickup column, so pre-existing unassigned Todo work must not launch on upgrade.
+      const ts = now();
+      const ids = (this.db.prepare("SELECT id FROM tasks WHERE status = 'todo' AND assignee IS NULL").all() as { id: string }[]).map((r) => r.id);
+      for (const id of ids) {
+        this.db.prepare("UPDATE tasks SET status = 'backlog', updated_at = ? WHERE id = ?").run(ts, id);
+        this.log(id, "system", "status", "backlog: moved from Todo during upgrade; move it back to Todo when it is ready for pickup");
+      }
+    });
+  }
+
+  private migrateOnce(name: string, apply: () => void) {
+    this.transaction(() => {
+      if (this.db.prepare("SELECT 1 FROM migrations WHERE name = ?").get(name)) return;
+      apply();
+      this.db.prepare("INSERT INTO migrations (name, applied_at) VALUES (?, ?)").run(name, now());
+    });
   }
 
   addProject(name: string, path: string): Project {
@@ -515,13 +536,15 @@ export class Store {
       for (let ancestor = input.parent_id; ancestor; ancestor = this.get(ancestor).parent_id)
         if (ancestor === dependency) throw new StoreError("cannot depend on an ancestor");
     }
+    const status: InitialStatus = input.status ?? "backlog";
+    if (status !== "backlog" && status !== "todo") throw new StoreError("a new task starts in backlog or todo");
     const id = newId();
     const ts = now();
     this.transaction(() => {
       this.db.prepare(
         `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, created_at, updated_at)
-         VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(id, title, input.description ?? "", projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
@@ -545,7 +568,7 @@ export class Store {
   release(actor: string, id: string): Task {
     const task = this.get(id);
     if (task.assignee !== actor) throw new StoreError(`task ${id} is not assigned to ${actor}`);
-    this.db.prepare("UPDATE tasks SET assignee = NULL, status = 'todo', updated_at = ? WHERE id = ?").run(now(), id);
+    this.db.prepare("UPDATE tasks SET assignee = NULL, status = 'backlog', updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "released", "");
     return this.get(id);
   }
@@ -553,7 +576,7 @@ export class Store {
   unassign(actor: string, id: string): Task {
     const task = this.get(id);
     if (!task.assignee) return task;
-    const status: Status = task.status === "in_progress" ? "todo" : task.status;
+    const status: Status = task.status === "in_progress" ? "backlog" : task.status;
     this.db.prepare("UPDATE tasks SET assignee = NULL, status = ?, updated_at = ? WHERE id = ?").run(status, now(), id);
     this.log(id, actor, "released", `unassigned ${task.assignee}`);
     return this.get(id);
@@ -620,7 +643,7 @@ export class Store {
     if (existing && (!label || existing.label === label)) return task;
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "artifact", label ? `${label} ${url}` : url);
-    if (!existing && isPullRequest(url) && (task.status === "todo" || task.status === "in_progress")) {
+    if (!existing && isPullRequest(url) && (task.status === "backlog" || task.status === "todo" || task.status === "in_progress")) {
       this.db.prepare("UPDATE tasks SET status = 'in_review', last_update = ?, updated_at = ? WHERE id = ?").run(`PR opened: ${url}`, now(), id);
       this.log(id, actor, "status", "in_review: pull request opened");
     }
@@ -696,7 +719,7 @@ export class Store {
   answer(actor: string, id: string, message: string): Task {
     const task = this.get(id);
     if (task.status !== "blocked") throw new StoreError(`task ${id} is not blocked`);
-    const status: Status = task.assignee ? "in_progress" : "todo";
+    const status: Status = task.assignee ? "in_progress" : "backlog";
     this.db.prepare("UPDATE tasks SET status = ?, last_update = ?, updated_at = ? WHERE id = ?").run(status, message, now(), id);
     this.log(id, actor, "answer", message);
     return this.get(id);
@@ -759,7 +782,7 @@ export class Store {
     this.db.prepare("UPDATE polls SET status = 'closed', result = ?, closed_at = ? WHERE id = ?").run(result, ts, pollId);
     const task = this.get(poll.task_id);
     if (task.status === "blocked") {
-      this.db.prepare("UPDATE tasks SET status = ?, last_update = ?, updated_at = ? WHERE id = ?").run(task.assignee ? "in_progress" : "todo", result, ts, poll.task_id);
+      this.db.prepare("UPDATE tasks SET status = ?, last_update = ?, updated_at = ? WHERE id = ?").run(task.assignee ? "in_progress" : "backlog", result, ts, poll.task_id);
     }
     this.log(poll.task_id, actor, "answer", `poll ${pollId}: ${result}`);
     return this.getPoll(pollId);
