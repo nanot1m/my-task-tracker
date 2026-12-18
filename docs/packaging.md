@@ -59,7 +59,7 @@ env -i HOME="$HOME" USER="$USER" SHELL="$SHELL" PATH=/usr/bin:/bin:/usr/sbin:/sb
 | `APPLE_TEAM_ID` | 10-character team id |
 | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | optional; Windows Authenticode `.pfx` |
 
-Without them the workflow still succeeds and emits `::warning::` annotations: the macOS app is unsigned and not notarized (Gatekeeper blocks it until right-click → Open, and it **cannot auto-update**, because Squirrel.Mac refuses to install an app whose signature does not match the running one), the Windows installer shows the SmartScreen warning. Signing and notarization are both driven by those env vars inside electron-builder (`mac.notarize: true` is a no-op until `APPLE_ID` is present), so nothing else changes when the secrets appear.
+The workflow requires all five Apple secrets. It verifies both Mac app signatures and stapled notarization tickets before publication. Windows signing is optional. Without a Windows certificate the installer is unsigned and may trigger SmartScreen.
 
 ### Auto-update
 
