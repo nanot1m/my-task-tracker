@@ -96,6 +96,8 @@ export class SessionManager {
   private adopted = new Set<string>();
   private stopping = new Set<string>();
   private pending = new Map<string, FollowUp[]>();
+  // Tasks whose queued messages have no running session and wait for a slot; they start before any scheduled work.
+  private chatQueue: string[] = [];
   onConflictResolved: (taskId: string) => void = () => {};
 
   private pollAdopted() {
@@ -152,23 +154,50 @@ export class SessionManager {
   deliver(taskId: string, text: string, human = false): { session: Session | null; queued: boolean } {
     const task = this.store.get(taskId);
     const last = this.store.sessionsForTask(taskId).at(-1);
-    if (last && last.status !== "exited") {
+    const live = !!last && last.status !== "exited";
+    if (live || !this.hasSlot(taskId, undefined, true)) {
       this.pending.set(taskId, [...(this.pending.get(taskId) ?? []), { text, human }]);
+      if (!live) this.waitForSlot(taskId);
       this.onChange();
-      return { session: last, queued: true };
+      return { session: live ? last : null, queued: true };
     }
     return { session: this.resume(task, [{ text, human }]), queued: false };
+  }
+
+  private waitForSlot(taskId: string) {
+    if (this.chatQueue.includes(taskId)) return;
+    this.chatQueue.push(taskId);
+    this.store.update("system", taskId, "Waiting for a slot, next in line");
   }
 
   private flushPending(taskId: string) {
     const msgs = this.pending.get(taskId);
     if (!msgs?.length) return;
+    if (!this.hasSlot(taskId, undefined, true)) return this.waitForSlot(taskId);
     this.pending.delete(taskId);
+    this.chatQueue = this.chatQueue.filter(id => id !== taskId);
     try {
       this.resume(this.store.get(taskId), msgs);
     } catch (e) {
       this.store.update("system", taskId, `could not deliver message to agent: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  chatWaiting(): string[] {
+    return [...this.chatQueue];
+  }
+
+  // Queued chat messages take freed slots ahead of the scheduler; a task whose session is live again gets them on exit.
+  private startWaitingChats(): number {
+    let started = 0;
+    for (const id of [...this.chatQueue]) {
+      const active = this.store.activeSessions();
+      if (active.some(s => s.task_id === id)) { this.chatQueue = this.chatQueue.filter(x => x !== id); continue; }
+      if (!this.hasSlot(id, active, true)) continue;
+      this.flushPending(id);
+      started++;
+    }
+    return started;
   }
 
   pendingMessages(taskId: string): string[] {
@@ -213,20 +242,22 @@ export class SessionManager {
     return limits;
   }
 
-  hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
-    return this.slotReason(taskId, active) === null;
+  hasSlot(taskId: string, active = this.store.activeSessions(), chat = false): boolean {
+    return this.slotReason(taskId, active, chat) === null;
   }
 
   // Why no session can start right now, naming the pool that is full; null when a slot is free.
   // In Review tasks only reach the scheduler for conflict resolution, so they are measured against the resolver pool.
-  slotReason(taskId: string, active = this.store.activeSessions()): string | null {
+  // Scheduled work leaves one slot free when any project reserves it for chat; chat ignores the reservation.
+  slotReason(taskId: string, active = this.store.activeSessions(), chat = false): string | null {
     const { max_sessions, max_per_goal, max_resolvers } = this.limits();
     if (this.store.get(taskId).status === "in_review") {
       const busy = resolvers(active).length;
       return busy >= max_resolvers ? `waiting for a resolver slot, ${busy} of ${max_resolvers} resolving` : null;
     }
     const normal = workers(active);
-    if (normal.length >= max_sessions) return `waiting for a slot (${normal.length}/${max_sessions} running)`;
+    const reserved = !chat && this.store.projects().some(p => p.reserve_chat_slot) ? 1 : 0;
+    if (normal.length >= max_sessions - reserved) return `waiting for a slot (${normal.length}/${max_sessions} running${reserved ? ", one reserved for chat" : ""})`;
     const root = this.store.rootOf(taskId);
     const inGoal = normal.filter((s) => this.store.rootOf(s.task_id) === root).length;
     return inGoal >= max_per_goal ? `waiting for a slot (${inGoal}/${max_per_goal} running under this parent task)` : null;
@@ -359,14 +390,15 @@ Post evidence via post_update including revision, commands, results and coverage
     for (const t of this.store.board().filter(t => ids.has(t.id))) {
       const art = t.artifacts.find(a => a.conflicts && a.url === this.store.pullRequest(t.id));
       if (!art || !t.project_id || !this.store.getProject(t.project_id).auto_resolve) continue;
-      const attempts = this.store.autoResolveAttempts(t.id, art.url);
       const base = art.pr?.base_oid ?? null;
+      const attempts = this.store.autoResolveAttempts(t.id, art.url, base);
       const skip =
         t.assignee && !t.assignee.startsWith("agent:") ? `${t.assignee.slice(t.assignee.indexOf(":") + 1)} is assigned`
         : art.pr?.state === "draft" ? "PR is a draft"
         : active.has(t.id) ? "a session is already running"
+        : attempts.retry ? null
         : attempts.count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "needs manual conflict resolution"
-        : attempts.count && attempts.lastBase === base ? "waiting for a new master commit"
+        : attempts.count && !attempts.triggered ? "waiting for a new master commit"
         : null;
       if (!skip) { out.push({ task: t, opened: art.pr?.created_at ?? this.store.artifactAddedAt(t.id, art.url) }); continue; }
       const body = `auto-resolve skipped: ${skip} (${art.url})`;
@@ -377,6 +409,7 @@ Post evidence via post_update including revision, commands, results and coverage
 
   schedule(): Session[] {
     const launched: Session[] = [];
+    const chats = this.startWaitingChats();
     let active = this.store.activeSessions();
     for (const t of this.queue(true)) {
       if (!this.hasSlot(t.id, active)) continue;
@@ -400,7 +433,7 @@ Post evidence via post_update including revision, commands, results and coverage
         this.store.update("system", t.id, `could not start agent: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    if (launched.length) this.onChange();
+    if (launched.length || chats) this.onChange();
     return launched;
   }
 
@@ -542,7 +575,8 @@ Post evidence via post_update including revision, commands, results and coverage
     }
     flush(null);
     if (activity) items.sort((a, b) => a.at.localeCompare(b.at));
-    for (const m of this.pendingMessages(taskId)) items.push({ role: "queued", text: m, at: "", actor: "" });
+    const next = this.chatQueue.includes(taskId);
+    for (const m of this.pendingMessages(taskId)) items.push({ role: "queued", ...(next ? { kind: "next_in_line" } : {}), text: m, at: "", actor: "" });
     return items;
   }
 

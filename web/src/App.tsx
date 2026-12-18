@@ -3,17 +3,19 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
+import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
 import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
+import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
@@ -38,6 +40,7 @@ export interface Task {
   poll: Poll | null;
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null; resolving: 0 | 1 } | null;
   waiting: boolean;
+  next_in_line: boolean;
   slot: string | null;
   pickup: string | null;
   depends_on: string[];
@@ -153,14 +156,24 @@ const post = async (path: string, body: object = {}): Promise<string | null> => 
 const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body).then((err) => { if (err) alert(err); });
 const latestPr = (t: Task) => t.artifacts.findLast(a => prNumber(a.url));
 
-function markDone(t: Task) {
+const unmergedPr = (t: Task) => {
   const pr = t.status === "in_review" ? latestPr(t) : undefined;
+  return pr && pr.pr?.state !== "merged" && (pr.pr?.state !== "closed" || pr.pr.error) ? pr : undefined;
+};
 
-  if (pr && pr.pr?.state !== "merged" && (pr.pr?.state !== "closed" || pr.pr.error)) {
-    if (!confirm(`Finish the task without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
-  }
+function markDone(t: Task) {
+  const pr = unmergedPr(t);
+  if (pr && !confirm(`Finish the task without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
   return task(t.id, "status", { status: "done" });
 }
+
+const INTERACTIVE = "button, a, input, select, textarea, [role=dialog], .nested-child, .log, .task-chat";
+export type PickEvent = Pick<React.MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">;
+// Card order within the column that holds `id`, so range and arrow selection never cross columns.
+const columnOrder = (id: string) => {
+  const card = document.querySelector(`[data-task-id="${CSS.escape(id)}"]`);
+  return [...(card?.closest(".column")?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [])].map(el => el.dataset.taskId!);
+};
 
 const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`).then((err) => { if (err) alert(err); });
 
@@ -266,7 +279,7 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
                 {it.role === "tool" && <Wrench />}
-                {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
+                {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
                 {it.text}
               </div>)}
         <div ref={bottom} />
@@ -298,10 +311,11 @@ function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () 
   };
   const live = t.session && t.session.status !== "exited";
   const groups: ReactNode[] = [];
+  if (live && t.session!.status === "running") groups.push(<button key="pause" onClick={() => session(t.session!.id, "pause")}><span className="icon"><Hourglass /></span><span className="label">Pause agent</span></button>);
+  if (live && t.session!.status === "paused") groups.push(<button key="resume" onClick={() => session(t.session!.id, "resume")}><span className="icon"><Zap /></span><span className="label">Resume agent</span></button>);
   if (live) groups.push(<button key="stop" className="danger" onClick={() => session(t.session!.id, "stop")}><span className="icon"><Square /></span><span className="label">Stop agent</span></button>);
   if (t.session) groups.push(<button key="log" onClick={toggleLog}><span className="icon"><ScrollText /></span><span className="label">{log ? "Hide log" : "Show log"}</span><span className="hint">agent output</span></button>);
   if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
-  const secondary = t.status === "backlog" || t.status === "todo" || live;
   return (
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
@@ -323,7 +337,7 @@ function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () 
       {open && (
         <Popover anchor={trigger} align="end" className="card-options" role="menu" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {groups.length > 0 && <div className="group">{groups}</div>}
-          {secondary && <div className="group"><SecondaryActions t={t} menu /></div>}
+          {t.status !== "done" && t.status !== "cancelled" && <div className="group"><SecondaryActions t={t} menu /></div>}
           {!live && <div className="group"><button className="danger" onClick={() => deleteTask(t)}><span className="icon"><Trash2 /></span><span className="label">Delete</span><span className="hint">with subtasks</span></button></div>}
         </Popover>
       )}
@@ -351,7 +365,7 @@ function ChatButton({ t, open, toggle }: { t: Task; open: boolean; toggle: () =>
 
 const CodexModels = createContext<string[]>([]);
 
-function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; onDeleted?: () => void }) {
+function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; pendingSubtasks?: number; onDeleted?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
@@ -382,33 +396,38 @@ function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; ca
   };
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const toggle = live ? null : readyToggle(t);
+  const waitingOnChildren = pendingSubtasks > 0 && (t.status === "backlog" || t.status === "todo");
+  const toggle = live || waitingOnChildren ? null : readyToggle(t);
+  const reviewWithPr = t.status === "in_review" && Boolean(canMerge);
+  const showRun = !live && !t.waiting && !waitingOnChildren && t.status !== "cancelled" && (t.status === "done" ? Boolean(pr?.conflicts) : !(card && reviewWithPr));
   const [deleting, setDeleting] = useState(false);
+  const row: ReactNode[] = [];
+  if (live && !card && s.status === "running") row.push(<button key="pause" onClick={() => session(s.id, "pause")}>Pause</button>);
+  if (live && !card && s.status === "paused") row.push(<button key="resume" onClick={() => session(s.id, "resume")}>Resume</button>);
+  if (live) row.push(<button key="stop" className="danger" onClick={() => session(s.id, "stop")}><Square /> Stop</button>);
+  if (showRun) row.push(
+    <div key="launch" className="launch">
+      <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
+        {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+      </button>
+      <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
+    </div>);
+  if (toggle) row.push(<button key="move" className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
+    {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
+  </button>);
+  if (t.status === "in_review" && canMerge && pr.conflicts && !live && t.conflict_resolution !== "resolving") row.push(<button key="retry" disabled={launching || merging} title="Queue an automatic resolve attempt now, even though master has not moved since the last one" onClick={() => launch("retry-resolve")}>Retry resolve now</button>);
+  if (t.status === "in_review" && canMerge) row.push(<button key="merge" className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>);
+  if (t.status === "in_review") row.push(<button key="done" disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>);
+  if (canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled") row.push(<button key="resolve" disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>);
+  if (!card) {
+    row.push(<SecondaryActions key="secondary" t={t} />);
+    if (t.status === "done" || t.status === "cancelled") row.push(<button key="reopen" className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>);
+    row.push(<button key="delete" className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>);
+  }
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
-      <div className="actions">
-        {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
-        {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
-        {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
-        {!live && !t.waiting && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
-          <div className="launch">
-            <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-              {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
-            </button>
-            <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
-          </div>
-        )}
-        {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
-          {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
-        </button>}
-        {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
-        {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
-        {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
-        {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
-        {!card && <button className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>}
-      </div>
+      {row.length > 0 && <div className="actions">{row}</div>}
       {deleting && <DeleteDialog t={t} subtasks={subtasks} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); onDeleted?.(); }} />}
     </>
   );
@@ -601,7 +620,7 @@ function NestedChildren({ parent, children, selectedId, onSelect, onReorder, lin
   );
 }
 
-export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null, line }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null; line?: string | null }) {
+export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null, line, picked = false, group, onPick, onExtend }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null; line?: string | null; picked?: boolean; group?: string[]; onPick?: (id: string, e: PickEvent) => void; onExtend?: (id: string, direction: -1 | 1) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -614,12 +633,26 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
-  const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
+  const cls = ["card", t.status, selected && "selected", picked && "picked", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+    <div className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Shift+ArrowUp Shift+ArrowDown" aria-selected={picked || undefined}
+      onDragStart={(e) => {
+        e.dataTransfer.setData("text/task-id", t.id);
+        if (picked && group && group.length > 1) e.dataTransfer.setData("text/task-ids", JSON.stringify(group));
+        e.dataTransfer.effectAllowed = "move";
+        setDragging(true);
+      }}
       onDragEnd={() => setDragging(false)}
+      onClick={(e) => {
+        if (!onPick || (e.target as Element).closest(INTERACTIVE) || getSelection()?.toString()) return;
+        onPick(t.id, e);
+      }}
       onKeyDown={(e) => {
+        if (onExtend && e.shiftKey && e.target === e.currentTarget && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          onExtend(t.id, e.key === "ArrowUp" ? -1 : 1);
+          return;
+        }
         if (onReorder && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
           e.preventDefault();
           onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
@@ -631,16 +664,17 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
+        <button className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} title="Open details"><TaskTitle title={t.title} /></button>
         <Avatar id={t.assignee} />
         <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || pickupHint(t)) && (
+      {(s || t.waiting || t.next_in_line || needsAnswer || pickupHint(t)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
-          <QueuedBadge t={t} />
+          {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -663,7 +697,6 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
-        {(t.status === "backlog" || t.status === "todo") && <TaskActions t={t} card />}
         {t.status !== "cancelled" && <ChatButton t={t} open={showChat} toggle={() => setShowChat((v) => !v)} />}
         <div className="artifacts">
           {chips.map((a) => prNumber(a.url)
@@ -674,7 +707,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {t.status !== "todo" && t.status !== "backlog" && (live || (t.status !== "cancelled" && (t.status !== "done" || t.artifacts.some(a => a.conflicts)))) && <TaskActions t={t} card />}
+      {t.status !== "cancelled" && <TaskActions t={t} card pendingSubtasks={subtasks.filter((c) => c.status !== "done" && c.status !== "cancelled").length} />}
     </div>
   );
 }
@@ -707,12 +740,24 @@ function FollowUp({ id, live }: { id: string; live: boolean }) {
   );
 }
 
+// Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
+const markdownCache = new Map<string, string>();
+const renderMarkdown = (text: string) => {
+  let html = markdownCache.get(text);
+  if (html === undefined) {
+    html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
+      ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
+      ALLOWED_ATTR: ["href", "title"],
+      ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    });
+    if (markdownCache.size >= 2000) markdownCache.delete(markdownCache.keys().next().value!);
+    markdownCache.set(text, html);
+  }
+  return html;
+};
+
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
-    ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
-    ALLOWED_ATTR: ["href", "title"],
-    ALLOWED_URI_REGEXP: /^https?:\/\//i,
-  });
+  const html = renderMarkdown(text);
   return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -773,6 +818,9 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
   const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const win = useWindow(body, list, tab === "Activity" ? activity?.items.length ?? 0 : 0, 72);
   useEffect(() => {
     let stop = false;
     let timer: number;
@@ -803,7 +851,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
         <span className="detail-id">#{t.id}</span>
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
-      <div className="detail-body">
+      <div className="detail-body" ref={body}>
         <div className="parent">
           {project?.name}{project && parent && " › "}
           {parent && <TaskLink id={parent.id} onOpen={onOpen}>{parent.title}</TaskLink>}
@@ -817,7 +865,8 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
-          <QueuedBadge t={t} />
+          {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -842,7 +891,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
         </div>}
         <Question t={t} />
-        <TaskActions t={t} subtasks={children.length} onDeleted={onClose} />
+        <TaskActions t={t} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
         <div className="task-tabs">
           {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
         </div>
@@ -865,13 +914,15 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
             </li>)}</ol>
           </div>
         )}
-        <ol className="timeline">
-          {activity?.items.map((item, i) => <li key={i}>
+        <ol className="timeline" ref={list}>
+          {win.padTop > 0 && <li className="pad" style={{ height: win.padTop }} aria-hidden />}
+          {activity?.items.slice(win.start, win.end).map((item, k) => <li key={win.start + k} ref={win.measure(win.start + k)}>
             <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
             {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
             {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
             {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}
           </li>)}
+          {win.padBottom > 0 && <li className="pad" style={{ height: win.padBottom }} aria-hidden />}
         </ol>
         {!activity && !error && <SkeletonLines n={3} />}
         </>}
@@ -935,6 +986,63 @@ function ActivityOverview({ tasks, limits, openTask }: { tasks: Task[]; limits: 
   </>;
 }
 
+interface CleanupItem { kind: "worktree" | "branch" | "stale"; name: string; path: string | null; size: number | null; task_id: string | null; reason: string }
+interface SweepResult { removed: string[]; patches: string[]; errors: string[]; summary: string }
+
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`;
+
+function ProjectCleanup({ project }: { project: Project }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [items, setItems] = useState<CleanupItem[] | null>(null);
+  const [result, setResult] = useState<SweepResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const open = async () => {
+    setItems(null); setResult(null); setError(null);
+    dialog.current?.showModal();
+    const r = await fetch(`/api/projects/${project.id}/cleanup`);
+    const body = await r.json().catch(() => ({})) as CleanupItem[] | { error?: string };
+    if (!r.ok || !Array.isArray(body)) return setError((body as { error?: string }).error ?? "Could not load the preview.");
+    setItems(body);
+  };
+  const run = async () => {
+    setBusy(true);
+    const r = await fetch(`/api/projects/${project.id}/cleanup`, { method: "POST" });
+    const body = await r.json().catch(() => ({})) as SweepResult & { error?: string };
+    setBusy(false);
+    if (!r.ok) return setError(body.error ?? "Cleanup failed.");
+    setResult(body);
+  };
+  const total = items?.reduce((n, i) => n + (i.size ?? 0), 0) ?? 0;
+  return <>
+    <button onClick={() => void open()} title="Remove worktrees and task branches left behind by finished tasks"><Brush /> Clean up</button>
+    <dialog className="composer cleanup" ref={dialog} aria-labelledby="cleanup-heading" onCancel={e => { if (busy) e.preventDefault(); }}>
+      <form onSubmit={e => { e.preventDefault(); if (!busy) void run(); }}>
+        <strong id="cleanup-heading">Clean up {project.name}</strong>
+        {error && <div role="alert">{error}</div>}
+        {!error && items === null && <small>Looking for leftovers…</small>}
+        {result ? <>
+          <div>{result.summary}</div>
+          {result.patches.length > 0 && <ul className="cleanup-list">{result.patches.map(p => <li key={p}>Uncommitted changes saved to <code>{p}</code></li>)}</ul>}
+          {result.errors.length > 0 && <ul className="cleanup-list" role="alert">{result.errors.map(e => <li key={e}>{e}</li>)}</ul>}
+        </> : items && (items.length === 0 ? <div>Nothing to clean up.</div> : <>
+          <ul className="cleanup-list">
+            {items.map(i => <li key={`${i.kind}:${i.name}`}>
+              <span className="badge">{i.kind}</span> <code>{i.name}</code>{i.size !== null && <> · {fmtSize(i.size)}</>}
+              <small>{i.reason}{i.task_id ? ` · #${i.task_id}` : ""}</small>
+            </li>)}
+          </ul>
+          <small>{items.length} item{items.length === 1 ? "" : "s"}{total ? ` · ${fmtSize(total)} on disk` : ""} · Uncommitted changes are saved as patch files first. The main checkout is never touched.</small>
+        </>)}
+        <div className="composer-options">
+          <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>{result || items?.length === 0 ? "Close" : "Cancel"}</button>
+          {!result && items && items.length > 0 && <button className="danger" disabled={busy}>{busy ? "Cleaning…" : `Remove ${items.length} item${items.length === 1 ? "" : "s"}`}</button>}
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
 
 function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
@@ -953,7 +1061,7 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
   </label>;
 }
 
-function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, setCodexModel }: {
+function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
@@ -961,6 +1069,7 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   saveLimits: (patch: Partial<Limits>) => Promise<void>;
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
+  toggleReserveChatSlot: (project: Project, enabled: boolean) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
@@ -1023,9 +1132,15 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
             </label>
           )}
           {project && (
-            <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per PR)">
+            <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per master commit)">
               <input type="checkbox" checked={project.auto_resolve} onChange={(e) => toggleAutoResolve(project, e.target.checked).catch(() => alert("Could not save auto-resolve"))} /> Auto-resolve conflicts
               <span className={`badge auto-merge-state ${project.auto_resolve ? "ok" : ""}`} aria-live="polite">{project.auto_resolve ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && (
+            <label className="auto-merge" title="Keep one agent slot free for human chat messages; automatic pickups and scheduled work use one slot fewer">
+              <input type="checkbox" checked={project.reserve_chat_slot} onChange={(e) => toggleReserveChatSlot(project, e.target.checked).catch(() => alert("Could not save reserve slot"))} /> Reserve one slot for chat
+              <span className={`badge auto-merge-state ${project.reserve_chat_slot ? "ok" : ""}`} aria-live="polite">{project.reserve_chat_slot ? "On" : "Off"}</span>
             </label>
           )}
           {!active && projects.length > 1 && project &&
@@ -1048,12 +1163,62 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   </>;
 }
 
+function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
+  tasks: Task[]; project: Project | null; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
+  onCancel: () => void; onDelete: () => void; onRun: (steps: { id: string; action: string; body: object }[]) => void; onClear: () => void;
+}) {
+  const [agent, pickAgent] = useProjectAgent(project?.id);
+  const models = useContext(CodexModels);
+  const scope = project?.id ?? "global";
+  const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(`tt.model.${scope}.${agent}`) ?? "");
+  const pickModel = (next: Agent, id: string) => { localStorage.setItem(`tt.model.${scope}.${next}`, id); pickAgent(next); };
+  const ready = readyCandidates(tasks), backlog = backlogCandidates(tasks), take = takeCandidates(tasks), run = runCandidates(tasks), cancel = cancelCandidates(tasks), remove = deleteCandidates(tasks);
+  const n = (items: Task[]) => items.length < tasks.length ? ` (${items.length})` : "";
+  return (
+    <div className="bulk-bar" role="toolbar" aria-label="Selected tasks">
+      <span className="badge accent selection-count">{tasks.length} selected</span>
+      <select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
+        <option value="">Move to…</option>
+        {COLUMNS.filter(c => DROPPABLE.includes(c.status)).map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+      </select>
+      {ready.length > 0 && <button onClick={() => onStatus(ready, "todo")}><ArrowRight /> Ready{n(ready)}</button>}
+      {backlog.length > 0 && <button onClick={() => onStatus(backlog, "backlog")}><ArrowLeft /> Back to backlog{n(backlog)}</button>}
+      {take.length > 0 && <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>}
+      {run.length > 0 && <span className="launch">
+        <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`}
+          onClick={() => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })))}>Run{n(run)}</button>
+        <AgentModelPicker label="Agent and model for selection" agent={agent} model={model} codexModels={models} onChange={pickModel} />
+      </span>}
+      {cancel.length > 0 && <button className="danger" onClick={onCancel}>Cancel{n(cancel)}</button>}
+      {remove.length > 0 && <button className="danger" title="Permanently delete the selected tasks with their subtasks" onClick={onDelete}><Trash2 /> Delete{n(remove)}</button>}
+      <button className="quiet" onClick={onClear} aria-label="Clear selection"><X /> Clear</button>
+    </div>
+  );
+}
+
 export const taskLink = (id: string, run?: string) => run ? `/#/task/${id}/logs/${run}` : `/#/task/${id}`;
 
 export function parseTaskLink(hash: string): DetailFocus | null {
   const m = /^#\/task\/([^/]+)(?:\/logs(?:\/([^/]+))?)?$/.exec(hash);
   if (!m) return null;
   return { id: m[1]!, tab: m[0].includes("/logs") ? "Logs" : "Activity", run: m[2] };
+}
+
+function ColumnHead({ col, folded, count, dropping, onToggle }: { col: typeof COLUMNS[number]; folded: boolean; count: number; dropping: boolean; onToggle: () => void }) {
+  const action = (folded ? "Expand" : "Collapse") + " " + col.title;
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <h2>
+      <button ref={button} className="column-toggle" aria-expanded={!folded} aria-label={`${action} (${count})`} onClick={onToggle} {...handlers}>
+        <span className="col-title">{col.title}</span>
+        <span className="count">{count || (dropping ? "Drop here" : "Empty")}</span>
+      </button>
+      {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
+      <ChevronDown className="col-chevron" aria-hidden onClick={onToggle} {...handlers} />
+      {shown && <Tooltip anchor={button}>{action}</Tooltip>}
+    </h2>
+  );
 }
 
 export function App() {
@@ -1102,6 +1267,16 @@ export function App() {
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const anchor = useRef<string | null>(null);
+  const [marquee, setMarquee] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
+  const boardEl = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!picked.size) return;
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(new Set()); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [picked.size]);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const [focus, setFocus] = useState<DetailFocus>();
   useEffect(() => {
@@ -1140,6 +1315,13 @@ export function App() {
 
   const toggleAutoResolve = async (p: Project, enabled: boolean) => {
     const r = await fetch(`/api/projects/${p.id}/auto-resolve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
+  const toggleReserveChatSlot = async (p: Project, enabled: boolean) => {
+    const r = await fetch(`/api/projects/${p.id}/reserve-chat-slot`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
     const body = (await r.json()) as Project & { error?: string };
     if (!r.ok) return alert(body.error);
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
@@ -1223,6 +1405,71 @@ export function App() {
     layout.show("detail", id);
   };
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
+  const pickedTasks = all.filter((t) => picked.has(t.id));
+  const pick = (id: string, e: PickEvent) => {
+    if (e.shiftKey) setPicked(rangeSelect(columnOrder(id), anchor.current, id, picked));
+    else if (e.metaKey || e.ctrlKey) { setPicked(toggleOne(picked, id)); anchor.current = id; }
+    else { setPicked(new Set([id])); anchor.current = id; }
+  };
+  const extend = (id: string, direction: -1 | 1) => {
+    const next = extendByArrow(columnOrder(id), anchor.current, id, direction);
+    if (!next) return;
+    anchor.current ??= id;
+    setPicked(next.selection);
+    document.querySelector<HTMLElement>(`[data-task-id="${CSS.escape(next.focus)}"]`)?.focus();
+  };
+  const startMarquee = (e: React.PointerEvent) => {
+    const target = e.target as Element;
+    if (e.button !== 0 || target.closest(`[data-task-id], h2, h3, ${INTERACTIVE}`)) return;
+    e.preventDefault();
+    const origin = { x: e.clientX, y: e.clientY };
+    const base = e.shiftKey || e.metaKey || e.ctrlKey ? [...picked] : [];
+    let moved = false;
+    const onMove = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < 4) return;
+      moved = true;
+      document.body.classList.add("marquee-active");
+      const box = boxFrom(origin, { x: ev.clientX, y: ev.clientY });
+      setMarquee(box);
+      const cards = [...(boardEl.current?.querySelectorAll<HTMLElement>("[data-task-id]") ?? [])]
+        .map(el => ({ id: el.dataset.taskId!, rect: el.getBoundingClientRect() }));
+      setPicked(marqueeSelect(cards, box, base));
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("marquee-active");
+      setMarquee(null);
+      if (!moved && !base.length) setPicked(new Set());
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+  const runSteps = async (steps: { id: string; action: string; body: object }[]) => { for (const s of steps) await task(s.id, s.action, s.body); };
+  const bulkMove = (ids: string[], status: Status, before: string | null = null) => {
+    const items = ids.map((id) => parents.get(id)).filter((t): t is Task => Boolean(t));
+    const prs = status === "done" ? items.filter(unmergedPr) : [];
+    if (prs.length && !confirm(`Finish ${prs.length === 1 ? "the task" : `${prs.length} tasks`} without merging ${prs.length === 1 ? `PR #${prNumber(unmergedPr(prs[0]!)!.url)}` : "their PRs"}? This leaves the PRs unchanged.`)) return;
+    return runSteps(bulkMovePlan(items, status, before));
+  };
+  const bulkStatus = (items: Task[], status: Status) => runSteps(bulkStatusPlan(items, status));
+  const bulkCancel = () => {
+    const items = cancelCandidates(pickedTasks);
+    if (!confirm(`Cancel ${items.length === 1 ? "this task" : `${items.length} tasks`}?`)) return;
+    return bulkStatus(items, "cancelled");
+  };
+  const bulkDelete = async () => {
+    const items = deleteCandidates(pickedTasks);
+    const subtasks = all.filter((t) => t.parent_id && items.some((p) => p.id === t.parent_id)).length;
+    const what = items.length === 1 ? `"${items[0]!.title}"` : `${items.length} tasks`;
+    if (!confirm(`Delete ${what}${subtasks ? ` and ${subtasks} subtask${subtasks === 1 ? "" : "s"}` : ""}? History and session records are removed too. This cannot be undone.`)) return;
+    for (const t of items) {
+      const r = await fetch(`/api/tasks/${t.id}`, { method: "DELETE" });
+      if (!r.ok) { alert(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`); break; }
+      if (t.id === selectedId) closeDetail();
+    }
+    setPicked(new Set());
+  };
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
     const droppable = DROPPABLE.includes(col.status);
@@ -1254,7 +1501,8 @@ export function App() {
       : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
+            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
+          {active && <ProjectCleanup project={active} />}
           <input id="board-search" className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
@@ -1286,15 +1534,17 @@ export function App() {
               setHideEmpty(false);
               setCollapsed([]);
             }}>Reset view</button>}
+          {pickedTasks.length > 0 && <BulkBar tasks={pickedTasks} project={active ?? null} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
+            onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
         </div>
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
-        ) : <div className="board"
+        ) : <div className="board" ref={boardEl} onPointerDown={startMarquee}
           onDragStart={e => { if (e.dataTransfer.types.includes("text/task-id")) setDraggingCard(true); }}
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
+        {marquee && <div className="marquee" aria-hidden style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />}
         {columns.map(({ col, items, droppable, folded }) => {
-          const action = folded ? "Expand" : "Collapse";
           const toggle = () => setCollapsed(prev => prev.includes(col.status)
             ? prev.filter(status => status !== col.status) : [...prev, col.status]);
           const move = (id: string, before: string | null) => {
@@ -1323,7 +1573,9 @@ export function App() {
             const before = dropTarget?.status === col.status ? dropTarget.before : null;
             setDraggingCard(false);
             setDropTarget(null);
-            move(e.dataTransfer.getData("text/task-id"), before);
+            const ids = e.dataTransfer.types.includes("text/task-ids") ? JSON.parse(e.dataTransfer.getData("text/task-ids")) as string[] : null;
+            if (ids && ids.length > 1) bulkMove(ids, col.status, before);
+            else move(e.dataTransfer.getData("text/task-id"), before);
           };
           const onDragOver = (e: React.DragEvent) => {
             e.preventDefault();
@@ -1337,16 +1589,7 @@ export function App() {
               onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
-              <h2>
-                <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
-                  aria-label={action + " " + col.title + " (" + items.length + ")"}
-                  onClick={toggle}>
-                  <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
-                </button>
-                {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
-                <ChevronDown className="col-chevron" aria-hidden onClick={toggle} />
-              </h2>
+              <ColumnHead col={col} folded={folded} count={items.length} dropping={dropTarget?.status === col.status} onToggle={toggle} />
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>
@@ -1355,7 +1598,8 @@ export function App() {
                     </h3>}
                     {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
                       {line === t.id && <div className="drop-line" aria-hidden />}
-                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} line={line} />
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} line={line}
+                        picked={picked.has(t.id)} group={picked.has(t.id) ? [...picked] : undefined} onPick={pick} onExtend={extend} />
                     </Fragment>); })()}
                   </Fragment>
                 ))}

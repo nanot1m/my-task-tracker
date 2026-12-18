@@ -1,11 +1,11 @@
-import { prInfo, type PrInfo } from "./merge.js";
+import { baseHead, prInfo, type PrInfo } from "./merge.js";
 import { Store, normalizeUrl, type PrStatus } from "./store.js";
 
 const checkResult = (c: NonNullable<PrInfo["statusCheckRollup"]>[number]) => c.conclusion ?? c.state ?? "";
 const isPending = (c: NonNullable<PrInfo["statusCheckRollup"]>[number]) => (c.status && c.status !== "COMPLETED") || (!c.conclusion && c.state === "PENDING");
 const isFailed = (c: NonNullable<PrInfo["statusCheckRollup"]>[number]) => { const r = checkResult(c); return Boolean(r) && !isPending(c) && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(r); };
 
-export const summarizePr = (pr: PrInfo): PrStatus => {
+export const summarizePr = (pr: PrInfo, base: string | null = null): PrStatus => {
   const checks = pr.statusCheckRollup ?? [];
   const pending = checks.filter(isPending).length;
   const failed = checks.filter(isFailed).length;
@@ -24,7 +24,7 @@ export const summarizePr = (pr: PrInfo): PrStatus => {
     checks: { state: !checks.length ? "none" : failed ? "failing" : pending ? "pending" : "passing", total: checks.length, pending, failed },
     review,
     mergeability,
-    base_oid: pr.baseRefOid ?? null,
+    base_oid: base ?? pr.baseRefOid ?? null,
     created_at: pr.createdAt ?? null,
     error: null,
   };
@@ -59,7 +59,9 @@ export class PrStatusPoller {
     }
     this.busy.add(url);
     try {
-      const status = await prInfo(url).then(summarizePr, (e: unknown) => this.errored(url, e instanceof Error ? e.message : String(e)));
+      const status = await prInfo(url).then(
+        async (pr) => summarizePr(pr, await baseHead(url, pr.baseRefName ?? "master").catch(() => this.store.prStatuses().get(normalizeUrl(url))?.base_oid ?? null)),
+        (e: unknown) => this.errored(url, e instanceof Error ? e.message : String(e)));
       if (status) { this.store.putPrStatus(url, status); this.onChange(); }
     } finally {
       this.busy.delete(url);

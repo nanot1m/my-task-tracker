@@ -15,6 +15,10 @@ describe("place", () => {
   it("stays below when neither side fits", () => {
     expect(place(rect(100, 300, 40, 20), { width: 150, height: 500 }, "start", viewport).placement).toBe("bottom");
   });
+  it("prefers above when asked and falls back below", () => {
+    expect(place(rect(100, 100, 40, 20), { width: 150, height: 50 }, "center", viewport, "top")).toEqual({ top: 46, left: 45, placement: "top" });
+    expect(place(rect(100, 20, 40, 20), { width: 150, height: 50 }, "center", viewport, "top").placement).toBe("bottom");
+  });
   it("shifts horizontally to stay inside the viewport", () => {
     expect(place(rect(780, 100, 20, 20), { width: 150, height: 50 }, "end", viewport).left).toBe(642);
     expect(place(rect(0, 100, 20, 20), { width: 150, height: 50 }, "center", viewport).left).toBe(8);
