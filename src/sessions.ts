@@ -252,14 +252,22 @@ Post evidence via post_update including revision, commands, results and coverage
     for (const task of this.store.list({ status: "in_progress" })) {
       if (!this.store.scheduling(task.id)?.automatic) visit(task);
     }
-    return leaves.concat(verification);
+    const pickups: Task[] = [];
+    for (const stale of this.store.list({ status: "todo" })) {
+      const task = this.store.get(stale.id);
+      if (task.status !== "todo" || task.assignee || active.has(task.id) || !this.store.ready(task.id) || !this.store.humanReady(task.id)) continue;
+      if (!this.store.list({ parent_id: task.id }).length) pickups.push(task);
+      else if (expand && this.store.enqueue("system", task.id, false, {})) visit(this.store.get(task.id));
+    }
+    return leaves.concat(verification, pickups);
   }
 
   schedule(): Session[] {
     const launched: Session[] = [];
     let active = this.store.activeSessions();
     for (const t of this.queue(true)) {
-      if (!this.hasSlot(t.id, active) || !this.store.reserveLaunch(t.id)) continue;
+      if (!this.hasSlot(t.id, active)) continue;
+      if (!(t.status === "todo" ? this.store.pickup(t.id) : this.store.reserveLaunch(t.id))) continue;
       try {
         launched.push(this.launch(t.id, this.store.scheduling(t.id)?.options));
         active = this.store.activeSessions();

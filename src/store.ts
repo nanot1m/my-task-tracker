@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-export const STATUSES = ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
+export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
 export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge"] as const;
@@ -466,6 +466,23 @@ export class Store {
       this.db.prepare("INSERT OR IGNORE INTO scheduling(task_id, automatic, options) VALUES (?, ?, ?)")
         .run(id, Number(automatic), JSON.stringify(options));
       return true;
+    });
+  }
+
+  // A task that already ran is picked up again only after a human puts it back in Todo.
+  humanReady(id: string): boolean {
+    if (!this.sessionsForTask(id).length) return true;
+    const event = this.db.prepare(`SELECT actor FROM events WHERE task_id = ? AND
+      (kind IN ('released', 'answer') OR (kind = 'status' AND body LIKE 'todo%')) ORDER BY id DESC LIMIT 1`).get(id);
+    return String(event?.actor ?? "").startsWith("human:");
+  }
+
+  pickup(id: string): boolean {
+    return this.transaction(() => {
+      const t = this.get(id);
+      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id)) return false;
+      this.setStatus("system", id, "in_progress");
+      return this.reserveLaunch(id);
     });
   }
 

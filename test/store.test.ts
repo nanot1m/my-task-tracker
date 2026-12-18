@@ -257,4 +257,18 @@ describe("canvas", () => {
     expect(s.gitEvents(p.id).map((e) => [e.action, e.ok])).toEqual([["pull", false], ["pull", true]]);
     expect(() => s.logGitAction("nope", human, "fetch", "", true)).toThrow(StoreError);
   });
+
+  it("picks up a Todo task atomically and only once", () => {
+    const s = new Store(":memory:");
+    const t = s.create("human:a", { title: "x" });
+    expect(s.pickup(t.id)).toBe(true);
+    expect(s.get(t.id).status).toBe("in_progress");
+    expect(s.scheduling(t.id)?.attempted).toBe(true);
+    expect(s.pickup(t.id)).toBe(false);
+    const owned = s.create("human:a", { title: "y" });
+    s.claim("human:b", owned.id);
+    expect(s.pickup(owned.id)).toBe(false);
+    const blocked = s.create("human:a", { title: "z", depends_on: [t.id] });
+    expect(s.pickup(blocked.id)).toBe(false);
+  });
 });
