@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 
-it("keeps saved planner and Run models independent across separate agent and model dropdowns", async () => {
+it("keeps saved planner and Run models independent behind compact agent/model buttons", async () => {
   localStorage.setItem("tt.project", "p");
   localStorage.setItem("tt.agent.p", "codex");
   localStorage.setItem("tt.model.p.codex", "saved-run");
@@ -28,56 +28,65 @@ it("keeps saved planner and Run models independent across separate agent and mod
   });
   vi.stubGlobal("fetch", request);
   const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const trigger = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   const picker = (label: string) => document.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  const openPanel = async (label: string) => {
+    if (!trigger(label).getAttribute("aria-expanded")?.includes("true")) trigger(label).click();
+    await vi.waitFor(() => expect(document.querySelector(`[role=dialog][aria-label="${label}"]`)).not.toBeNull());
+  };
+  const set = (label: string, value: string) => {
+    picker(label).value = value;
+    picker(label).dispatchEvent(new Event("change", { bubbles: true }));
+  };
   try {
     vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
     const { App } = await import("../web/src/App");
     root.render(createElement(App));
     await vi.waitFor(() => {
-      expect(picker("Planner agent").value).toBe("codex");
-      expect(picker("Planner model").value).toBe("saved-chat");
-      expect(picker("Agent").value).toBe("codex");
-      expect(picker("Model").value).toBe("saved-run");
+      expect(trigger("Planner agent and model").textContent).toContain("Codex · saved-chat");
+      expect(trigger("Agent and model").textContent).toContain("Codex · saved-run");
     });
+    expect(document.querySelector("select[aria-label=Agent], select[aria-label=Model]")).toBeNull();
+    expect(document.querySelector(".launch small")).toBeNull();
     const toolbar = document.querySelector(".toolbar")!;
     expect(toolbar.textContent).toContain("Hide empty columns");
     expect(toolbar.querySelector('.hide-empty input[type="checkbox"]')).not.toBeNull();
     expect(toolbar.querySelector('.model-picker, [aria-label*="model" i]')).toBeNull();
     expect(toolbar.textContent).not.toContain("Codex model");
-    const chat = picker("Planner model");
-    chat.value = "new-chat";
-    chat.dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(chat.value).toBe("new-chat"));
-    const run = picker("Model");
-    expect(run.value).toBe("saved-run");
-    run.value = "new-run";
-    run.dispatchEvent(new Event("change", { bubbles: true }));
+    await openPanel("Planner agent and model");
+    expect(picker("Planner agent").value).toBe("codex");
+    expect(picker("Planner model").value).toBe("saved-chat");
+    set("Planner model", "new-chat");
+    await vi.waitFor(() => expect(trigger("Planner agent and model").textContent).toContain("Codex · new-chat"));
+    await openPanel("Agent and model");
+    expect(picker("Agent").value).toBe("codex");
+    expect(picker("Model").value).toBe("saved-run");
+    set("Model", "new-run");
     await vi.waitFor(() => expect(localStorage.getItem("tt.model.p.codex")).toBe("new-run"));
+    const run = trigger("Agent and model");
     root.render(createElement(App, { key: "reload" }));
     await vi.waitFor(() => {
-      expect(picker("Model")).not.toBe(run);
-      expect(picker("Agent").value).toBe("codex");
-      expect(picker("Model").value).toBe("new-run");
-      expect(picker("Planner model").value).toBe("new-chat");
+      expect(trigger("Agent and model")).not.toBe(run);
+      expect(trigger("Agent and model").textContent).toContain("Codex · new-run");
+      expect(trigger("Planner agent and model").textContent).toContain("Codex · new-chat");
     });
-    const plannerAgent = picker("Planner agent");
-    plannerAgent.value = "claude";
-    plannerAgent.dispatchEvent(new Event("change", { bubbles: true }));
+    await openPanel("Planner agent and model");
+    set("Planner agent", "claude");
     await vi.waitFor(() => expect(planner).toEqual({ agent: "claude", model: "", access: undefined }));
-    const runAgent = picker("Agent");
-    runAgent.value = "claude";
-    runAgent.dispatchEvent(new Event("change", { bubbles: true }));
+    await vi.waitFor(() => expect(trigger("Planner agent and model").textContent).toContain("Claude · default"));
+    await openPanel("Agent and model");
+    set("Agent", "claude");
     await vi.waitFor(() => {
       expect(picker("Agent").value).toBe("claude");
       expect(picker("Model").value).toBe("");
       expect([...picker("Model").options].map(o => o.value)).toEqual(["", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]);
     });
-    runAgent.value = "codex";
-    runAgent.dispatchEvent(new Event("change", { bubbles: true }));
+    set("Model", "claude-opus-5-5");
+    await vi.waitFor(() => expect(trigger("Agent and model").textContent).toContain("Claude · opus"));
+    set("Agent", "codex");
     await vi.waitFor(() => expect(picker("Model").value).toBe(""));
-    picker("Model").value = "new-run";
-    picker("Model").dispatchEvent(new Event("change", { bubbles: true }));
-    await vi.waitFor(() => expect(picker("Model").value).toBe("new-run"));
+    set("Model", "new-run");
+    await vi.waitFor(() => expect(trigger("Agent and model").textContent).toContain("Codex · new-run"));
     document.querySelector<HTMLButtonElement>('button[title^="Run with"]')!.click();
     const launch = request.mock.calls.find(([url]) => url === "/api/tasks/t/launch");
     expect(JSON.parse(String(launch?.[1]?.body))).toEqual({ agent: "codex", model: "new-run" });

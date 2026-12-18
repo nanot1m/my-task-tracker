@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Task } from "../web/src/App";
-import { filterTasks, groupTasks, pickupHint, readyToggle } from "../web/src/board";
+import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "../web/src/board";
 
 const tasks = [
   { id: "ab12", title: "Fix board", status: "todo", assignee: null, project_id: "a" },
@@ -30,6 +30,23 @@ test("groups preserve card order and include unassigned tasks", () => {
   expect(groupTasks(tasks, "project")).toEqual([["a", [tasks[0], tasks[2], tasks[3]]], ["b", [tasks[1]]]]);
   expect(groupTasks(tasks, "assignee")).toEqual([["", [tasks[0], tasks[3]]], ["agent:x", tasks.slice(1, 3)]]);
   expect(groupTasks(tasks, "")).toEqual([["", tasks]]);
+});
+
+test("nesting folds same-column descendants under the top-most present ancestor", () => {
+  const all = [
+    { id: "p", parent_id: null, status: "todo" },
+    { id: "c1", parent_id: "p", status: "todo" },
+    { id: "c2", parent_id: "p", status: "done" },
+    { id: "g", parent_id: "c1", status: "todo" },
+    { id: "o", parent_id: "missing", status: "todo" },
+    { id: "lone", parent_id: "c2", status: "todo" },
+  ] as Task[];
+  const byId = new Map(all.map(t => [t.id, t]));
+  const column = all.filter(t => t.status === "todo");
+  const { roots, children } = nestTasks(column, byId);
+  expect(roots.map(t => t.id)).toEqual(["p", "o"]);
+  expect(children.get("p")?.map(t => t.id)).toEqual(["c1", "g", "lone"]);
+  expect(nestTasks(all.filter(t => t.status === "done"), byId).roots.map(t => t.id)).toEqual(["c2"]);
 });
 
 test("ready toggle moves Backlog to Todo and Todo back, except human-held Todo", () => {
