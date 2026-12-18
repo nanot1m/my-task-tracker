@@ -321,7 +321,12 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         )}
         {pr?.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && pr && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && <button onClick={() => task(t.id, "status", { status: "done" })}>Merged</button>}
+        {t.status === "in_review" && (
+          <button disabled={merging} onClick={() => {
+            if (pr && !confirm("Mark this task Done? The pull request will stay unchanged.")) return;
+            task(t.id, "status", { status: "done", message: pr ? "Marked Done manually, PR unchanged" : undefined });
+          }}>Mark Done</button>
+        )}
         {(!card || (!live && t.status !== "todo")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
       </div>

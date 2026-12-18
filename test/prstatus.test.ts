@@ -47,3 +47,15 @@ describe("pr status cache", () => {
     expect(s.prStatuses().size).toBe(1);
   });
 });
+
+it.each(["open", "closed"] as const)("keeps the %s PR when a human finishes review", (state) => {
+  const s = new Store(":memory:");
+  const { id } = s.create("human:a", { title: "Review" });
+  const url = "https://github.com/o/r/pull/79299";
+  s.addArtifact("agent:1", id, url);
+  s.putPrStatus(url, { ...summarizePr(ready), state });
+  expect(s.get(id).status).toBe("in_review");
+  s.setStatus("human:a", id, "done", "Marked Done manually, PR unchanged");
+  expect(s.board()[0]).toMatchObject({ status: "done", merge: null, artifacts: [{ url, pr: { state } }] });
+  s.close();
+});

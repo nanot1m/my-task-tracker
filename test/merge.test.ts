@@ -106,5 +106,8 @@ describe("pendingAutoMerges", () => {
     s.recordMerge("system", draft.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
     expect(s.pendingAutoMerges()).toEqual([waiting.id]);
     expect(s.pendingAutoMerges().every((id) => isWaiting(parseMerge(s.get(id).last_update!)!))).toBe(true);
+    s.addArtifact("agent:1", waiting.id, url);
+    s.setStatus("human:a", waiting.id, "done", "Marked Done manually, PR unchanged");
+    expect(s.pendingAutoMerges()).toEqual([]);
   });
 });
