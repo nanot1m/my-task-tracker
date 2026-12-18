@@ -159,3 +159,28 @@ test("a queued card names its waiting reason and links an unmet dependency", asy
   const bare = await render({ ...base, status: "in_progress", waiting: true, slot: null });
   try { expect(bare.host.querySelector(".session.waiting")!.textContent).toBe("Queued"); } finally { bare.unmount(); }
 });
+
+test("a nested row's blocked chip in a narrow column truncates with the full question in its tooltip", async () => {
+  const question = "The rest of this task needs an Apple developer account with the App Store Connect API enabled; should I stop here or stub the upload?";
+  const blocked = { ...base, id: "c3", title: "Upload build", parent_id: "parent", status: "blocked" as const, assignee: "agent:bf23c3", question };
+  const lost = { ...session, status: "exited" as const, exit_code: null, exit_reason: "lost" };
+  const { Card } = await import("./Card");
+  const host = document.createElement("div");
+  host.style.width = "180px";
+  const root = createRoot(host);
+  await act(async () => root.render(<Card task={{ ...base, id: "parent", status: "in_progress", assignee: "agent:bf23c3", session: lost }} parents={children} nested={[blocked]} selected={false} onSelect={() => {}} />));
+  try {
+    const chip = host.querySelector(".nested-row > .chip.badge.warn")!;
+    expect(chip.getAttribute("title")).toBe(question);
+    expect(chip.querySelector(".chip-text")!.textContent).toBe(question);
+    expect(host.querySelector(".badges > .chip.session.exited")!.getAttribute("title")).toContain("Lost while server was down");
+    expect(host.innerHTML.replace(/title="\d[^"]*"/g, 'title="<local time>"')).toMatchSnapshot();
+  } finally { act(() => root.unmount()); }
+});
+
+test("stylesheet lets nested-row chips and the badge row shrink instead of overflowing the card", () => {
+  const css = readFileSync("web/src/card.css", "utf8");
+  expect(css).toMatch(/\.card \.badges > \.chip, \.nested-row > \.chip \{ max-width: 100%; min-width: 0; \}/);
+  expect(css).toMatch(/^\.nested-row \{[^}]*flex-wrap: wrap;[^}]*min-width: 0;/m);
+  expect(css).toMatch(/^\.badges \{[^}]*flex-wrap: wrap;/m);
+});
