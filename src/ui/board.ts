@@ -83,7 +83,7 @@ export const scrollWindow = (total: number, size: number, focus: number, start: 
 
 export interface Cursor { col: number; row: number }
 
-export const move = (c: Cursor, key: "left" | "right" | "up" | "down", lengths: number[]): Cursor => {
+export const move = (c: Cursor, key: "left" | "right" | "up" | "down" | "clamp", lengths: number[]): Cursor => {
   if (!lengths.length) return { col: 0, row: 0 };
   let col = c.col;
   if (key === "left") col = Math.max(0, col - 1);
