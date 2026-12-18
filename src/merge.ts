@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { Store, StoreError, isWaiting, type Task } from "./store.js";
+import { Store, StoreError, isPullRequest, isWaiting, type Task } from "./store.js";
 
 const run = promisify(execFile);
 
@@ -48,7 +48,7 @@ export const blocker = (pr: PrInfo): string | null => {
     return r && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(r);
   });
   if (failed.length) return `checks failed: ${failed.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
-  if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `branch protection reports ${pr.mergeStateStatus.toLowerCase()}`;
+  if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `blocked by branch protection (GitHub reports ${pr.mergeStateStatus.toLowerCase()})`;
   return null;
 };
 
@@ -89,7 +89,8 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   }
   if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
     const decision = { outcome: "skipped" as const, auto, reason: why, url };
-    return opts.retry && isWaiting(decision) ? task : store.recordMerge(actor, taskId, decision);
+    const repeat = opts.retry && (isWaiting(decision) || store.lastMerge(taskId)?.reason === why);
+    return repeat ? task : store.recordMerge(actor, taskId, decision);
   }
   const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
   try {
@@ -110,8 +111,8 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   return store.get(taskId);
 };
 
-// Auto-merge fires once per "done" status event posted by an agent on a task that opted in (or when
-// a human turns the task's auto-merge on after that), then re-polls PRs it skipped only because GitHub was still computing checks or mergeability.
+// Auto-merge needs no human event: it fires as soon as a PR is attached, an agent posts "done" or the checkbox
+// is turned on, and poll() keeps retrying every open auto-merge PR until GitHub lets it merge.
 export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
@@ -127,7 +128,8 @@ export class AutoMerger {
     for (const e of events) {
       const agentDone = e.kind === "status" && e.body.startsWith("done") && e.actor.startsWith("agent:");
       const enabled = e.kind === "update" && e.body === "auto-merge on";
-      if (!(agentDone || enabled) || this.busy.has(e.task_id)) continue;
+      const prAdded = e.kind === "artifact" && isPullRequest(e.body.slice(e.body.lastIndexOf(" ") + 1));
+      if (!(agentDone || enabled || prAdded) || this.busy.has(e.task_id)) continue;
       const task = this.store.get(e.task_id);
       const url = this.store.pullRequest(task.id);
       if ((enabled && task.status !== "done") || this.store.manuallyDone(task.id) || !this.store.autoMerge(task) || !url) continue;
@@ -135,13 +137,9 @@ export class AutoMerger {
     }
   }
 
-  retry() {
-    for (const id of this.store.pendingAutoMerges()) {
-      if (this.busy.has(id)) continue;
-      const task = this.store.get(id);
-      const url = this.store.pullRequest(id);
-      if (this.store.manuallyDone(task.id) || !this.store.autoMerge(task) || !url) continue;
-      this.start(id, url, true);
+  poll() {
+    for (const { task, url } of this.store.autoMergeCandidates()) {
+      if (!this.busy.has(task.id)) this.start(task.id, url, true);
     }
   }
 

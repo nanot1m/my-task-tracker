@@ -92,25 +92,25 @@ describe("merge decisions", () => {
   });
 });
 
-describe("pendingAutoMerges", () => {
+describe("autoMergeCandidates", () => {
   const url = "https://github.com/o/r/pull/7";
-  it("lists tasks whose latest merge event is an auto skip waiting on GitHub", () => {
+  it("lists open auto-merge tasks with an unmerged PR, whatever their last merge event", () => {
     const s = new Store(":memory:");
-    s.addProject("p", "/tmp/p");
-    const waiting = s.create("human:a", { title: "w" });
-    const settled = s.create("human:a", { title: "s" });
-    const manual = s.create("human:a", { title: "m" });
-    const draft = s.create("human:a", { title: "d" });
-    s.recordMerge("system", waiting.id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
-    s.recordMerge("system", settled.id, { outcome: "skipped", auto: true, reason: "GitHub has not computed mergeability yet", url });
-    s.recordMerge("system", settled.id, { outcome: "merged", auto: true, reason: null, url });
-    s.recordMerge("human:a", manual.id, { outcome: "skipped", auto: false, reason: "checks still running: ci", url });
-    s.recordMerge("system", draft.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
-    expect(s.pendingAutoMerges()).toEqual([waiting.id]);
-    expect(s.pendingAutoMerges().every((id) => isWaiting(parseMerge(s.get(id).last_update!)!))).toBe(true);
-    s.addArtifact("agent:1", waiting.id, url);
-    s.setStatus("human:a", waiting.id, "done", "Marked Done manually, PR unchanged");
-    expect(s.pendingAutoMerges()).toEqual([]);
+    const p = s.addProject("p", "/tmp/p");
+    const fresh = s.create("human:a", { title: "fresh", auto_merge: true, project_id: p.id });
+    const skipped = s.create("human:a", { title: "skipped", auto_merge: true, project_id: p.id });
+    const merged = s.create("human:a", { title: "merged", auto_merge: true, project_id: p.id });
+    const off = s.create("human:a", { title: "off", auto_merge: false, project_id: p.id });
+    const noPr = s.create("human:a", { title: "no pr", auto_merge: true, project_id: p.id });
+    const manual = s.create("human:a", { title: "manual", auto_merge: true, project_id: p.id });
+    for (const t of [fresh, skipped, merged, off, manual]) { s.addArtifact("agent:1", t.id, url); s.setStatus("agent:1", t.id, "in_review"); }
+    s.setStatus("agent:1", noPr.id, "in_review");
+    s.recordMerge("system", skipped.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
+    s.recordMerge("system", merged.id, { outcome: "merged", auto: true, reason: null, url });
+    s.setStatus("human:a", manual.id, "done");
+    expect(s.autoMergeCandidates().map((c) => c.task.id)).toEqual([fresh.id, skipped.id]);
+    expect(s.lastMerge(skipped.id)?.reason).toBe("PR is a draft");
+    expect(s.lastMerge(fresh.id)).toBeNull();
   });
 });
 
@@ -122,9 +122,10 @@ it.each(["CLOSED", "OPEN", "MERGED"] as const)("keeps manual completion separate
   s.setAutoMerge(project.id, true);
   const { id } = s.create("human:a", { title: "review", project_id: project.id });
   s.addArtifact("agent:1", id, url);
+  s.setStatus("agent:1", id, "in_review");
   s.putPrStatus(url, summarizePr({ ...ready, state }));
   s.recordMerge("system", id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
-  expect(s.pendingAutoMerges()).toEqual([id]);
+  expect(s.autoMergeCandidates().map((c) => c.task.id)).toEqual(state === "MERGED" ? [] : [id]);
   s.setStatus("human:a", id, "done");
   expect(s.events(id).at(-1)).toMatchObject({ actor: "human:a", kind: "manual_done" });
   s.close();
@@ -139,9 +140,9 @@ it.each(["CLOSED", "OPEN", "MERGED"] as const)("keeps manual completion separate
   const merger = new AutoMerger(s, () => { throw Error("unexpected merge"); });
   s.setStatus("agent:1", id, "done");
   merger.tick();
-  merger.retry();
+  merger.poll();
   expect(merger["busy"].size).toBe(0);
-  expect(s.pendingAutoMerges()).toEqual([]);
+  expect(s.autoMergeCandidates()).toEqual([]);
   s.setStatus("human:a", id, "todo");
   expect(s.manuallyDone(id)).toBe(false);
   s.close();
