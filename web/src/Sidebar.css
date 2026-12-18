@@ -10,6 +10,9 @@
 .proj.on .badge { color: var(--accent); }
 .badge .run { color: var(--ok); }
 .add { display: block; height: auto; text-align: left; margin-top: var(--sp-2); padding: 7px var(--sp-2-5); border: 0; border-radius: var(--r-lg); background: transparent; color: var(--muted); font-size: inherit; font-weight: inherit; }
+.side-help { display: flex; align-items: center; gap: var(--sp-1); margin-top: auto; padding: 7px var(--sp-2-5); color: var(--muted); font-size: var(--fs-sm); text-decoration: none; }
+.side-help:hover { color: var(--text); }
+.side-help svg { width: 14px; height: 14px; }
 .add:hover { background: var(--surface-2); color: var(--text); }
 .add-proj { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
 .add-proj input { background: var(--surface); }

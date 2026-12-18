@@ -30,8 +30,7 @@
 .tc.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
 .tc.user .who { color: var(--on-accent); opacity: 1; }
 .tc.agent { align-self: flex-start; background: var(--surface); border-bottom-left-radius: var(--r-xs); }
-.tc.tool { align-self: stretch; max-width: none; display: flex; align-items: baseline; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); color: var(--muted); font-size: var(--fs-sm); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tc.tool + .tc.tool { margin-top: calc(-1 * var(--sp-1-5)); }
+.tc.tool { align-self: stretch; max-width: none; padding: 0; white-space: normal; }
 .tc.system { align-self: stretch; max-width: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
 .tc.system::before, .tc.system::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .tc.queued { align-self: flex-end; background: var(--accent-soft); color: var(--text); border: 1px dashed var(--accent); }

@@ -114,3 +114,12 @@ test("a chat mounted hidden shows its latest messages once revealed", async () =
   delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
   await unmount();
 });
+
+test("consecutive planner tool events render as one collapsible row with a labelled entry for empty events", async () => {
+  messages = [{ type: "user", text: "go" }, { type: "tool", name: "create_task", input: { title: "T" } }, { type: "tool", name: "", input: {} }];
+  const { host, unmount } = await mount();
+  expect(host.querySelectorAll(".msg.tool").length).toBe(1);
+  await act(async () => host.querySelector<HTMLButtonElement>(".tool-summary")!.click());
+  expect([...host.querySelectorAll(".tool-calls li .tool-name")].map((n) => n.textContent)).toEqual(["create_task", "tool"]);
+  await unmount();
+});

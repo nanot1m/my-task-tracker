@@ -1,4 +1,7 @@
-import { Log, taskLink, useSessionLog, type Task as BoardTask } from "./App";
+import { Log, useSessionLog } from "./board/Log";
+import { fetchProjects } from "./api/projects";
+import { taskLink } from "./routes";
+import type { Task as BoardTask } from "./types";
 import { attentionReason, elapsed, outcome, since, waitingReason } from "./activity";
 import { useDesktopBadge } from "./desktop";
 import { Bot } from "lucide-react";
@@ -192,7 +195,7 @@ export function Agents() {
   useDesktopBadge([...tasks.values()].filter(attentionReason).length);
 
   useEffect(() => {
-    fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
+    fetchProjects().then((ps) => { setProjects(ps); setProjectsLoaded(true); });
     const es = new EventSource("/api/agents/stream");
     es.onmessage = (e) => { setGraph(JSON.parse(e.data)); setConnected(true); };
     es.onerror = () => setConnected(false);

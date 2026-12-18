@@ -1,7 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { useWindow } from "../virtual";
-import { MessageBubble, QueuedBubble, Thinking } from "./MessageBubble";
-import { isMessage, type ChatEvent, type Queued } from "./useChatStream";
+import { groupRows, MessageBubble, QueuedBubble, Thinking } from "./MessageBubble";
+import type { ChatEvent, Queued } from "./useChatStream";
 import "./MessageList.css";
 
 export interface MessageListHandle { jump: (behavior: ScrollBehavior) => void }
@@ -23,7 +23,7 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
   const lastTop = useRef(0);
   const animating = useRef(false);
   const [unread, setUnread] = useState(false);
-  const messages = useMemo(() => events.filter(isMessage), [events]);
+  const messages = useMemo(() => groupRows(events), [events]);
   const win = useWindow(log, log, messages.length, 56);
 
   useLayoutEffect(() => {
@@ -86,7 +86,7 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
         {!channel && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
         {channel && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {win.padTop > 0 && <div className="pad" style={{ height: win.padTop }} />}
-        {messages.slice(win.start, win.end).map((e, k) => <MessageBubble key={win.start + k} e={e} measure={win.measure(win.start + k)} />)}
+        {messages.slice(win.start, win.end).map((e, k) => <MessageBubble key={win.start + k} e={e} live={busy && win.start + k === messages.length - 1} measure={win.measure(win.start + k)} />)}
         {win.padBottom > 0 && <div className="pad" style={{ height: win.padBottom }} />}
         {busy && <Thinking key="thinking" />}
         {queue.map((q) => <QueuedBubble key={q.id} q={q} onRemove={onUnqueue} />)}
