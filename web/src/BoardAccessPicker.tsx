@@ -9,7 +9,7 @@ export const ACCESS_MODES: { value: Access; label: string; description: string }
   { value: "default", label: "Agent default", description: "Follows the agent's own permission settings." },
   { value: "read", label: "Read only", description: "Can read the board but not change it." },
   { value: "plan", label: "Plan tasks", description: "Can create tasks, post updates and edit canvases." },
-  { value: "manage", label: "Manage", description: "Can change task status and run or stop agents without further prompts." },
+  { value: "manage", label: "Manage board & agents", description: "Default. Can create and move tasks and run or stop agents without further prompts." },
 ];
 
 export function BoardAccessPicker({ value, disabled, onChange }: { value: Access; disabled?: boolean; onChange: (access: Access) => void }) {
