@@ -1,0 +1,65 @@
+// @vitest-environment jsdom
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, test, vi } from "vitest";
+
+test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on Backlog cancels it", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { App } = await import("../web/src/App");
+  HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  let stream: EventSource;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("EventSource", class {
+    constructor(url: string) {
+      if (url === "/api/stream") stream = this as unknown as EventSource;
+    }
+    close() {}
+  });
+  const posts: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }
+    return new Promise(() => {});
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const base = { session: null, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
+    assignee: null, waiting: false, pickup: null, updated_at: new Date().toISOString() };
+  const tasks = [
+    { ...base, id: "idea", title: "Idea", status: "backlog" },
+    { ...base, id: "ready", title: "Ready", status: "todo", pickup: "ready for automatic pickup" },
+    { ...base, id: "held", title: "Held", status: "todo", assignee: "human:tim" },
+    { ...base, id: "queued", title: "Queued", status: "in_progress", waiting: true },
+  ];
+  try {
+    await act(async () => root.render(<App />));
+    act(() => stream.onmessage!(new MessageEvent("message", { data: JSON.stringify(tasks) })));
+    const titles = [...host.querySelectorAll(".column .col-title")].map(el => el.textContent);
+    expect(titles.slice(0, 3)).toEqual(["Backlog", "Todo", "In progress"]);
+    const todo = host.querySelector(".column.todo")!;
+    expect(todo.querySelector(".col-hint")?.textContent).toContain("start an agent automatically");
+    expect(host.querySelector(".column.backlog .col-hint")?.textContent).toContain("Nothing here starts on its own");
+    expect(todo.querySelector(".card .pickup.ready")?.textContent).toContain("ready for automatic pickup");
+    expect(todo.querySelector(".card .pickup.human")?.textContent).toContain("tim will do this · no automatic pickup");
+    expect(host.querySelector(".column.backlog .card .pickup")).toBeNull();
+    expect(host.querySelector(".column.backlog .card .launch")).not.toBeNull();
+    const filter = host.querySelector<HTMLSelectElement>('select[aria-label="Filter by status"]')!;
+    expect([...filter.options].map(o => o.value)).toContain("backlog");
+
+    const dataTransfer = { getData: () => "queued", types: ["text/task-id"], dropEffect: "move" } as unknown as DataTransfer;
+    const backlog = host.querySelector(".column.backlog")!;
+    await act(async () => {
+      const drop = new Event("drop", { bubbles: true, cancelable: true }) as Event & { dataTransfer: DataTransfer };
+      drop.dataTransfer = dataTransfer;
+      backlog.dispatchEvent(drop);
+    });
+    expect(posts).toEqual([{ url: "/api/tasks/queued/status", body: { status: "backlog" } }]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

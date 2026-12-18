@@ -81,7 +81,11 @@ const readBody = async (req: IncomingMessage, limit = 1 << 20): Promise<Record<s
 };
 
 const agentClients = new Set<ServerResponse>();
-const board = () => { const waiting = new Set(sessions.waiting()); return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id) })); };
+const board = () => {
+  const waiting = new Set(sessions.waiting());
+  const active = store.activeSessions();
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
+};
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
   for (const c of clients) c.write(payload);

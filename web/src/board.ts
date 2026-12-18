@@ -19,3 +19,10 @@ export function groupTasks(tasks: Task[], group: string) {
   }
   return [...groups];
 }
+
+export function pickupHint(t: Pick<Task, "status" | "assignee" | "pickup">): { text: string; tone: "ready" | "waiting" | "human" } | null {
+  if (t.status !== "todo") return null;
+  if (t.assignee?.startsWith("human:")) return { text: `${t.assignee.slice("human:".length)} will do this · no automatic pickup`, tone: "human" };
+  if (!t.pickup) return null;
+  return { text: t.pickup, tone: t.pickup.startsWith("ready") ? "ready" : "waiting" };
+}

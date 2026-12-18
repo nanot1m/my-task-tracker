@@ -455,8 +455,12 @@ export class Store {
   }
 
   ready(id: string): boolean {
-    return !this.db.prepare(`SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
-      WHERE d.task_id = ? AND t.status != 'done' LIMIT 1`).get(id);
+    return this.unmetDependencies(id).length === 0;
+  }
+
+  unmetDependencies(id: string): string[] {
+    return (this.db.prepare(`SELECT t.id FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      WHERE d.task_id = ? AND t.status != 'done' ORDER BY t.created_at`).all(id) as { id: string }[]).map((r) => r.id);
   }
 
   scheduling(id: string) {
