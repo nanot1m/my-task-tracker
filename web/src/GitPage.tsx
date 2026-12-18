@@ -7,7 +7,7 @@ interface GitFile { status: string; path: string }
 interface GitCommit { hash: string; short: string; author: string; date: string; message: string; branches: string[] }
 interface GitInfo { branch: string; upstream: string | null; ahead: number; behind: number; files: GitFile[]; commits: GitCommit[]; branches: string[]; stashes: number; hasMore: boolean }
 interface GitEvent { id: number; actor: string; action: string; body: string; ok: boolean; created_at: string }
-type GitAction = "fetch" | "pull" | "checkout" | "branch" | "stash" | "stash-pop" | "discard";
+type GitAction = "fetch" | "pull" | "checkout" | "branch" | "stash" | "stash-pop" | "discard" | "update-main";
 
 const STATUS: Record<string, string> = { M: "modified", A: "added", D: "deleted", R: "renamed", C: "copied", U: "conflict", "?": "untracked" };
 const label = (s: string) => STATUS[s.replace(/\./g, "")[0] ?? ""] ?? s;
@@ -91,7 +91,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
       const body = await r.json().catch(() => ({ error: r.statusText }));
       if (r.ok) {
         apply(body.info, body.events);
-        setOutput({ action, text: body.output, ok: true });
+        setOutput({ action, text: body.output, ok: body.ok !== false });
       } else {
         setOutput({ action, text: body.error, ok: false });
         await load();
@@ -110,6 +110,8 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
   const dirty = info ? info.files.some((f) => f.status !== "??") : false;
   const diverged = info ? info.ahead > 0 && info.behind > 0 : false;
   const pullHint = !info ? "" : !info.upstream ? "No upstream branch" : dirty ? "Working tree has uncommitted changes" : diverged ? "Branch has diverged; fast-forward not possible" : "Fast-forward only";
+  const lastUpdate = events.find((e) => e.action === "update-main");
+  const updateFailed = lastUpdate && !lastUpdate.ok ? lastUpdate : null;
 
   return (
     <main className="git">
@@ -123,6 +125,12 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
         </span>
       </div>
       {error && <ErrorBanner onRetry={() => load(true)}>{error}</ErrorBanner>}
+      {updateFailed && (
+        <div className="error-banner git-update-banner" role="status">
+          <span className="error-text">Main branch not updated after merge: {updateFailed.body.split("\n")[0]}</span>
+          <button type="button" disabled={disabled} onClick={() => run("update-main")}>{busy === "update-main" ? "Pulling…" : "Pull now"}</button>
+        </div>
+      )}
       {!info && !error && loading && (
         <>
           <section aria-busy><h3>Status</h3><SkeletonLines n={2} /></section>
@@ -205,7 +213,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
                   {events.map((e) => (
                     <tr key={e.id}>
                       <td className={`st ${e.ok ? "" : "st-D"}`}>{e.action}{e.ok ? "" : <X aria-label="Failed" />}</td>
-                      <td className="mono git-event-body">{e.body}</td>
+                      <td className="mono git-event-body"><pre>{e.body}</pre></td>
                       <td className="muted">{e.actor}</td>
                       <td className="muted" title={e.created_at}>{new Date(e.created_at).toLocaleString()}</td>
                     </tr>

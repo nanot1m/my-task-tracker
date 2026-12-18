@@ -61,7 +61,7 @@ export const blocker = (pr: PrInfo): string | null => {
   return null;
 };
 
-export interface MergeOptions { auto?: boolean; retry?: boolean }
+export interface MergeOptions { auto?: boolean; retry?: boolean; onMerged?: (taskId: string) => void }
 
 // Branch protection is left to GitHub: a manual merge is attempted and its rejection reported; auto-merge pre-checks and skips.
 export const mergeTaskPr = async (store: Store, actor: string, taskId: string, opts: MergeOptions = {}): Promise<Task> => {
@@ -75,6 +75,7 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   const auto = opts.auto === true;
   if (why === "already merged") {
     store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
+    opts.onMerged?.(taskId);
     return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`, "merge");
   }
   if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
@@ -97,6 +98,7 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
   store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
+  opts.onMerged?.(taskId);
   return store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
 };
 
@@ -106,7 +108,7 @@ export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
 
-  constructor(private store: Store, private onChange: (taskId: string) => void) {
+  constructor(private store: Store, private onChange: (taskId: string) => void, private onMerged?: (taskId: string) => void) {
     this.last = store.lastEventId();
   }
 
@@ -134,7 +136,7 @@ export class AutoMerger {
 
   private start(taskId: string, url: string, retry = false) {
     this.busy.add(taskId);
-    mergeTaskPr(this.store, "system", taskId, { auto: true, retry })
+    mergeTaskPr(this.store, "system", taskId, { auto: true, retry, onMerged: this.onMerged })
       .catch((err) => !this.store.manuallyDone(taskId) && this.store.recordMerge("system", taskId, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
       .finally(() => { this.busy.delete(taskId); this.onChange(taskId); });
   }

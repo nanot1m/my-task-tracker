@@ -15,6 +15,7 @@ import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
+import { MainUpdater, UPDATE_ACTION } from "./autoupdate.js";
 import { Cleaner, planSweep, runSweep } from "./cleanup.js";
 import { deleteTask } from "./delete.js";
 import { checkTools, fixPath } from "./tools.js";
@@ -120,13 +121,15 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 
 let lastVersion = store.dataVersion();
 const prStatus = new PrStatusPoller(store, () => broadcast());
-const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); });
+const mainUpdater = new MainUpdater(store, (projectId) => gitCache.invalidate(store.getProject(projectId).path));
+const onMerged = (taskId: string) => void mainUpdater.afterMerge(taskId);
+const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); }, onMerged);
 sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
 setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
 setTimeout(() => void prStatus.tick(), 2000).unref();
-setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
+setInterval(() => checkReviews(store, broadcast, onMerged), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
 setInterval(() => autoMerger.poll(), Number(process.env.TT_AUTO_MERGE_POLL_MS ?? 60_000)).unref();
-setTimeout(() => checkReviews(store, broadcast), 3000).unref();
+setTimeout(() => checkReviews(store, broadcast, onMerged), 3000).unref();
 const cleaner = new Cleaner(store, { patchDir: join(dataDir(), "patches") }, broadcast);
 setTimeout(() => cleaner.sweepAll(), 5000).unref();
 setInterval(() => cleaner.sweepAll(), Number(process.env.TT_CLEANUP_MS ?? 24 * 60 * 60 * 1000)).unref();
@@ -165,6 +168,16 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const body = await readBody(req);
     return json(res, 200, store.setReserveChatSlot(store.resolveProject(decodeURIComponent(rc[1]!)).id, body.enabled === true));
   }
+  const aum = /^\/api\/projects\/([^/]+)\/auto-update-main$/.exec(path);
+  if (req.method === "POST" && aum) {
+    const body = await readBody(req);
+    return json(res, 200, store.setAutoUpdateMain(store.resolveProject(decodeURIComponent(aum[1]!)).id, body.enabled === true));
+  }
+  const ucm = /^\/api\/projects\/([^/]+)\/update-command$/.exec(path);
+  if (req.method === "POST" && ucm) {
+    const body = await readBody(req);
+    return json(res, 200, store.setUpdateCommand(store.resolveProject(decodeURIComponent(ucm[1]!)).id, typeof body.command === "string" ? body.command : null));
+  }
   if (req.method === "GET" && path === "/api/tools") return json(res, 200, checkTools());
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
@@ -190,6 +203,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     if (req.method === "GET" && action === "events") return json(res, 200, store.gitEvents(project.id));
     if (req.method === "GET" && action === "log") return json(res, 200, await gitCache.log(project.path, Number(url.searchParams.get("skip") ?? 0), Number(url.searchParams.get("limit") ?? LOG_PAGE)));
     if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    if (action === UPDATE_ACTION) {
+      await mainUpdater.start(project.id, actor);
+      const last = store.gitEvents(project.id, 1)[0];
+      return json(res, 200, { output: last?.body ?? "", ok: last?.ok ?? true, info: await gitCache.info(project.path, true), events: store.gitEvents(project.id) });
+    }
     if (!GIT_ACTIONS.includes(action as GitAction)) return json(res, 404, { error: "not found" });
     const body = await readBody(req);
     const input = { branch: typeof body.branch === "string" ? body.branch : undefined, path: typeof body.path === "string" ? body.path : undefined, message: typeof body.message === "string" ? body.message : undefined };
@@ -346,7 +364,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (!s) throw new StoreError(`task ${id} has no running session`);
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
-    case "merge": { const task = await mergeTaskPr(store, actor, id); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "merge": { const task = await mergeTaskPr(store, actor, id, { onMerged }); void prStatus.refreshTask(id); return json(res, 200, task); }
     case "retry-resolve": { store.requestResolveRetry(actor, id); sessions.schedule(); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id)); }
     case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id));
     case "claim": return json(res, 200, store.claim(actor, id));

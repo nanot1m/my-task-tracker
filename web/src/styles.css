@@ -507,6 +507,10 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .git-sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 var(--sp-1); }
 .git-new-branch { display: flex; gap: var(--sp-1-5); }
 .git-hint { margin-bottom: var(--sp-2); }
+.git-update-banner { margin-bottom: var(--sp-2-5); }
+.git-event-body pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.update-command { display: flex; flex-direction: column; gap: var(--sp-1); }
+.update-command input { font-family: var(--font-mono); font-size: var(--fs-sm); }
 .git-output { margin: 0 0 var(--sp-2-5); padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-lg); background: var(--surface-2); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
 .git-output.fail { background: var(--danger-soft); color: var(--danger); }
 .git-row-actions { width: 1%; white-space: nowrap; text-align: right; }

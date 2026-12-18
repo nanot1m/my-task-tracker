@@ -1190,7 +1190,7 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
 
 export interface ComposerHandle { open: () => void }
 
-function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel }: {
   ref?: Ref<ComposerHandle>;
   active?: Project;
   projects: Project[];
@@ -1200,6 +1200,8 @@ function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggl
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
   toggleReserveChatSlot: (project: Project, enabled: boolean) => Promise<void>;
+  toggleAutoUpdateMain: (project: Project, enabled: boolean) => Promise<void>;
+  setUpdateCommand: (project: Project, command: string) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
@@ -1276,6 +1278,13 @@ function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggl
               <span className={`badge auto-merge-state ${project.reserve_chat_slot ? "ok" : ""}`} aria-live="polite">{project.reserve_chat_slot ? "On" : "Off"}</span>
             </label>
           )}
+          {project && (
+            <label className="auto-merge" title="After a task's PR merges, fetch origin and fast-forward master in the project checkout; skipped when master is not checked out, the tree is dirty or the branch has diverged">
+              <input type="checkbox" checked={project.auto_update_main} onChange={(e) => toggleAutoUpdateMain(project, e.target.checked).catch(() => alert("Could not save auto-update"))} /> Auto-update main after merge
+              <span className={`badge auto-merge-state ${project.auto_update_main ? "ok" : ""}`} aria-live="polite">{project.auto_update_main ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && <UpdateCommandInput key={`cmd-${project.id}`} project={project} save={setUpdateCommand} />}
           {!active && projects.length > 1 && project &&
             <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>
@@ -1294,6 +1303,20 @@ function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggl
       </form>
     </dialog>
   </>;
+}
+
+function UpdateCommandInput({ project, save }: { project: Project; save: (p: Project, command: string) => Promise<void> }) {
+  const [value, setValue] = useState(project.update_command ?? "");
+  const [error, setError] = useState("");
+  const commit = () => save(project, value).then(() => setError(""), (e: Error) => setError(e.message));
+  return (
+    <label className="update-command" title="Shell command run in the project checkout after master is fast-forwarded, e.g. npm ci && npm run build; output shows on the Git page">
+      After update, run
+      <input className="input" value={value} placeholder="npm ci && npm run build" aria-label="Command to run after master is updated" disabled={!project.auto_update_main}
+        onChange={(e) => setValue(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />
+      {error && <small role="alert">{error}</small>}
+    </label>
+  );
 }
 
 const union = (rects: DOMRect[]) => {
@@ -1582,6 +1605,21 @@ export function App() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const toggleAutoUpdateMain = async (p: Project, enabled: boolean) => {
+    const r = await fetch(`/api/projects/${p.id}/auto-update-main`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
+  const setUpdateCommand = async (p: Project, command: string) => {
+    if ((command.trim() || null) === p.update_command) return;
+    const r = await fetch(`/api/projects/${p.id}/update-command`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ command }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) throw new Error(body.error || "Try again.");
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const setCodexModel = async (p: Project, model: string) => {
     if ((model.trim() || null) === p.codex_model) return;
     const r = await fetch(`/api/projects/${p.id}/codex-model`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) });
@@ -1778,7 +1816,7 @@ export function App() {
         <div className="toolbar">
           <div className="toolbar-row">
             <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
-              models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
+              models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} toggleAutoUpdateMain={toggleAutoUpdateMain} setUpdateCommand={setUpdateCommand} setCodexModel={setCodexModel} />
             <div className={`board-search ${searchOpen || query ? "open" : ""}`}>
               <button type="button" className="quiet icon-btn search-toggle" aria-label="Search tasks" title="Search tasks"
                 onClick={focusSearch}><Search /></button>
