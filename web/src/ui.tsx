@@ -1,5 +1,5 @@
 import { CircleAlert, Info, X } from "lucide-react";
-import { cloneElement, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Popover } from "./popover";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
@@ -47,32 +47,36 @@ export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactN
   );
 }
 
-export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+export const TOOLTIP_DELAY = 300;
+
+export function useTooltip() {
   const [shown, setShown] = useState(false);
-  const button = useRef<HTMLButtonElement>(null);
-  return (
-    <span className="info-tip" onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)}
-      onFocus={() => setShown(true)} onBlur={() => setShown(false)}>
-      <button ref={button} type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
-      {shown && <Popover anchor={button} align="center" prefer="top" role="tooltip" id={id} className="tooltip">{text}</Popover>}
-    </span>
-  );
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hide = () => { clearTimeout(timer.current); setShown(false); };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return {
+    shown,
+    hide,
+    handlers: {
+      onMouseEnter: () => { clearTimeout(timer.current); timer.current = setTimeout(() => setShown(true), TOOLTIP_DELAY); },
+      onMouseLeave: hide,
+      onFocus: () => { clearTimeout(timer.current); setShown(true); },
+      onBlur: hide,
+    },
+  };
 }
 
-type TipProps = Record<string, unknown> & { ref?: Ref<HTMLElement> };
+export function Tooltip({ anchor, id, children }: { anchor: RefObject<HTMLElement | null>; id?: string; children: ReactNode }) {
+  return <Popover anchor={anchor} align="center" side="top" role="tooltip" id={id} className="tooltip">{children}</Popover>;
+}
 
-// Portal tooltip replacing a native `title`, so it never gets hidden under or overlaps sibling floating UI.
-export function Tooltip({ text, children }: { text: string; children: ReactElement<TipProps> }) {
-  const [shown, setShown] = useState(false);
-  const anchor = useRef<HTMLElement>(null);
-  const id = useId();
-  const chain = (name: string, next: () => void) => (e: unknown) => { (children.props[name] as ((e: unknown) => void) | undefined)?.(e); next(); };
-  return <>
-    {cloneElement(children, {
-      ref: anchor, "aria-describedby": shown ? id : children.props["aria-describedby"],
-      onMouseEnter: chain("onMouseEnter", () => setShown(true)), onMouseLeave: chain("onMouseLeave", () => setShown(false)),
-      onFocus: chain("onFocus", () => setShown(true)), onBlur: chain("onBlur", () => setShown(false)),
-    })}
-    {shown && <Popover anchor={anchor} align="center" prefer="top" role="tooltip" id={id} className="tooltip">{text}</Popover>}
-  </>;
+export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <span className="info-tip" {...handlers}>
+      <button ref={button} type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
+      {shown && <Tooltip anchor={button} id={id}>{text}</Tooltip>}
+    </span>
+  );
 }

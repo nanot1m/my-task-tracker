@@ -32,7 +32,8 @@ test("stream updates a three-child goal on the board and in open details", async
     act(() => host.querySelector<HTMLButtonElement>(".card .title")!.click());
     function check(expected: string) {
       for (const selector of [".card", ".detail"]) {
-        expect(host.querySelector(selector + " .child-progress")?.textContent).toContain(expected);
+        const el = host.querySelector(selector + " .child-progress")!;
+        expect(el.textContent + " " + el.querySelector("[title]")?.getAttribute("title")).toContain(expected);
       }
     }
     check("0/3 completed · 1 queued for slot · 1 active · 1 blocked on input");

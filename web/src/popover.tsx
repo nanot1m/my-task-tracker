@@ -9,13 +9,13 @@ const PAD = 8;
 
 export interface PlaceOptions {
   viewport?: { width: number; height: number };
-  prefer?: Side;
+  side?: Side;
   // Extra rectangle the panel must also stay inside (e.g. the board), on top of the viewport.
   bounds?: Box | null;
 }
 
 export function place(anchor: Box, panel: { width: number; height: number }, align: Align, options: PlaceOptions = {}) {
-  const { viewport = { width: window.innerWidth, height: window.innerHeight }, prefer = "bottom", bounds = null } = options;
+  const { viewport = { width: window.innerWidth, height: window.innerHeight }, side: prefer = "bottom", bounds = null } = options;
   const minTop = Math.max(PAD, bounds ? bounds.top + PAD : PAD);
   const maxTop = Math.min(viewport.height - PAD, bounds ? bounds.bottom - PAD : Infinity) - panel.height;
   const minLeft = Math.max(PAD, bounds ? bounds.left + PAD : PAD);
@@ -34,10 +34,10 @@ export function place(anchor: Box, panel: { width: number; height: number }, ali
 
 export type Anchor = RefObject<HTMLElement | null> | (() => Box | null);
 
-export function Popover({ anchor, align = "start", prefer, bounds, deps = [], className, style, children, ref, ...rest }: {
+export function Popover({ anchor, align = "start", side = "bottom", bounds, deps = [], className, style, children, ref, ...rest }: {
   anchor: Anchor;
   align?: Align;
-  prefer?: Side;
+  side?: Side;
   bounds?: RefObject<HTMLElement | null>;
   deps?: unknown[];
   className?: string;
@@ -57,7 +57,7 @@ export function Popover({ anchor, align = "start", prefer, bounds, deps = [], cl
       const a = typeof anchor === "function" ? anchor() : anchor.current?.getBoundingClientRect();
       if (!a) return;
       const limit = bounds?.current?.getBoundingClientRect() ?? null;
-      setPos(place(a, { width: el.offsetWidth, height: el.offsetHeight }, align, { prefer, bounds: limit }));
+      setPos(place(a, { width: el.offsetWidth, height: el.offsetHeight }, align, { side, bounds: limit }));
     };
     update();
     window.addEventListener("scroll", update, true);
@@ -69,7 +69,7 @@ export function Popover({ anchor, align = "start", prefer, bounds, deps = [], cl
       window.removeEventListener("resize", update);
       ro?.disconnect();
     };
-  }, [el, align, prefer, bounds, ...deps]);
+  }, [el, align, side, bounds, ...deps]);
   return createPortal(
     <div {...rest} className={`popover${className ? " " + className : ""}`} data-placement={pos?.placement}
       ref={node => {

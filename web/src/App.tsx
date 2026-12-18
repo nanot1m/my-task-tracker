@@ -13,8 +13,9 @@ import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
+import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
@@ -310,10 +311,11 @@ function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () 
   };
   const live = t.session && t.session.status !== "exited";
   const groups: ReactNode[] = [];
+  if (live && t.session!.status === "running") groups.push(<button key="pause" onClick={() => session(t.session!.id, "pause")}><span className="icon"><Hourglass /></span><span className="label">Pause agent</span></button>);
+  if (live && t.session!.status === "paused") groups.push(<button key="resume" onClick={() => session(t.session!.id, "resume")}><span className="icon"><Zap /></span><span className="label">Resume agent</span></button>);
   if (live) groups.push(<button key="stop" className="danger" onClick={() => session(t.session!.id, "stop")}><span className="icon"><Square /></span><span className="label">Stop agent</span></button>);
   if (t.session) groups.push(<button key="log" onClick={toggleLog}><span className="icon"><ScrollText /></span><span className="label">{log ? "Hide log" : "Show log"}</span><span className="hint">agent output</span></button>);
   if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
-  const secondary = t.status === "backlog" || t.status === "todo" || live;
   return (
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
@@ -335,7 +337,7 @@ function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () 
       {open && (
         <Popover anchor={trigger} align="end" className="card-options" role="menu" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {groups.length > 0 && <div className="group">{groups}</div>}
-          {secondary && <div className="group"><SecondaryActions t={t} menu /></div>}
+          {t.status !== "done" && t.status !== "cancelled" && <div className="group"><SecondaryActions t={t} menu /></div>}
           {!live && <div className="group"><button className="danger" onClick={() => deleteTask(t)}><span className="icon"><Trash2 /></span><span className="label">Delete</span><span className="hint">with subtasks</span></button></div>}
         </Popover>
       )}
@@ -363,7 +365,7 @@ function ChatButton({ t, open, toggle }: { t: Task; open: boolean; toggle: () =>
 
 const CodexModels = createContext<string[]>([]);
 
-function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; onDeleted?: () => void }) {
+function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; pendingSubtasks?: number; onDeleted?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
@@ -394,34 +396,38 @@ function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; ca
   };
   const s = t.session;
   const live = s !== null && s.status !== "exited";
-  const toggle = live ? null : readyToggle(t);
+  const waitingOnChildren = pendingSubtasks > 0 && (t.status === "backlog" || t.status === "todo");
+  const toggle = live || waitingOnChildren ? null : readyToggle(t);
+  const reviewWithPr = t.status === "in_review" && Boolean(canMerge);
+  const showRun = !live && !t.waiting && !waitingOnChildren && t.status !== "cancelled" && (t.status === "done" ? Boolean(pr?.conflicts) : !(card && reviewWithPr));
   const [deleting, setDeleting] = useState(false);
+  const row: ReactNode[] = [];
+  if (live && !card && s.status === "running") row.push(<button key="pause" onClick={() => session(s.id, "pause")}>Pause</button>);
+  if (live && !card && s.status === "paused") row.push(<button key="resume" onClick={() => session(s.id, "resume")}>Resume</button>);
+  if (live) row.push(<button key="stop" className="danger" onClick={() => session(s.id, "stop")}><Square /> Stop</button>);
+  if (showRun) row.push(
+    <div key="launch" className="launch">
+      <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
+        {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+      </button>
+      <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
+    </div>);
+  if (toggle) row.push(<button key="move" className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
+    {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
+  </button>);
+  if (t.status === "in_review" && canMerge && pr.conflicts && !live && t.conflict_resolution !== "resolving") row.push(<button key="retry" disabled={launching || merging} title="Queue an automatic resolve attempt now, even though master has not moved since the last one" onClick={() => launch("retry-resolve")}>Retry resolve now</button>);
+  if (t.status === "in_review" && canMerge) row.push(<button key="merge" className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>);
+  if (t.status === "in_review") row.push(<button key="done" disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>);
+  if (canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled") row.push(<button key="resolve" disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>);
+  if (!card) {
+    row.push(<SecondaryActions key="secondary" t={t} />);
+    if (t.status === "done" || t.status === "cancelled") row.push(<button key="reopen" className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>);
+    row.push(<button key="delete" className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>);
+  }
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
-      <div className="actions">
-        {live && s.status === "running" && <button onClick={() => session(s.id, "pause")}>Pause</button>}
-        {live && s.status === "paused" && <button onClick={() => session(s.id, "resume")}>Resume</button>}
-        {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
-        {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
-          <div className="launch">
-            <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-              {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
-            </button>
-            <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
-          </div>
-        )}
-        {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
-          {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
-        </button>}
-        {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
-        {t.status === "in_review" && canMerge && pr.conflicts && !live && t.conflict_resolution !== "resolving" && <button disabled={launching || merging} title="Queue an automatic resolve attempt now, even though master has not moved since the last one" onClick={() => launch("retry-resolve")}>Retry resolve now</button>}
-        {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
-        {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
-        {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
-        {!card && <button className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>}
-      </div>
+      {row.length > 0 && <div className="actions">{row}</div>}
       {deleting && <DeleteDialog t={t} subtasks={subtasks} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); onDeleted?.(); }} />}
     </>
   );
@@ -523,6 +529,17 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
+function QueuedBadge({ t }: { t: Task }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!t.waiting) return null;
+  const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
+  return <>
+    <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> Queued, {t.slot ?? "waiting for a slot"}</span>
+    <button className="quiet" title="Remove this task from the launch queue" onClick={cancel}>Cancel queue</button>
+    {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+  </>;
+}
+
 function PickupBadge({ t }: { t: Task }) {
   const hint = pickupHint(t);
   if (!hint) return null;
@@ -568,7 +585,7 @@ function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: 
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
         <Avatar id={t.assignee} />
-        {!live && t.status !== "done" && t.status !== "cancelled" &&
+        {!live && !t.waiting && t.status !== "done" && t.status !== "cancelled" &&
           <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
         {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
       </div>
@@ -608,6 +625,8 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
   const el = useRef<HTMLDivElement>(null);
+  const titleEl = useRef<HTMLButtonElement>(null);
+  const titleTip = useTooltip();
   useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
@@ -647,7 +666,8 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <Tooltip text="Open details"><button className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }}><TaskTitle title={t.title} /></button></Tooltip>
+        <button ref={titleEl} className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} {...titleTip.handlers}><TaskTitle title={t.title} /></button>
+        {titleTip.shown && <Tooltip anchor={titleEl}>Open details</Tooltip>}
         <Avatar id={t.assignee} />
         <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
@@ -657,7 +677,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -680,7 +700,6 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
-        {(t.status === "backlog" || t.status === "todo") && <TaskActions t={t} card />}
         {t.status !== "cancelled" && <ChatButton t={t} open={showChat} toggle={() => setShowChat((v) => !v)} />}
         <div className="artifacts">
           {chips.map((a) => prNumber(a.url)
@@ -691,7 +710,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {t.status !== "todo" && t.status !== "backlog" && (live || (t.status !== "cancelled" && (t.status !== "done" || t.artifacts.some(a => a.conflicts)))) && <TaskActions t={t} card />}
+      {t.status !== "cancelled" && <TaskActions t={t} card pendingSubtasks={subtasks.filter((c) => c.status !== "done" && c.status !== "cancelled").length} />}
     </div>
   );
 }
@@ -724,12 +743,24 @@ function FollowUp({ id, live }: { id: string; live: boolean }) {
   );
 }
 
+// Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
+const markdownCache = new Map<string, string>();
+const renderMarkdown = (text: string) => {
+  let html = markdownCache.get(text);
+  if (html === undefined) {
+    html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
+      ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
+      ALLOWED_ATTR: ["href", "title"],
+      ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    });
+    if (markdownCache.size >= 2000) markdownCache.delete(markdownCache.keys().next().value!);
+    markdownCache.set(text, html);
+  }
+  return html;
+};
+
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
-    ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
-    ALLOWED_ATTR: ["href", "title"],
-    ALLOWED_URI_REGEXP: /^https?:\/\//i,
-  });
+  const html = renderMarkdown(text);
   return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -790,6 +821,9 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
   const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const win = useWindow(body, list, tab === "Activity" ? activity?.items.length ?? 0 : 0, 72);
   useEffect(() => {
     let stop = false;
     let timer: number;
@@ -820,7 +854,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
         <span className="detail-id">#{t.id}</span>
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
-      <div className="detail-body">
+      <div className="detail-body" ref={body}>
         <div className="parent">
           {project?.name}{project && parent && " › "}
           {parent && <TaskLink id={parent.id} onOpen={onOpen}>{parent.title}</TaskLink>}
@@ -835,7 +869,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -860,7 +894,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
         </div>}
         <Question t={t} />
-        <TaskActions t={t} subtasks={children.length} onDeleted={onClose} />
+        <TaskActions t={t} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
         <div className="task-tabs">
           {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
         </div>
@@ -883,13 +917,15 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
             </li>)}</ol>
           </div>
         )}
-        <ol className="timeline">
-          {activity?.items.map((item, i) => <li key={i}>
+        <ol className="timeline" ref={list}>
+          {win.padTop > 0 && <li className="pad" style={{ height: win.padTop }} aria-hidden />}
+          {activity?.items.slice(win.start, win.end).map((item, k) => <li key={win.start + k} ref={win.measure(win.start + k)}>
             <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
             {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
             {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
             {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}
           </li>)}
+          {win.padBottom > 0 && <li className="pad" style={{ height: win.padBottom }} aria-hidden />}
         </ol>
         {!activity && !error && <SkeletonLines n={3} />}
         </>}
@@ -1166,6 +1202,8 @@ function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onDelete, 
   const [menuOpen, setMenuOpen] = useState(false);
   const bar = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const runEl = useRef<HTMLButtonElement>(null);
+  const runTip = useTooltip();
   const menu = useRef<HTMLDivElement>(null);
   const launch = () => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })));
   const moveSelect = (<select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
@@ -1181,7 +1219,8 @@ function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onDelete, 
     ...take.length ? [{ key: "take", bar: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>,
       menu: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}><span className="icon"><UserPlus /></span><span className="label">Take{n(take)}</span></button> }] : [],
     ...run.length ? [{ key: "run", bar: <span className="launch">
-        <Tooltip text={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`}><button className="primary" onClick={launch}>Run{n(run)}</button></Tooltip>
+        <button ref={runEl} className="primary" onClick={launch} {...runTip.handlers}>Run{n(run)}</button>
+        {runTip.shown && <Tooltip anchor={runEl}>Run with {AGENT_NAMES[agent]} · {model || "default"}</Tooltip>}
         <AgentModelPicker label="Agent and model for selection" agent={agent} model={model} codexModels={models} onChange={pickModel} />
       </span>,
       menu: <button onClick={launch}><span className="icon"><Zap /></span><span className="label">Run{n(run)}</span><span className="hint">{shortLabel(agent, model)}</span></button> }] : [],
@@ -1203,7 +1242,7 @@ function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onDelete, 
   });
   const closeMenu = () => { setMenuOpen(false); more.current?.focus(); };
   return (
-    <Popover anchor={() => selectionBox(board.current)} align="center" prefer="top" bounds={board} deps={[ids, tasks, layoutTick]}
+    <Popover anchor={() => selectionBox(board.current)} align="center" side="top" bounds={board} deps={[ids, tasks, layoutTick]}
       className="bulk-bar" role="toolbar" aria-label="Selected tasks" ref={bar}>
       <span className="badge accent selection-count">{tasks.length} selected</span>
       {shown.map(i => <Fragment key={i.key}>{i.bar}</Fragment>)}
@@ -1233,6 +1272,23 @@ export function parseTaskLink(hash: string): DetailFocus | null {
   const m = /^#\/task\/([^/]+)(?:\/logs(?:\/([^/]+))?)?$/.exec(hash);
   if (!m) return null;
   return { id: m[1]!, tab: m[0].includes("/logs") ? "Logs" : "Activity", run: m[2] };
+}
+
+function ColumnHead({ col, folded, count, dropping, onToggle }: { col: typeof COLUMNS[number]; folded: boolean; count: number; dropping: boolean; onToggle: () => void }) {
+  const action = (folded ? "Expand" : "Collapse") + " " + col.title;
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <h2>
+      <button ref={button} className="column-toggle" aria-expanded={!folded} aria-label={`${action} (${count})`} onClick={onToggle} {...handlers}>
+        <span className="col-title">{col.title}</span>
+        <span className="count">{count || (dropping ? "Drop here" : "Empty")}</span>
+      </button>
+      {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
+      <ChevronDown className="col-chevron" aria-hidden onClick={onToggle} {...handlers} />
+      {shown && <Tooltip anchor={button}>{action}</Tooltip>}
+    </h2>
+  );
 }
 
 export function App() {
@@ -1559,7 +1615,6 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {marquee && <div className="marquee" aria-hidden style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />}
         {columns.map(({ col, items, droppable, folded }) => {
-          const action = folded ? "Expand" : "Collapse";
           const toggle = () => setCollapsed(prev => prev.includes(col.status)
             ? prev.filter(status => status !== col.status) : [...prev, col.status]);
           const move = (id: string, before: string | null) => {
@@ -1604,16 +1659,7 @@ export function App() {
               onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
-              <h2>
-                <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
-                  aria-label={action + " " + col.title + " (" + items.length + ")"}
-                  onClick={toggle}>
-                  <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
-                </button>
-                {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
-                <ChevronDown className="col-chevron" aria-hidden onClick={toggle} />
-              </h2>
+              <ColumnHead col={col} folded={folded} count={items.length} dropping={dropTarget?.status === col.status} onToggle={toggle} />
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>
