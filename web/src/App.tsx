@@ -2,7 +2,8 @@ import { ModelPicker, useModels } from "./ModelPicker";
 import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, ListChecks, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
@@ -402,7 +403,6 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
   const prChip = [...t.artifacts].reverse().find((a) => prNumber(a.url));
   const chips = prChip ? t.artifacts.filter((a) => a !== prChip) : t.artifacts;
   const subtasks = [...parents.values()].filter((c) => c.parent_id === t.id);
-  const subDone = subtasks.filter((c) => c.status === "done" || c.status === "cancelled").length;
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
@@ -415,16 +415,16 @@ function Card({ task: t, parents, project, selected, onSelect }: { task: Task; p
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer || subtasks.length > 0) && (
+      {(s || t.waiting || needsAnswer) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
-          {subtasks.length > 0 && <span className="badge subtasks-badge" title={`${subDone} of ${subtasks.length} subtasks done`}><ListChecks /> {subDone}/{subtasks.length}</span>}
         </div>
       )}
+      <ChildProgress parent={t} tasks={subtasks} />
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -560,6 +560,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
       <div className="detail-body">
         <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
         <h2><TaskTitle title={t.title} /></h2>
+        <ChildProgress parent={t} tasks={children} />
         <div className="meta">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />
@@ -601,7 +602,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{c.status.replace("_", " ")}</small></li>)}</ul>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{childReason(c)}</small></li>)}</ul>
           </div>
         )}
         <ol className="timeline">
