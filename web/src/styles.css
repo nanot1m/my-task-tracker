@@ -208,8 +208,13 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
 .marquee { position: fixed; z-index: 5; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 2px; }
 body.marquee-active { user-select: none; cursor: crosshair; }
-.bulk-bar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; flex-basis: 100%; padding-top: var(--sp-2); border-top: 1px dashed var(--line); }
-.bulk-bar .launch { display: inline-flex; gap: var(--sp-1); }
+.bulk-bar { display: flex; align-items: center; gap: var(--sp-2); white-space: nowrap; padding: var(--sp-1-5) var(--sp-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); animation: fade-in .12s ease-out; }
+.bulk-bar .launch, .bulk-more { display: inline-flex; gap: var(--sp-1); }
+.bulk-more > button { width: 26px; padding: 0; }
+.bulk-menu .row { padding: var(--sp-1); }
+.bulk-menu .row select { width: 100%; }
+@keyframes fade-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .bulk-bar { animation: none; } }
 .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .drop-line { flex-shrink: 0; height: 2px; margin: calc(var(--sp-2) / -2 - 1px) 0; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .card.in_progress::before { background: var(--accent); }

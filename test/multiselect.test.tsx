@@ -36,6 +36,7 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
   ];
   // Cards stack 100px apart within their column; columns sit side by side 300px apart.
   HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.classList.contains("board")) return { top: 0, height: 800, bottom: 800, left: 0, right: 1000, width: 1000, x: 0, y: 0, toJSON() {} } as DOMRect;
     const column = this.closest(".column");
     const ids = [...(column?.querySelectorAll("[data-task-id]") ?? [])];
     const i = ids.indexOf(this);
@@ -48,8 +49,12 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
   const card = (id: string) => host.querySelector<HTMLElement>(`[data-task-id="${id}"]`)!;
   const pickedIds = () => [...host.querySelectorAll<HTMLElement>(".card.picked")].map(el => el.dataset.taskId);
   const click = async (el: Element, init: MouseEventInit = {}) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ...init })); });
-  const bar = () => host.querySelector<HTMLElement>(".bulk-bar");
+  const bar = () => document.querySelector<HTMLElement>(".bulk-bar");
   const button = (text: string) => [...bar()!.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith(text))!;
+  const menuButton = async (text: string) => {
+    await click(bar()!.querySelector('[aria-label="More actions for selection"]')!);
+    return [...document.querySelectorAll<HTMLButtonElement>(".bulk-menu button")].find(b => b.textContent?.trim().startsWith(text))!;
+  };
   const flush = async () => { for (let i = 0; i < 5; i++) await act(async () => { await Promise.resolve(); }); };
   const pointer = (type: string, x: number, y: number, target: EventTarget = window, init: PointerEventInit = {}) =>
     act(async () => { target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0, ...init })); });
@@ -61,6 +66,8 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     // Plain click selects one; cmd+click toggles; shift+click ranges within the column.
     await click(card("a"));
     expect(pickedIds()).toEqual(["a"]);
+    // A single pick keeps the card's own actions; the floating bar needs two or more.
+    expect(bar()).toBeNull();
     await click(card("c").querySelector(".title")!, { shiftKey: true });
     expect(pickedIds()).toEqual(["a", "b", "c"]);
     await click(card("b"), { metaKey: true });
@@ -68,6 +75,12 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     await click(card("b"), { ctrlKey: true });
     expect(pickedIds()).toEqual(["a", "b", "c"]);
     expect(bar()!.querySelector(".selection-count")!.textContent).toBe("3 selected");
+    // Cards a..c span y 0..280 at x 300..500: no room above inside the board, so the bar sits centred below the group.
+    expect(bar()!.dataset.placement).toBe("bottom");
+    expect(bar()!.style.top).toBe("284px");
+    expect(bar()!.style.left).toBe("400px");
+    expect(document.body.contains(bar())).toBe(true);
+    expect(host.querySelector(".toolbar .bulk-bar")).toBeNull();
     // Clicks on card controls do not change the selection.
     await click(card("b").querySelector("button.move")!);
     expect(pickedIds()).toEqual(["a", "b", "c"]);
@@ -109,6 +122,8 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     // Bulk move via the menu goes through /move for each card not already there.
     await click(card("a"));
     await click(card("d"), { metaKey: true });
+    // The anchor spans both columns (x 0..500); the bar re-centres on the new selection.
+    expect(bar()!.style.left).toBe("250px");
     const select = bar()!.querySelector<HTMLSelectElement>("select")!;
     select.value = "todo";
     await act(async () => { select.dispatchEvent(new Event("change", { bubbles: true })); });
@@ -133,13 +148,16 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     await flush();
     expect(posts).toEqual([{ url: "/api/tasks/a/launch", body: { agent: "claude" } }, { url: "/api/tasks/d/launch", body: { agent: "claude" } }]);
     posts.length = 0;
-    await click(button("Cancel"));
+    await click(await menuButton("Cancel"));
     await flush();
+    expect(document.querySelector(".bulk-menu")).toBeNull();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(posts).toEqual([{ url: "/api/tasks/a/status", body: { status: "cancelled" } }, { url: "/api/tasks/d/status", body: { status: "cancelled" } }]);
     posts.length = 0;
     vi.mocked(confirm).mockClear();
-    await click(button("Delete"));
+    const del = await menuButton("Delete");
+    expect(del.classList.contains("danger")).toBe(true);
+    await click(del);
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(deletes).toEqual(["/api/tasks/a", "/api/tasks/d"]);
@@ -166,8 +184,8 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
       { url: "/api/tasks/c/move", body: { status: "backlog", before: "d" } },
     ]);
     posts.length = 0;
-    // Clear button empties the selection.
-    await click(button("Clear"));
+    // Clear in the overflow menu empties the selection.
+    await click(await menuButton("Clear"));
     expect(bar()).toBeNull();
   } finally {
     act(() => root.unmount());
