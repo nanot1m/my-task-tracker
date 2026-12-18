@@ -34,6 +34,7 @@ export interface Task {
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null } | null;
   waiting: boolean;
   pickup: string | null;
+  conflict_resolution: "resolving" | "manual" | null;
 }
 type Agent = "claude" | "codex";
 interface PrStatus {
@@ -466,7 +467,9 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
             #{prNumber(prChip.url)} <ArrowUpRight />
           </a>
           <PrStatusChip pr={prChip.pr} url={prChip.url} />
-          {conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
+          {t.conflict_resolution === "resolving" ? <span className="badge review"><Wrench /> Resolving conflicts</span>
+            : t.conflict_resolution === "manual" ? <span className="badge danger" title="Automatic conflict resolution gave up; use Resolve conflicts"><TriangleAlert /> needs manual conflict resolution</span>
+            : conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
         </div>
       )}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
@@ -709,11 +712,12 @@ function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: s
   </>;
 }
 
-function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel }: {
+function TaskComposer({ active, projects, models, toggleAutoMerge, toggleAutoResolve, setCodexModel }: {
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
+  toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
@@ -773,6 +777,12 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
             <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
               <input type="checkbox" checked={project.auto_merge} onChange={(e) => toggleAutoMerge(project, e.target.checked).catch(() => alert("Could not save auto-merge"))} /> Auto-merge
               <span className={`badge auto-merge-state ${project.auto_merge ? "ok" : ""}`} aria-live="polite">{project.auto_merge ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && (
+            <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per PR)">
+              <input type="checkbox" checked={project.auto_resolve} onChange={(e) => toggleAutoResolve(project, e.target.checked).catch(() => alert("Could not save auto-resolve"))} /> Auto-resolve conflicts
+              <span className={`badge auto-merge-state ${project.auto_resolve ? "ok" : ""}`} aria-live="polite">{project.auto_resolve ? "On" : "Off"}</span>
             </label>
           )}
           {!active && projects.length > 1 && project &&
@@ -837,6 +847,13 @@ export function App() {
 
   const toggleAutoMerge = async (p: Project, enabled: boolean) => {
     const r = await fetch(`/api/projects/${p.id}/auto-merge`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
+  const toggleAutoResolve = async (p: Project, enabled: boolean) => {
+    const r = await fetch(`/api/projects/${p.id}/auto-resolve`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled }) });
     const body = (await r.json()) as Project & { error?: string };
     if (!r.ok) return alert(body.error);
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
@@ -934,7 +951,7 @@ export function App() {
       : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} toggleAutoMerge={toggleAutoMerge} setCodexModel={setCodexModel} />
+            models={models} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
           <input id="board-search" className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>

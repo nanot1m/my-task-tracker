@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Store, StoreError, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
+import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -92,6 +92,7 @@ export class SessionManager {
   private adopted = new Set<string>();
   private stopping = new Set<string>();
   private pending = new Map<string, FollowUp[]>();
+  onConflictResolved: (taskId: string) => void = () => {};
 
   private pollAdopted() {
     for (const id of this.adopted) {
@@ -273,7 +274,33 @@ Post evidence via post_update including revision, commands, results and coverage
       if (!this.store.list({ parent_id: task.id }).length) pickups.push(task);
       else if (expand && this.store.enqueue("system", task.id, false, {})) visit(this.store.get(task.id));
     }
-    return leaves.concat(verification, pickups);
+    return this.conflictCandidates(expand).concat(leaves, verification, pickups);
+  }
+
+  // In Review tasks whose PR conflicts with master; skip reasons are recorded once per change.
+  private conflictCandidates(record: boolean): Task[] {
+    const review = this.store.list({ status: "in_review" });
+    if (!review.length) return [];
+    const ids = new Set(review.map(t => t.id));
+    const active = new Set(this.store.activeSessions().map(s => s.task_id));
+    const out: Task[] = [];
+    for (const t of this.store.board().filter(t => ids.has(t.id))) {
+      const art = t.artifacts.find(a => a.conflicts && a.url === this.store.pullRequest(t.id));
+      if (!art || !t.project_id || !this.store.getProject(t.project_id).auto_resolve) continue;
+      const attempts = this.store.autoResolveAttempts(t.id, art.url);
+      const base = art.pr?.base_oid ?? null;
+      const skip =
+        t.assignee && !t.assignee.startsWith("agent:") ? `${t.assignee.slice(t.assignee.indexOf(":") + 1)} is assigned`
+        : art.pr?.state === "draft" ? "PR is a draft"
+        : active.has(t.id) ? "a session is already running"
+        : attempts.count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "needs manual conflict resolution"
+        : attempts.count && attempts.lastBase === base ? "waiting for a new master commit"
+        : null;
+      if (!skip) { out.push(t); continue; }
+      const body = `auto-resolve skipped: ${skip} (${art.url})`;
+      if (record && this.store.lastConflictEvent(t.id)?.body !== body) this.store.recordConflict("system", t.id, body);
+    }
+    return out;
   }
 
   schedule(): Session[] {
@@ -281,6 +308,18 @@ Post evidence via post_update including revision, commands, results and coverage
     let active = this.store.activeSessions();
     for (const t of this.queue(true)) {
       if (!this.hasSlot(t.id, active)) continue;
+      if (t.status === "in_review") {
+        const url = this.store.pullRequest(t.id)!;
+        const base = this.store.prStatuses().get(normalizeUrl(url))?.base_oid ?? "unknown";
+        this.store.recordConflict("system", t.id, `auto-resolve started (base ${base}) ${url}`);
+        try {
+          launched.push(this.launch(t.id, { onResolved: () => this.onConflictResolved(t.id) }));
+          active = this.store.activeSessions();
+        } catch (e) {
+          this.store.recordConflict("system", t.id, `auto-resolve failed: ${e instanceof Error ? e.message : String(e)} (${url})`);
+        }
+        continue;
+      }
       if (!(t.status === "todo" ? this.store.pickup(t.id) : this.store.reserveLaunch(t.id))) continue;
       try {
         launched.push(this.launch(t.id, this.store.scheduling(t.id)?.options));
@@ -372,7 +411,7 @@ Post evidence via post_update including revision, commands, results and coverage
         this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
       }
       if (o.onResolved) {
-        this.store.update("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
+        this.store.recordConflict("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
         o.onResolved();
       }
       this.releaseWorktree(session);

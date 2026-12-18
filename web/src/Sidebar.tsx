@@ -2,7 +2,7 @@ import { Activity, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ErrorBanner, Skeleton } from "./ui";
 
-export interface Project { id: string; name: string; path: string; auto_merge: boolean; codex_model: string | null }
+export interface Project { id: string; name: string; path: string; auto_merge: boolean; auto_resolve: boolean; codex_model: string | null }
 
 interface Props {
   projects: Project[];

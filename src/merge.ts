@@ -12,10 +12,11 @@ export interface PrInfo {
   mergeStateStatus: string;
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
   headRefName: string;
+  baseRefOid?: string;
   statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
 }
 
-const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,statusCheckRollup";
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,statusCheckRollup";
 
 const gh = async (args: string[], cwd?: string) => {
   try {
