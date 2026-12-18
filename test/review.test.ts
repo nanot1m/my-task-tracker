@@ -21,7 +21,7 @@ test("review completion keeps the closed PR and confirms before leaving an open 
       artifacts: [{ url, pr: { state, checks: { state: "none" } } }] } as Task;
     flushSync(() => root.render(createElement(Card, { task, parents: new Map(), selected: false, onSelect: vi.fn() })));
   }
-  const finish = () => [...el.querySelectorAll("button")].find(b => b.textContent === "Mark done without merging")!.click();
+  const finish = () => [...el.querySelectorAll("button")].find(b => b.textContent === "Done")!.click();
   try {
     render("open");
     expect(el.textContent).toContain("Merge PR");
@@ -42,7 +42,7 @@ test("review completion keeps the closed PR and confirms before leaving an open 
     render("closed", "done");
     expect(el.textContent).toContain("Closed");
     expect(el.querySelector("a")?.href).toBe(url);
-    expect(el.textContent).not.toContain("Mark done");
+    expect([...el.querySelectorAll("button")].map(b => b.textContent)).not.toContain("Done");
   } finally {
     root.unmount();
     vi.unstubAllGlobals();

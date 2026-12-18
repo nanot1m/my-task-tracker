@@ -141,7 +141,7 @@ function markDone(t: Task) {
   const pr = t.status === "in_review" ? latestPr(t) : undefined;
 
   if (pr && pr.pr?.state !== "merged" && (pr.pr?.state !== "closed" || pr.pr.error)) {
-    if (!confirm(`Mark done without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
+    if (!confirm(`Finish the task without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
   }
   return task(t.id, "status", { status: "done" });
 }
@@ -344,9 +344,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         </button>}
         {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && <button disabled={merging} onClick={() => markDone(t)}>
-          {pr && pr.pr?.state !== "merged" ? "Mark done without merging" : "Mark done"}
-        </button>}
+        {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
         {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
       </div>
