@@ -567,6 +567,66 @@ describe("SessionManager", () => {
     expect(await output(mgr.deliver(task.id, "poll: merge").session!.id)).toContain("Do not merge.");
   });
 
+  it("records why each session ended and distinguishes an unrecorded reason", async () => {
+    const { store, mgr } = setup("exit 0");
+    const ok = mgr.launch(store.create("human:a", { title: "ok" }).id);
+    await until(() => store.getSession(ok.id).status === "exited");
+    expect(store.getSession(ok.id)).toMatchObject({ exit_code: 0, exit_reason: "completed" });
+
+    const { store: st2, mgr: m2 } = setup("sleep 5");
+    const run = m2.launch(st2.create("human:a", { title: "y" }).id);
+    await until(() => st2.getSession(run.id).pid !== null);
+    expect(m2.signal(run.id, "pause").status).toBe("paused");
+    expect(st2.getSession(run.id).exit_reason).toBeNull();
+    expect(m2.signal(run.id, "resume").status).toBe("running");
+    m2.signal(run.id, "stop");
+    await until(() => st2.getSession(run.id).status === "exited");
+    expect(st2.getSession(run.id)).toMatchObject({ exit_code: null, exit_reason: "stopped" });
+
+    const killed = m2.launch(st2.create("human:a", { title: "z" }).id);
+    await until(() => st2.getSession(killed.id).pid !== null);
+    process.kill(st2.getSession(killed.id).pid!, "SIGKILL");
+    await until(() => st2.getSession(killed.id).status === "exited");
+    expect(st2.getSession(killed.id)).toMatchObject({ exit_code: null, exit_reason: "killed" });
+
+    const { store: st3, mgr: m3 } = setup("exit 3");
+    const t3 = st3.create("human:a", { title: "fail fast" });
+    const quick = m3.launch(t3.id);
+    await until(() => st3.getSession(quick.id).status === "exited");
+    expect(st3.getSession(quick.id)).toMatchObject({ exit_code: 3, exit_reason: "startup_failed" });
+    const claimed = st3.create("human:a", { title: "fail late" });
+    const late = m3.launch(claimed.id);
+    st3.claim(late.actor, claimed.id);
+    await until(() => st3.getSession(late.id).status === "exited");
+    expect(st3.getSession(late.id)).toMatchObject({ exit_code: 3, exit_reason: "failed" });
+
+    const legacy = st3.createSession(t3.id, "/tmp");
+    st3.setSessionStatus(legacy.id, "exited", null);
+    expect(st3.getSession(legacy.id).exit_reason).toBeNull();
+  });
+
+  it("exposes project, task, pending question and last activity on the agent graph", async () => {
+    const { dir, store, mgr } = setup(`echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}'; sleep 5`);
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    const p = store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "graph me", project: p.id });
+    const s = mgr.launch(t.id);
+    await until(() => mgr.log(s.id).lines.length === 2);
+    store.claim(s.actor, t.id);
+    store.needsHuman(s.actor, t.id, "Which colour?");
+    const node = mgr.graph().nodes.find(n => n.id === s.id)!;
+    expect(node).toMatchObject({ project: "demo", project_id: p.id, task_title: "graph me", task_status: "blocked", question: "Which colour?", poll: null, exit_reason: null, last_activity: "done" });
+    expect(Date.parse(node.last_activity_at!)).toBeGreaterThan(Date.parse(s.started_at) - 1000);
+
+    const blank = store.createSession(t.id, "/tmp");
+    const silent = mgr.graph().nodes.find(n => n.id === blank.id)!;
+    expect(silent).toMatchObject({ last_activity_at: null, last_activity: null, question: "Which colour?" });
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.graph().nodes.find(n => n.id === s.id)).toMatchObject({ exit_reason: "stopped", question: null });
+  });
+
   it("marks orphaned sessions exited on startup", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
     const db = join(dir, "t.db");
@@ -600,4 +660,89 @@ it("resolves auto-merge conflicts with the selected model and requests a refresh
   expect(readFileSync(join(dir, "wt", "args"), "utf8")).toContain("origin/master");
   expect(store.events(t.id).at(-1)?.body).toContain("completed");
   store.close();
+});
+
+const conflictSetup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number }> = {}) => {
+  const ctx = setup(body, opts);
+  const repo = join(ctx.dir, "repo");
+  execFileSync("git", ["init", "-q", repo]);
+  execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
+  const project = ctx.store.addProject("demo", repo);
+  const conflicting = (title: string, url: string, base: string) => {
+    const t = ctx.store.create("human:a", { title, project: project.id });
+    ctx.store.claim("agent:x", t.id);
+    ctx.store.addArtifact("agent:x", t.id, url);
+    ctx.store.putPrStatus(url, { state: "open", checks: { state: "none", total: 0, pending: 0, failed: 0 }, review: "none", mergeability: "conflicts", base_oid: base, error: null });
+    return ctx.store.get(t.id);
+  };
+  return { ...ctx, project, conflicting };
+};
+
+describe("automatic conflict resolution", () => {
+  it("takes the next slot ahead of queued and Todo work and is queued first when slots are busy", async () => {
+    const { store, mgr, conflicting } = conflictSetup("sleep 5", { maxSessions: 1 });
+    const url = "https://github.com/demo/repo/pull/1";
+    const queued = store.create("human:a", { title: "queued" });
+    store.setStatus("human:a", queued.id, "in_progress");
+    const todo = store.create("human:a", { title: "todo", status: "todo" });
+    const review = conflicting("review", url, "aaa");
+    expect(mgr.waiting()).toEqual([review.id, queued.id, todo.id]);
+    const [session] = mgr.schedule();
+    expect(session?.task_id).toBe(review.id);
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([review.id]);
+    expect(store.board().find(t => t.id === review.id)?.conflict_resolution).toBe("resolving");
+    expect(store.events(review.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve started (base aaa) ${url}`]);
+    expect(store.get(todo.id).status).toBe("todo");
+    expect(mgr.waiting()).toEqual([queued.id, todo.id]);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(store.lastConflictEvent(review.id)?.body).toMatch(/stopped/);
+  });
+
+  it("retries once per new master commit and gives up after two attempts", async () => {
+    const { store, mgr, conflicting } = conflictSetup("true");
+    const url = "https://github.com/demo/repo/pull/2";
+    const t = conflicting("x", url, "aaa");
+    const resolved: string[] = [];
+    mgr.onConflictResolved = (id) => resolved.push(id);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
+    await until(() => resolved.length === 1);
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: waiting for a new master commit (${url})`);
+    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "bbb" });
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
+    await until(() => resolved.length === 2);
+    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "ccc" });
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: needs manual conflict resolution (${url})`);
+    expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBe("manual");
+    expect(store.autoResolveAttempts(t.id, url)).toEqual({ count: 2, lastBase: "bbb" });
+    expect(mgr.launch(t.id, { onResolved: () => {} }).task_id).toBe(t.id);
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("skips drafts, human assignees, running sessions and projects that opted out, recording each reason once", async () => {
+    const { store, mgr, project, conflicting } = conflictSetup("sleep 5");
+    const url = (n: number) => `https://github.com/demo/repo/pull/${n}`;
+    const draft = conflicting("draft", url(3), "aaa");
+    store.putPrStatus(url(3), { ...store.prStatuses().get(url(3))!, state: "draft" });
+    const human = conflicting("human", url(4), "aaa");
+    store.unassign("human:a", human.id);
+    store.claim("human:tim", human.id);
+    store.setStatus("human:tim", human.id, "in_review");
+    const off = conflicting("off", url(5), "aaa");
+    expect(mgr.schedule().length).toBe(1);
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([off.id]);
+    mgr.schedule();
+    expect(store.events(draft.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve skipped: PR is a draft (${url(3)})`]);
+    expect(store.events(human.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve skipped: tim is assigned (${url(4)})`]);
+    expect(store.events(off.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve started (base aaa) ${url(5)}`, `auto-resolve skipped: a session is already running (${url(5)})`]);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    store.setAutoResolve(project.id, false);
+    store.putPrStatus(url(3), { ...store.prStatuses().get(url(3))!, state: "open" });
+    expect(mgr.waiting()).toEqual([]);
+    expect(store.setAutoResolve(project.id, true).auto_resolve).toBe(true);
+    expect(mgr.waiting()).toEqual([draft.id]);
+  });
 });

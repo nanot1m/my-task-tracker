@@ -1,5 +1,5 @@
 import { Log, type Task as BoardTask } from "./App";
-import { attentionReason, waitingReason } from "./activity";
+import { attentionReason, elapsed, outcome, since, waitingReason } from "./activity";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { TopBar } from "./shell";
@@ -14,25 +14,52 @@ interface Node {
   task_id: string;
   parent_id: string | null;
   agent: Agent;
+  model: string | null;
   status: SessionStatus;
   exit_code: number | null;
+  exit_reason: string | null;
   started_at: string;
   ended_at: string | null;
+  project_id: string | null;
+  project: string | null;
+  task_title: string;
+  task_status: BoardTask["status"];
+  question: string | null;
+  poll: { question: string; options: string[] } | null;
+  last_activity_at: string | null;
+  last_activity: string | null;
 }
 interface Graph { nodes: Node[]; edges: { from: string; to: string }[] }
 
 
 const W = 260, H = 58, GX = 36, GY = 28, PAD = 24, GROUP_H = 30, GROUP_GAP = 20;
 
-const colour = (n: Node) => {
-  if (n.status === "running") return "var(--ok)";
-  if (n.status === "paused") return "var(--warn)";
-  return n.exit_code === 0 || n.exit_code === null ? "var(--muted)" : "var(--danger)";
-};
+const colour = (n: Node) => `var(--${outcome(n).tone})`;
 
 const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-const label = (n: Node) => n.status === "exited" ? `exited ${n.exit_code ?? ""}`.trim() : n.status;
+const label = (n: Node) => outcome(n).text;
+
+const useNow = () => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+};
+
+function Details({ n, now }: { n: Node; now: number }) {
+  const pending = n.question ?? n.poll?.question;
+  return <dl className="session-facts">
+    <dt>Project</dt><dd>{n.project ?? <i>none</i>}</dd>
+    <dt>Model</dt><dd>{n.model ?? <i>agent default</i>}</dd>
+    <dt>{n.ended_at ? "Ran for" : "Elapsed"}</dt><dd>{elapsed(n, now)}</dd>
+    <dt>Last activity</dt>
+    <dd>{n.last_activity_at ? <>{since(n.last_activity_at, now)}{n.last_activity && <> · {n.last_activity}</>}</> : <i>no log yet</i>}</dd>
+    {pending && <><dt>Waiting on human</dt><dd>{pending}</dd></>}
+  </dl>;
+}
 
 const goalOf = (taskId: string, tasks: Map<string, BoardTask>) => {
   let id = taskId;
@@ -111,7 +138,7 @@ export function Agents() {
   const [status, setStatus] = useState("");
   const [historyOpen, setHistoryOpen] = usePersisted("tt.agents.history", "");
   const [graphOpen, setGraphOpen] = usePersisted("tt.agents.graph", "");
-  const [now, setNow] = useState(Date.now);
+  const now = useNow();
 
   useEffect(() => {
     fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
@@ -122,18 +149,17 @@ export function Agents() {
     board.onopen = () => setBoardLive(true);
     board.onerror = () => setBoardLive(false);
     board.onmessage = (e) => setTasks(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t])));
-    const timer = setInterval(() => setNow(Date.now()), 60000);
-    return () => { es.close(); board.close(); clearInterval(timer); };
+    return () => { es.close(); board.close(); };
   }, []);
 
-  const title = (id: string) => tasks.get(id)?.title ?? id;
-  const matches = (t: BoardTask | undefined) => t
-    ? (!active || t.project_id === active) && (!status || t.status === status)
-    : !active && !status;
+  const nodes = graph?.nodes ?? [];
+  const title = (id: string) => tasks.get(id)?.title ?? nodes.find(n => n.task_id === id)?.task_title ?? id;
+  const matches = (t: Pick<BoardTask, "project_id" | "status"> | undefined) =>
+    Boolean(t) && (!active || t!.project_id === active) && (!status || t!.status === status);
   const filtering = Boolean(active || status);
   const visibleTasks = [...tasks.values()].filter(matches)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-  const sessions = [...(graph?.nodes ?? [])].reverse().filter(n => matches(tasks.get(n.task_id)));
+  const sessions = [...nodes].reverse().filter(n => matches(tasks.get(n.task_id) ?? { project_id: n.project_id, status: n.task_status }));
   const shown = useMemo(() => {
     if (!graph) return null;
     const ids = new Set(sessions.map(n => n.id));
@@ -151,16 +177,22 @@ export function Agents() {
 
   const row = (t: BoardTask | undefined, n: Node | undefined, note: ReactNode) => {
     const current = Boolean(t && n && t.session?.id === n.id);
-    const update = t && (t.question || (t.poll?.status === "open" && t.poll.question) ||
+    const pending = n?.question ?? n?.poll?.question ?? null;
+    const update = t && (pending || t.question || (t.poll?.status === "open" && t.poll.question) ||
       (t.merge?.outcome === "failed" && t.merge.reason) || ((current || !n) && t.last_update));
-    const at = n ? new Date(n.ended_at ?? n.started_at) : t && new Date(t.updated_at);
+    const live = n ? n.status !== "exited" : false;
+    const project = n?.project ?? projects.find(p => p.id === t?.project_id)?.name;
     return <article key={n?.id ?? t!.id}>
-      <div>{n ? <><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code><div style={{ color: colour(n) }}>{label(n)}</div></>
+      <div>{n ? <><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code>
+          <div style={{ color: colour(n) }}>{label(n)}</div>
+          <div>{n.model ?? "default model"}</div></>
         : <strong>{t?.assignee ?? "Unassigned"}</strong>}</div>
       <div><strong>{title(n?.task_id ?? t!.id)}</strong>
-        <div>{n?.task_id ?? t!.id} {note && <>· {note}</>} {update && <>· {update}</>}</div>
+        <div>{project && <>{project} · </>}{n?.task_id ?? t!.id} {note && <>· {note}</>} {update && <>· {update}</>}</div>
+        {live && n && <div>{n.last_activity_at ? <>{since(n.last_activity_at, now)}: {n.last_activity ?? "started"}</> : "no output yet"}</div>}
       </div>
-      <time>{n ? (n.ended_at ? "Ended" : "Started") : "Updated"} {at?.toLocaleString()}</time>
+      {n ? <time title={new Date(n.ended_at ?? n.started_at).toLocaleString()}>{live ? `${elapsed(n, now)} elapsed` : `ended ${since(n.ended_at!, now)}`}</time>
+        : t && <time title={new Date(t.updated_at).toLocaleString()}>updated {since(t.updated_at, now)}</time>}
       {n && <button onClick={() => inspect(n.id)}>Inspect</button>}
     </article>;
   };
@@ -181,7 +213,6 @@ export function Agents() {
     </details>
   );
 
-  const nodes = graph?.nodes ?? [];
   return (
     <>
       <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={setActive} connected={connected && boardLive}
@@ -248,6 +279,7 @@ export function Agents() {
         <div>Task {session.task_id} {session.parent_id && <>· Parent {session.parent_id}</>}</div>
         <div>Started {new Date(session.started_at).toLocaleString()}</div>
         {session.ended_at && <div>Ended {new Date(session.ended_at).toLocaleString()}</div>}
+        <Details n={session} now={now} />
         <h3>Session log</h3>
         <Log id={session.id} live={session.status !== "exited"} />
       </dialog>}

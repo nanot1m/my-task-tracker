@@ -89,11 +89,15 @@ const board = () => {
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
   for (const c of clients) c.write(payload);
-  if (agentClients.size) {
-    const graph = `data: ${JSON.stringify(store.agentGraph())}\n\n`;
-    for (const c of agentClients) c.write(graph);
-  }
+  broadcastAgents();
 };
+const broadcastAgents = () => {
+  if (!agentClients.size) return;
+  const graph = `data: ${JSON.stringify(sessions.graph())}\n\n`;
+  for (const c of agentClients) c.write(graph);
+};
+// Log activity does not change the database, so live sessions refresh on a timer.
+setInterval(() => { if (store.activeSessions().length) broadcastAgents(); }, Number(process.env.TT_AGENT_REFRESH_MS ?? 5000)).unref();
 
 const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse>, first: string) => {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -105,6 +109,7 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 let lastVersion = store.dataVersion();
 const prStatus = new PrStatusPoller(store, () => broadcast());
 const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); });
+sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
 setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
 setTimeout(() => void prStatus.tick(), 2000).unref();
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
@@ -129,6 +134,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && am) {
     const body = await readBody(req);
     return json(res, 200, store.setAutoMerge(store.resolveProject(decodeURIComponent(am[1]!)).id, body.enabled === true));
+  }
+  const ar = /^\/api\/projects\/([^/]+)\/auto-resolve$/.exec(path);
+  if (req.method === "POST" && ar) {
+    const body = await readBody(req);
+    return json(res, 200, store.setAutoResolve(store.resolveProject(decodeURIComponent(ar[1]!)).id, body.enabled === true));
   }
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
@@ -191,8 +201,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     return json(res, 405, { error: "method not allowed" });
   }
   if (req.method === "GET" && path === "/api/stream") return sse(req, res, clients, `data: ${JSON.stringify(board())}\n\n`);
-  if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, store.agentGraph());
-  if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(store.agentGraph())}\n\n`);
+  if (req.method === "GET" && path === "/api/agents/graph") return json(res, 200, sessions.graph());
+  if (req.method === "GET" && path === "/api/agents/stream") return sse(req, res, agentClients, `data: ${JSON.stringify(sessions.graph())}\n\n`);
   const chm = /^\/api\/projects\/([^/]+)\/chat(?:\/(stream|queue|reset|planner)(?:\/([^/]+))?)?$/.exec(path);
   if (chm) {
     const project = store.resolveProject(decodeURIComponent(chm[1] ?? ""));

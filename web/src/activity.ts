@@ -43,3 +43,40 @@ export function waitingReason(t: Task) {
   const hint = pickupHint(t);
   return hint?.tone === "waiting" ? hint.text : null;
 }
+
+export type Tone = "ok" | "warn" | "danger" | "muted";
+export interface SessionLike {
+  status: "running" | "paused" | "exited";
+  exit_code: number | null;
+  exit_reason?: string | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export function outcome(s: SessionLike): { text: string; tone: Tone } {
+  if (s.status === "running") return { text: "Running", tone: "ok" };
+  if (s.status === "paused") return { text: "Paused", tone: "warn" };
+  const code = s.exit_code === null ? "" : ` (exit ${s.exit_code})`;
+  switch (s.exit_reason ?? null) {
+    case "completed": return { text: "Completed", tone: "muted" };
+    case "failed": return { text: `Failed${code}`, tone: "danger" };
+    case "startup_failed": return { text: `Failed to start${code}`, tone: "danger" };
+    case "stopped": return { text: "Stopped by user", tone: "muted" };
+    case "killed": return { text: "Killed by signal", tone: "warn" };
+    case "lost": return { text: "Lost while server was down", tone: "warn" };
+  }
+  if (s.exit_code === 0) return { text: "Completed", tone: "muted" };
+  if (s.exit_code === null) return { text: "Ended · reason not recorded", tone: "muted" };
+  return { text: `Failed${code}`, tone: "danger" };
+}
+
+export function duration(ms: number) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(s / 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
+  return m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+
+export const elapsed = (s: SessionLike, now: number) => duration((s.ended_at ? Date.parse(s.ended_at) : now) - Date.parse(s.started_at));
+
+export const since = (iso: string, now: number) => `${duration(now - Date.parse(iso))} ago`;

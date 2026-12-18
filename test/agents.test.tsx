@@ -15,13 +15,13 @@ test("agents page leads with attention and waiting work, folds history, filters 
   const { Agents } = await import("../web/src/Agents");
   const now = Date.now();
   const iso = (ms: number) => new Date(now - ms).toISOString();
-  const node = (id: string, task_id: string, fields: object) => ({ id, task_id, parent_id: null, agent: "claude", status: "exited", exit_code: 0, started_at: iso(7200000), ended_at: iso(3600000), ...fields });
+  const node = (id: string, task_id: string, fields: object) => ({ id, task_id, parent_id: null, agent: "claude", model: null, status: "exited", exit_code: 0, exit_reason: null, started_at: iso(7200000), ended_at: iso(3600000), project_id: "p", project: "P", task_title: task_id, task_status: "in_progress", question: null, poll: null, last_activity_at: null, last_activity: null, ...fields });
   const base = { description: "", parent_id: null, project_id: "p", assignee: null, artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, last_update: null, updated_at: iso(0) };
-  const sessionOf = (n: ReturnType<typeof node>) => ({ ...n, model: null });
+  const sessionOf = (n: ReturnType<typeof node>) => n;
   const nodes = [
     node("old", "t-old", { ended_at: iso(2 * 86400000) }),
     node("failed", "t-failed", { exit_code: 1 }),
-    node("run", "t-run", { status: "running", ended_at: null }),
+    node("run", "t-run", { status: "running", ended_at: null, project_id: "q", project: "Q" }),
     node("ask", "t-ask", { status: "running", ended_at: null, task_id: "t-ask" }),
   ];
   const tasks = [
@@ -56,7 +56,7 @@ test("agents page leads with attention and waiting work, folds history, filters 
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Active sessions"] article:last-of-type button')!.click());
     const dialog = () => host.querySelector("dialog.agent-inspector");
     expect(dialog()?.textContent).toContain("agent:run");
-    await send("/api/agents/stream", { nodes: [...nodes, node("new", "t-run", { status: "running", ended_at: null })], edges: [] });
+    await send("/api/agents/stream", { nodes: [...nodes, node("new", "t-run", { status: "running", ended_at: null, project_id: "q", project: "Q" })], edges: [] });
     expect(dialog()?.textContent).toContain("agent:run");
     expect(host.querySelector('svg .node[aria-pressed="true"]')?.getAttribute("aria-label")).toContain("run");
 

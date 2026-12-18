@@ -24,6 +24,7 @@ export const summarizePr = (pr: PrInfo): PrStatus => {
     checks: { state: !checks.length ? "none" : failed ? "failing" : pending ? "pending" : "passing", total: checks.length, pending, failed },
     review,
     mergeability,
+    base_oid: pr.baseRefOid ?? null,
     error: null,
   };
 };
@@ -68,6 +69,6 @@ export class PrStatusPoller {
   private errored(url: string, error: string): PrStatus | null {
     const prev = this.store.prStatuses().get(normalizeUrl(url));
     if (prev) return { ...prev, error };
-    return { state: "open", checks: { state: "none", total: 0, pending: 0, failed: 0 }, review: "none", mergeability: "unknown", error };
+    return { state: "open", checks: { state: "none", total: 0, pending: 0, failed: 0 }, review: "none", mergeability: "unknown", base_oid: null, error };
   }
 }

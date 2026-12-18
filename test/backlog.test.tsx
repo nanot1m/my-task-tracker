@@ -58,6 +58,21 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
       backlog.dispatchEvent(drop);
     });
     expect(posts).toEqual([{ url: "/api/tasks/queued/status", body: { status: "backlog" } }]);
+    posts.length = 0;
+
+    const backlogCard = backlog.querySelector<HTMLElement>(".card")!;
+    await act(async () => backlogCard.querySelector<HTMLButtonElement>("button.move")!.click());
+    expect(posts).toEqual([{ url: "/api/tasks/idea/status", body: { status: "todo" } }]);
+    posts.length = 0;
+    const cards = [...todo.querySelectorAll<HTMLElement>(".card")];
+    expect(cards.find(c => c.textContent?.includes("Held"))?.querySelector("button.move")).toBeNull();
+    const readyCard = cards.find(c => c.textContent?.includes("Ready"))!;
+    expect(readyCard.querySelector("button.move")?.textContent).toContain("Back to backlog");
+    await act(async () => {
+      readyCard.focus();
+      readyCard.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+    });
+    expect(posts).toEqual([{ url: "/api/tasks/ready/status", body: { status: "backlog" } }]);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();
