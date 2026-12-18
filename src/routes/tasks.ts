@@ -2,9 +2,12 @@ import { StoreError, STATUSES, AGENTS, type Agent, type Status } from "../store.
 import { taskChanges } from "../git.js";
 import { mergeTaskPr } from "../merge.js";
 import { deleteTask } from "../delete.js";
+import { createReadStream, statSync } from "node:fs";
+import { basename } from "node:path";
+import { artifactContentType, artifactRoots, MAX_ARTIFACT_BYTES, resolveArtifactPath } from "../artifacts.js";
 import { json, notAllowed, notFound, readBody, type Resource } from "./context.js";
 
-export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
+export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
   const { store, sessions, prStatus, actor } = ctx;
   if (method === "POST" && path === "/api/tasks") {
     const body = await readBody(req);
@@ -20,7 +23,7 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
   }
   const qm = /^\/api\/tasks\/([^/]+)\/queue\/([^/]+)$/.exec(path);
   if (qm && method === "DELETE") { sessions.removePending(qm[1]!, qm[2]!); return json(res, 200, { ok: true }); }
-  const m = /^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/.exec(path);
+  const m = /^\/api\/tasks\/([^/]+)(?:\/([\w-]+))?$/.exec(path);
   if (!m) return false;
   const [, id = "", action] = m;
   if (method === "GET" && !action) return json(res, 200, { ...store.get(id), events: store.events(id) });
@@ -33,6 +36,20 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
       items: sessions.conversation(id, true),
       runs: store.sessionsForTask(id).map(({ id, agent, status, started_at }) => ({ id, agent, status, started_at })),
     });
+  }
+  if (method === "GET" && action === "file") {
+    const task = store.get(id);
+    const roots = artifactRoots(task.project_id ? store.getProject(task.project_id) : null, task.id, ctx.worktreeDir);
+    const file = resolveArtifactPath(url.searchParams.get("path") ?? "", roots);
+    if (!file) return json(res, 403, { error: "path is not a file under the project or the task worktree" });
+    const size = statSync(file).size;
+    if (size > MAX_ARTIFACT_BYTES) return json(res, 413, { error: "file too large to serve" });
+    res.writeHead(200, {
+      "content-type": artifactContentType(file), "content-length": size, "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'",
+      ...(url.searchParams.has("download") ? { "content-disposition": `attachment; filename="${encodeURIComponent(basename(file))}"` } : {}),
+    });
+    createReadStream(file).pipe(res);
+    return true;
   }
   if (method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (method === "GET" && action === "polls") return json(res, 200, store.polls(id));
@@ -54,6 +71,8 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
       return json(res, 200, store.move(actor, id, { status, before }, body.cascade !== false));
     }
+    case "artifact": return json(res, 200, store.addArtifact(actor, id, String(body.url ?? ""), typeof body.label === "string" ? body.label : undefined));
+    case "remove-artifact": return json(res, 200, store.removeArtifact(actor, id, String(body.url ?? "")));
     case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
     case "auto-merge": {
       if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");

@@ -1,7 +1,5 @@
-import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
-import { ArrowUpRight, GitPullRequest, Hourglass, X } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { Hourglass, X } from "lucide-react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { outcome } from "../activity";
 import { fetchTaskChanges } from "../api/git";
@@ -12,37 +10,18 @@ import type { Project } from "../Sidebar";
 import type { Changes, DetailFocus, Run, Task } from "../types";
 import { SkeletonLines } from "../ui";
 import { useWindow } from "../virtual";
+import { ArtifactList } from "./ArtifactList";
 import { TaskActions } from "./CardActions";
 import { Actor, TaskLink } from "./CardMeta";
 import { CardTitle } from "./CardTitle";
 import { COLUMNS } from "./Column";
 import { Log } from "./Log";
-import { conflictLabel, latestPr, prNumber } from "./pr";
-import { AutoMergeToggle, PickupBadge, PrStatusChip, QueuedBadge } from "./StatusChips";
+import { Markdown } from "./Markdown";
+import { conflictLabel, latestPr } from "./pr";
+import { AutoMergeToggle, PickupBadge, QueuedBadge } from "./StatusChips";
 import { FollowUp, PollView, Question } from "./TaskChat";
 import { orderChildren, siblingsOf } from "./tasks";
 import "../detail.css";
-
-// Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
-const markdownCache = new Map<string, string>();
-const renderMarkdown = (text: string) => {
-  let html = markdownCache.get(text);
-  if (html === undefined) {
-    html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
-      ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
-      ALLOWED_ATTR: ["href", "title"],
-      ALLOWED_URI_REGEXP: /^https?:\/\//i,
-    });
-    if (markdownCache.size >= 2000) markdownCache.delete(markdownCache.keys().next().value!);
-    markdownCache.set(text, html);
-  }
-  return html;
-};
-
-const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = renderMarkdown(text);
-  return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
-});
 
 function RunLog({ run, focused }: { run: Run; focused: boolean }) {
   const [open, setOpen] = useState(focused);
@@ -164,17 +143,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
           Last {t.merge.auto ? "auto-merge" : "merge"} attempt · <a href={t.merge.url} target="_blank" rel="noreferrer">{t.merge.outcome}</a>
           {t.merge.reason && <div>{t.merge.reason}</div>}
         </div>}
-        <div className="artifacts">
-          {(s || pr || changes || t.artifacts.some(a => a.url === branch)) &&
-            (branchUrl ? <a href={branchUrl} target="_blank" rel="noreferrer">{branch} <ArrowUpRight /></a>
-              : <code>{branch}</code>)}
-          {t.artifacts.filter(a => a.url !== branch).map(a => /^https?:\/\//i.test(a.url)
-            ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" title={a.url} className={prNumber(a.url) ? "pr-link" : ""}>
-                {prNumber(a.url) && <GitPullRequest />}<span className="name">{prNumber(a.url) ? `#${prNumber(a.url)}` : a.label ?? a.url.replace(/^https?:\/\/(github\.com\/)?/, "")}</span>
-                {prNumber(a.url) && <PrStatusChip pr={a.pr} url={a.url} autoMerge={t.auto_merge_effective} />}<ArrowUpRight />
-              </a>
-            : <code key={a.url}>{a.label ?? a.url}</code>)}
-        </div>
+        <ArtifactList t={t} project={project} branch={branch} branchUrl={branchUrl} showBranch={!!(s || pr || changes)} />
         {pr?.pr && (conflictLabel(pr.pr) || pr.pr.error) && <div className="merge-history">
           {conflictLabel(pr.pr) && <div>{conflictLabel(pr.pr)} · GitHub reported conflicts with the base branch {ago(pr.pr.fetched_at)}.</div>}
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}

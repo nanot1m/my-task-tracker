@@ -118,6 +118,7 @@ export class Store {
   lastMerge(id: string): MergeDecision | null { return this.prs.lastMerge(id); }
   manuallyDone(id: string): boolean { return this.prs.manuallyDone(id); }
   addArtifact(actor: string, id: string, url: string, label?: string): Task { return this.prs.addArtifact(actor, id, url, label); }
+  removeArtifact(actor: string, id: string, url: string): Task { return this.prs.removeArtifact(actor, id, url); }
   artifactAddedAt(id: string, url: string): string { return this.prs.artifactAddedAt(id, url); }
   artifacts(id: string): Artifact[] { return this.prs.artifacts(id); }
   putPrStatus(url: string, status: PrStatus): CachedPrStatus { return this.prs.putPrStatus(url, status); }

@@ -95,7 +95,7 @@ if (plan) server.registerTool("set_dependencies", {
 }, ({ id, depends_on }) => run(() => store.setDependencies(actor, id, depends_on)));
 
 if (manage) server.registerTool("add_artifact", {
-  description: "Attach a link to something you produced: a PR, branch, file, or doc. A GitHub pull request URL moves the task to review.",
+  description: "Attach something you produced: a PR or other URL, a branch name, or the path of a file under the project or your worktree (absolute, or relative to the worktree). Humans can preview files from the board. A GitHub pull request URL moves the task to review.",
   inputSchema: { id: z.string(), url: z.string(), label: z.string().optional() },
 }, ({ id, url, label }) => run(() => store.addArtifact(actor, id, url, label)));
 

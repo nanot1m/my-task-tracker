@@ -42,3 +42,7 @@ export type Activity = { items: ConversationItem[]; runs: Run[] };
 export const pollAction = (pollId: string, path: string, body: object) =>
   fetch(`/api/polls/${pollId}/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 export type PollResponse = { error?: string; poll?: Poll } & Partial<Poll>;
+
+export const addArtifact = (id: string, url: string, label?: string) => request(`/api/tasks/${id}/artifact`, { url, label }).then((r) => r.error);
+export const removeArtifact = (id: string, url: string) => request(`/api/tasks/${id}/remove-artifact`, { url }).then((r) => r.error);
+export const artifactFileUrl = (id: string, path: string, download = false) => `/api/tasks/${id}/file?path=${encodeURIComponent(path)}${download ? "&download" : ""}`;

@@ -1,7 +1,7 @@
 export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge", "conflict"] as const;
+export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "artifact_removed", "needs_human", "poll", "answer", "message", "merge", "conflict"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -148,7 +148,7 @@ export interface BoardTask extends Task {
   depends_on: string[];
   blocked_by: string[];
   auto_merge_effective: boolean;
-  artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
+  artifacts: { label: string | null; url: string; actor: string; created_at: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
   poll: Poll | null;

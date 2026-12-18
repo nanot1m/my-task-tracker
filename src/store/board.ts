@@ -2,15 +2,15 @@ import type { DatabaseSync } from "node:sqlite";
 import { MAX_AUTO_RESOLVE_ATTEMPTS } from "./types.js";
 import type { BoardTask, MergeDecision, Session, Status } from "./types.js";
 import type { Store } from "../store.js";
-import { dedupeArtifacts, isPullRequest, normalizeUrl, parseArtifact, parseMerge } from "./pull-requests.js";
-import type { Artifact } from "./pull-requests.js";
+import { ARTIFACT_KINDS, collectArtifacts, isPullRequest, normalizeUrl, parseMerge } from "./pull-requests.js";
+import type { Artifact, ArtifactRow } from "./pull-requests.js";
 
 export function board(db: DatabaseSync, store: Store): BoardTask[] {
   const tasks = store.list();
-  const artifacts = db.prepare("SELECT task_id, body FROM events WHERE kind = 'artifact' ORDER BY id")
-    .all() as unknown as { task_id: string; body: string }[];
-  const byTask = new Map<string, Artifact[]>();
-  for (const a of artifacts) byTask.set(a.task_id, [...(byTask.get(a.task_id) ?? []), parseArtifact(a.body)]);
+  const rows = db.prepare(`SELECT task_id, kind, body, actor, created_at FROM events WHERE ${ARTIFACT_KINDS} ORDER BY id`)
+    .all() as unknown as (ArtifactRow & { task_id: string })[];
+  const byTask = new Map<string, ArtifactRow[]>();
+  for (const r of rows) byTask.set(r.task_id, [...(byTask.get(r.task_id) ?? []), r]);
   const prs = store.prStatuses();
   const merges = new Map<string, MergeDecision | null>();
   const mergeTimes = new Map<string, string>();
@@ -43,7 +43,7 @@ export function board(db: DatabaseSync, store: Store): BoardTask[] {
     if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
   }
   return tasks.map((t) => {
-    const arts = dedupeArtifacts(byTask.get(t.id) ?? []).map(a => withStatus(t.id, a));
+    const arts = collectArtifacts(byTask.get(t.id) ?? []).map(a => withStatus(t.id, a));
     const session = sessions.get(t.id) ?? null;
     const conflicting = arts.find(a => a.conflicts && isPullRequest(a.url));
     const conflict_resolution = !conflicting ? null
