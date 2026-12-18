@@ -472,7 +472,7 @@ function PickupBadge({ t }: { t: Task }) {
   return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
 }
 
-function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; onSelect: (id: string) => void }) {
+function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [launching, setLaunching] = useState(false);
@@ -493,9 +493,16 @@ function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; on
   };
   const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <li className={cls} ref={el} draggable
+    <li className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
-      onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}>
+      onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}
+      onKeyDown={(e) => {
+        if (!onReorder || !e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
+        requestAnimationFrame(() => el.current?.focus());
+      }}>
       <div className="nested-row">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
@@ -510,7 +517,7 @@ function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; on
   );
 }
 
-function NestedChildren({ parent, children, selectedId, onSelect }: { parent: Task; children: Task[]; selectedId: string | null; onSelect: (id: string) => void }) {
+function NestedChildren({ parent, children, selectedId, onSelect, onReorder, line }: { parent: Task; children: Task[]; selectedId: string | null; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; line?: string | null }) {
   const key = `tt.nest.${parent.id}`;
   const [stored, setStored] = useState(() => localStorage.getItem(key));
   const collapsed = stored === null ? children.length > 5 : stored === "1";
@@ -526,13 +533,16 @@ function NestedChildren({ parent, children, selectedId, onSelect }: { parent: Ta
         <ChevronDown /> {children.length} subtask{children.length === 1 ? "" : "s"} here{done ? ` · ${done} done` : ""}
       </button>
       {!collapsed && <ul className="nested-list">
-        {children.map(c => <NestedChild key={c.id} t={c} selected={c.id === selectedId} onSelect={onSelect} />)}
+        {children.map(c => <Fragment key={c.id}>
+          {line === c.id && <li className="drop-line" aria-hidden />}
+          <NestedChild t={c} selected={c.id === selectedId} onSelect={onSelect} onReorder={onReorder} />
+        </Fragment>)}
       </ul>}
     </div>
   );
 }
 
-export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null }) {
+export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null, line }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null; line?: string | null }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -554,7 +564,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         if (onReorder && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
           e.preventDefault();
           onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
-          requestAnimationFrame(() => e.currentTarget.focus());
+          requestAnimationFrame(() => el.current?.focus());
           return;
         }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
@@ -577,7 +587,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
-      {nested.length > 0 && <NestedChildren parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} />}
+      {nested.length > 0 && <NestedChildren parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} onReorder={onReorder} line={line} />}
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -1217,11 +1227,13 @@ export function App() {
             task(id, "move", { status: col.status, before });
           };
           const reorder = (id: string, direction: -1 | 1) => {
-            const { roots } = nestTasks(items, parents);
-            const i = roots.findIndex((t) => t.id === id);
-            const target = direction === -1 ? roots[i - 1] : roots[i + 2];
+            const { roots, children } = nestTasks(items, parents);
+            const siblings = roots.some((t) => t.id === id) ? roots : [...children.values()].find((list) => list.some((t) => t.id === id));
+            if (!siblings) return;
+            const i = siblings.findIndex((t) => t.id === id);
+            const target = direction === -1 ? siblings[i - 1] : siblings[i + 2];
             if (direction === -1 && i <= 0) return;
-            if (direction === 1 && i >= roots.length - 1) return;
+            if (direction === 1 && i >= siblings.length - 1) return;
             move(id, target?.id ?? null);
           };
           const onDrop = (e: React.DragEvent) => {
@@ -1261,7 +1273,7 @@ export function App() {
                     </h3>}
                     {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
                       {line === t.id && <div className="drop-line" aria-hidden />}
-                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} />
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} line={line} />
                     </Fragment>); })()}
                   </Fragment>
                 ))}
