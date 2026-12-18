@@ -9,7 +9,7 @@ import { loggedOutcome, sessionLogPath, startupError } from "../log.js";
 import { releaseWorktree } from "./cleanup.js";
 import { assertLaunchable, assertModel } from "./guards.js";
 import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
-import { installDeps, retryGuidance, type InstallHandle } from "./install.js";
+import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
 import { prepareWorktree } from "./worktree.js";
 import type { DepsStatus } from "./deps.js";
 import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
@@ -34,7 +34,6 @@ const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) =
 
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // The agent owns its process group, so its MCP servers and shells go with it.
-const signalGroup = (pid: number, sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone */ } } };
 const logLine = (id: string, text: string) => appendFileSync(sessionLogPath(id), JSON.stringify({ type: "stderr", text }) + "\n");
 
 export class ProcessLauncher implements Launcher {

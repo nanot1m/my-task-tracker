@@ -26,6 +26,9 @@ export const installCommand = (cwd: string, status: DepsStatus): [string, string
   return [viaCorepack ? "corepack" : manager, args];
 };
 
+// Package managers fork workers and scripts; signalling the group reaches them so pipes close promptly.
+export const signalGroup = (pid: number, sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone */ } } };
+
 const tail = (buf: string) => buf.split("\n").map((l) => l.trimEnd()).filter(Boolean).slice(-DETAIL_LINES).join("\n");
 
 const run = (cwd: string, bin: string, args: string[], onChild: (c: ChildProcess) => void): Promise<InstallResult> => new Promise((resolve) => {
@@ -34,12 +37,12 @@ const run = (cwd: string, bin: string, args: string[], onChild: (c: ChildProcess
   const seconds = () => Math.round((Date.now() - started) / 1000);
   let output = "";
   let timedOut = false;
-  const child = spawn(bin, args, { cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: process.env.CI ?? "1" } });
+  const child = spawn(bin, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, CI: process.env.CI ?? "1" } });
   onChild(child);
   const collect = (d: Buffer) => { output = (output + d.toString()).slice(-16_384); };
   child.stdout?.on("data", collect);
   child.stderr?.on("data", collect);
-  const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, INSTALL_TIMEOUT_MS).unref();
+  const timer = setTimeout(() => { timedOut = true; if (child.pid) signalGroup(child.pid, "SIGKILL"); }, INSTALL_TIMEOUT_MS).unref();
   child.on("error", (e) => {
     clearTimeout(timer);
     const code = (e as NodeJS.ErrnoException).code;
@@ -69,7 +72,7 @@ export const installDeps = (cwd: string, status: DepsStatus): InstallHandle => {
   });
   active.set(cwd, done);
   done.finally(() => { if (active.get(cwd) === done) active.delete(cwd); });
-  return { done, abort: () => { aborted = true; child?.kill("SIGTERM"); } };
+  return { done, abort: () => { aborted = true; if (child?.pid) signalGroup(child.pid, "SIGTERM"); } };
 };
 
 export const retryGuidance = (cwd: string, r: InstallResult) =>
