@@ -14,6 +14,7 @@ const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.C
 import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
+import { Popover } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -253,17 +254,18 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const close = () => {
     setOpen(false);
     trigger.current?.focus();
   };
   return (
     <div className="card-menu"
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={(e) => {
         if (open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
           e.preventDefault();
-          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(".card-options button"));
+          const items = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button") ?? []);
           const index = items.indexOf(document.activeElement as HTMLButtonElement);
           const next = e.key === "ArrowDown" ? index + 1 : (index <= 0 ? items.length : index) - 1;
           items[next % items.length]?.focus();
@@ -276,7 +278,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
       <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
-        <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
+        <Popover anchor={trigger} align="end" className="card-options" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {t.session && t.session.status !== "exited" &&
             <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
           {(t.status === "backlog" || t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
@@ -284,7 +286,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
             <button onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
-        </div>
+        </Popover>
       )}
     </div>
   );

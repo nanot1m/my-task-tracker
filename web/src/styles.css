@@ -191,8 +191,7 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .info-tip-btn { height: 20px; width: 20px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: 0; border-radius: 50%; box-shadow: none; color: var(--muted); }
 .info-tip-btn:hover { background: var(--surface); color: var(--text); }
 .info-tip-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.tooltip { position: absolute; top: calc(100% + var(--sp-1)); left: 50%; transform: translateX(-50%); z-index: 2; width: max-content; max-width: 260px; padding: var(--sp-2) var(--sp-2-5); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-snug); text-transform: none; letter-spacing: 0; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); visibility: hidden; opacity: 0; transition: opacity .12s; }
-.info-tip:hover .tooltip, .info-tip-btn:focus-visible + .tooltip { visibility: visible; opacity: 1; }
+.tooltip { width: max-content; max-width: 260px; padding: var(--sp-2) var(--sp-2-5); font-size: var(--fs-sm); font-weight: 400; line-height: var(--lh-snug); text-transform: none; letter-spacing: 0; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .column.in_progress .column-toggle::before { background: var(--accent); }
 .column.in_review .column-toggle::before { background: var(--review); }
 .column.blocked .column-toggle::before { background: var(--warn); }
@@ -211,9 +210,10 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .card.in_progress::before { background: var(--accent); }
 .card.blocked, .card.needs-answer { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn-soft) 35%, var(--surface)); }
 .card.blocked::before, .card.needs-answer::before { background: var(--warn); }
-.card-menu { position: relative; flex: none; }
+.popover { z-index: 20; }
+.card-menu { flex: none; }
 .card-menu > button { width: 26px; padding: 0; margin: -3px -4px 0 0; }
-.card-options { position: absolute; top: 100%; right: 0; z-index: 2; display: grid; min-width: 132px; padding: var(--sp-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.card-options { display: grid; min-width: 132px; padding: var(--sp-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card-options button { white-space: nowrap; justify-content: flex-start; }
 .card .session.exited { color: var(--danger); background: var(--danger-soft); }
 .card-head .title { min-width: 0; overflow-wrap: anywhere; }
@@ -237,10 +237,10 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 :is(.card.todo, .card.backlog) .card-foot { flex-wrap: wrap; }
 :is(.card.todo, .card.backlog) .actions { flex: 1 1 110px; margin: 0; padding: 0; border: 0; min-width: 0; }
 :is(.card.todo, .card.backlog) .launch { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1-5); max-width: 100%; }
-.agent-model { position: relative; display: inline-flex; min-width: 0; }
+.agent-model { display: inline-flex; min-width: 0; }
 .agent-model-trigger { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; white-space: nowrap; background: var(--surface-2); }
 .agent-model-trigger .lucide:last-child { width: var(--sp-3); height: var(--sp-3); color: var(--muted); }
-.agent-model-panel { position: absolute; top: 100%; left: 0; z-index: 2; display: grid; gap: var(--sp-2); min-width: 220px; margin-top: var(--sp-1); padding: var(--sp-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.agent-model-panel { display: grid; gap: var(--sp-2); min-width: 220px; padding: var(--sp-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .agent-model-panel select { height: var(--control-h); font-size: var(--fs-sm); }
 .session { border: 0; }
 .session.running { background: var(--ok-soft); color: var(--ok); font-weight: 600; }
