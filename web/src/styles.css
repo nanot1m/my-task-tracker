@@ -609,6 +609,9 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .agent-group strong { color: var(--text); font-size: var(--fs-base); }
 .agent-inspector { width: min(760px, 94vw); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow-wrap: anywhere; }
 .agent-inspector::backdrop { background: #0006; }
+.session-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 8px 0; font-size: var(--fs-sm); }
+.session-facts dt { color: var(--muted); }
+.session-facts dd { margin: 0; }
 .agent-inspector form { float: right; margin-left: 12px; }
 .agent-inspector .log { max-height: 50vh; }
 .graph > svg { flex: none; }

@@ -82,6 +82,9 @@ export type Agent = (typeof AGENTS)[number];
 
 export const SESSION_STATUSES = ["running", "paused", "exited"] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
+// null on an exited session means the reason was never recorded, not that it failed.
+export const EXIT_REASONS = ["completed", "failed", "startup_failed", "stopped", "killed", "lost"] as const;
+export type ExitReason = (typeof EXIT_REASONS)[number];
 
 export interface Session {
   id: string;
@@ -95,6 +98,7 @@ export interface Session {
   status: SessionStatus;
   cwd: string;
   exit_code: number | null;
+  exit_reason: ExitReason | null;
   started_at: string;
   ended_at: string | null;
 }
@@ -209,6 +213,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   status TEXT NOT NULL DEFAULT 'running',
   cwd TEXT NOT NULL,
   exit_code INTEGER,
+  exit_reason TEXT,
   started_at TEXT NOT NULL,
   ended_at TEXT
 );
@@ -315,6 +320,7 @@ export class Store {
     if (!columns("sessions").includes("model")) this.db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
+    if (!columns("sessions").includes("exit_reason")) this.db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
     this.migrateOnce("backlog", () => {
       // Todo becomes the automatic-pickup column, so pre-existing unassigned Todo work must not launch on upgrade.
@@ -825,7 +831,7 @@ export class Store {
       return { ...a, pr, ...(conflicts ? { conflicts } : {}) };
     };
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
-    const polls = new Map((this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r)).map((p) => [p.task_id, p]));
+    const polls = new Map(this.openPolls().map((p) => [p.task_id, p]));
     const sessions = new Map<string, Session>();
     for (const s of this.db.prepare("SELECT * FROM sessions ORDER BY started_at").all() as unknown as Session[]) {
       const prev = sessions.get(s.task_id);
@@ -882,12 +888,16 @@ export class Store {
     this.db.prepare("UPDATE sessions SET pid = ? WHERE id = ?").run(pid, id);
   }
 
-  setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null): Session {
+  setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null, reason?: ExitReason): Session {
     this.getSession(id);
     const ended = status === "exited" ? now() : null;
-    this.db.prepare("UPDATE sessions SET status = ?, exit_code = COALESCE(?, exit_code), ended_at = COALESCE(?, ended_at) WHERE id = ?")
-      .run(status, exitCode ?? null, ended, id);
+    this.db.prepare("UPDATE sessions SET status = ?, exit_code = COALESCE(?, exit_code), exit_reason = COALESCE(?, exit_reason), ended_at = COALESCE(?, ended_at) WHERE id = ?")
+      .run(status, exitCode ?? null, status === "exited" ? reason ?? null : null, ended, id);
     return this.getSession(id);
+  }
+
+  openPolls(): Poll[] {
+    return (this.db.prepare("SELECT * FROM polls WHERE status = 'open'").all() as Record<string, unknown>[]).map((r) => this.hydratePoll(r));
   }
 
   logGitAction(projectId: string, actor: string, action: string, body: string, ok: boolean): void {
