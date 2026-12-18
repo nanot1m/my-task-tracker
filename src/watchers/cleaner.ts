@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { Store, StoreError } from "../store.js";
-import { cleanupTask, errText, findTask, finished, isGitRepo, runSweep, type CleanupConfig, type SweepResult } from "../sessions/cleanup.js";
+import { cleanupTask, errText, fastForwardDefault, findTask, finished, isGitRepo, prMerged, runSweep, type CleanupConfig, type SweepResult } from "../sessions/cleanup.js";
 
 export class Cleaner {
   private last: number;
@@ -27,8 +27,11 @@ export class Cleaner {
       const project = this.store.getProject(task.project_id);
       if (!isGitRepo(project.path)) continue;
       try {
-        const r = cleanupTask(this.store, realpathSync(project.path), id, this.cfg);
-        if (r.removed.length || r.errors.length) cleaned.push(id);
+        const repo = realpathSync(project.path);
+        const r = cleanupTask(this.store, repo, id, this.cfg);
+        const ff = prMerged(this.store, id) ? fastForwardDefault(repo) : null;
+        if (ff) this.store.update("system", id, ff.detail);
+        if (r.removed.length || r.errors.length || ff?.updated) cleaned.push(id);
       } catch (e) {
         this.store.update("system", id, `cleanup failed: ${e instanceof StoreError ? e.message : errText(e)}`);
       }
