@@ -130,7 +130,11 @@ export class ProcessLauncher implements Launcher {
 
   private checkout(task: Task) {
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
-    return prepareWorktree(task, project, this.cfg);
+    const checkout = prepareWorktree(task, project, this.cfg);
+    if (checkout.resumed && checkout.deps?.installed && checkout.deps.changes.length) {
+      this.store.update("system", task.id, `dependencies in the worktree are stale (${checkout.deps.changes.join("; ")}); reinstall with ${checkout.deps.spec.manager} before running tests`);
+    }
+    return checkout;
   }
 
   private spawn(task: Task, o: SpawnRequest): Session {
