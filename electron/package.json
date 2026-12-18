@@ -16,6 +16,9 @@
     "start": "npm run build && electron .",
     "dist": "npm run build && electron-builder"
   },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.8.2",
@@ -34,6 +37,8 @@
     "publish": { "provider": "github", "owner": "nanot1m", "repo": "my-task-tracker" },
     "mac": {
       "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "notarize": true,
       "target": [
         { "target": "dmg", "arch": ["arm64", "x64"] },
         { "target": "zip", "arch": ["arm64", "x64"] }
