@@ -63,10 +63,15 @@ export const dirSize = (path: string): number => {
 export const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`;
 
 // Uncommitted work, including untracked files, as a binary patch applicable with `git apply`.
+// Built from the working tree alone: `git add` refuses pathspecs that match ignored paths such as a node_modules symlink.
 export const savePatch = (worktree: string, patchDir: string, label: string): string | null => {
   if (!tryGit(worktree, ["status", "--porcelain"])) return null;
-  git(worktree, ["add", "-A", "--", ".", ":!node_modules"]);
-  const diff = execFileSync("git", ["diff", "--cached", "--binary", "HEAD"], { cwd: worktree, stdio: "pipe", maxBuffer: 256 << 20 });
+  const parts: Uint8Array[] = [execFileSync("git", ["diff", "--binary", "HEAD", "--"], { cwd: worktree, stdio: "pipe", maxBuffer: 256 << 20 })];
+  for (const file of git(worktree, ["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean)) {
+    try { execFileSync("git", ["diff", "--no-index", "--binary", "--", "/dev/null", file], { cwd: worktree, stdio: "pipe", maxBuffer: 256 << 20 }); }
+    catch (e) { const out = (e as { status?: number; stdout?: Buffer }); if (out.status !== 1 || !out.stdout) throw e; parts.push(out.stdout); }
+  }
+  const diff = Buffer.concat(parts);
   if (!diff.length) return null;
   mkdirSync(patchDir, { recursive: true });
   const file = join(patchDir, `${label}-${new Date().toISOString().replace(/[:.]/g, "-")}.patch`);
@@ -80,13 +85,10 @@ export const cleanupBranch = (repo: string, branch: string, o: { patchDir: strin
   const label = branch.replace("/", "-");
   for (const wt of listWorktrees(repo)) {
     if (wt.main || wt.branch !== branch) continue;
-    try {
-      if (existsSync(wt.path)) {
-        r.patch = savePatch(wt.path, o.patchDir, label);
-        git(repo, ["worktree", "remove", "--force", wt.path]);
-      }
-      r.removed.push(`worktree ${wt.path}`);
-    } catch (e) { r.errors.push(`worktree ${wt.path}: ${errText(e)}`); }
+    if (existsSync(wt.path)) {
+      try { r.patch = savePatch(wt.path, o.patchDir, label); } catch (e) { r.errors.push(`uncommitted changes in ${wt.path} not saved: ${errText(e)}`); }
+    }
+    try { git(repo, ["worktree", "remove", "--force", wt.path]); r.removed.push(`worktree ${wt.path}`); } catch (e) { r.errors.push(`worktree ${wt.path}: ${errText(e)}`); }
   }
   tryGit(repo, ["worktree", "prune"]);
   if (branchExists(repo, `refs/heads/${branch}`)) {

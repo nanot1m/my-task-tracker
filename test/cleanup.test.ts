@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -53,6 +53,33 @@ describe("cleanupTask", () => {
     const bodies = store.events(t.id).map((e) => e.body);
     expect(bodies).toContain(`saved uncommitted changes to ${r.patch}`);
     expect(bodies).toContain(`cleaned up worktree ${wt}, branch task/${t.id}`);
+    sh(repo, "apply", "--check", r.patch!);
+  });
+
+  it("removes a worktree whose only extra content is an ignored directory, and keeps ignored paths out of the patch", () => {
+    const { repo, store, cfg, worktree } = setup();
+    const t = store.create("human:a", { title: "x" });
+    const wt = worktree(`task/${t.id}`);
+    writeFileSync(join(wt, ".gitignore"), "node_modules\n");
+    sh(wt, "add", ".gitignore");
+    sh(wt, "commit", "-q", "-m", "ignore");
+    symlinkSync(join(repo, "node_modules"), join(wt, "node_modules"));
+    mkdirSync(join(repo, "node_modules", "pkg"), { recursive: true });
+    writeFileSync(join(repo, "node_modules", "pkg", "index.js"), "module.exports = 1");
+    expect(cleanupTask(store, repo, t.id, cfg)).toEqual({ removed: [`worktree ${wt}`, `branch task/${t.id}`], patch: null, errors: [] });
+    expect(existsSync(wt)).toBe(false);
+    expect(branches(repo)).toEqual(["master"]);
+
+    const u = store.create("human:a", { title: "y" });
+    const wt2 = worktree(`task/${u.id}`);
+    symlinkSync(join(repo, "node_modules"), join(wt2, "node_modules"));
+    writeFileSync(join(wt2, "draft.txt"), "wip");
+    const r = cleanupTask(store, repo, u.id, cfg);
+    expect(r.errors).toEqual([]);
+    expect(r.removed).toEqual([`worktree ${wt2}`, `branch task/${u.id}`]);
+    const patch = readFileSync(r.patch!, "utf8");
+    expect(patch).toContain("draft.txt");
+    expect(patch).not.toContain("node_modules");
     sh(repo, "apply", "--check", r.patch!);
   });
 
