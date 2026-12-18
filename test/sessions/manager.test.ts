@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { symlinkSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -666,16 +666,22 @@ describe("SessionManager", () => {
     execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
     execFileSync("mkdir", ["-p", join(repo, "node_modules")]);
     const argsFile = join(dir, "args.txt");
-    fakeClaude(dir, `printf '%s\\n' "$@" > ${argsFile}; git commit -q --allow-empty -m work`);
+    fakeClaude(dir, `printf '%s\\n' "$@" > ${argsFile}; git commit -q --allow-empty -m work; touch pending.txt`);
     store.addProject("demo", repo);
     const t = store.create("human:a", { title: "x" });
     const first = mgr.launch(t.id);
     await until(() => store.getSession(first.id).status === "exited");
     expect(readFileSync(argsFile, "utf8")).not.toContain("previous session");
-    expect(existsSync(join(store.getSession(first.id).cwd, "node_modules"))).toBe(true);
+    const local = join(store.getSession(first.id).cwd, "node_modules");
+    const shared = join(realpathSync(repo), "node_modules");
+    expect(existsSync(local)).toBe(false);
+    writeFileSync(join(shared, "sentinel"), "intact");
+    symlinkSync(shared, local); // Simulate a worktree created before dependency isolation.
     const second = mgr.launch(t.id);
     await until(() => store.getSession(second.id).status === "exited");
     expect(store.getSession(second.id).cwd).toBe(store.getSession(first.id).cwd);
+    expect(existsSync(local)).toBe(false);
+    expect(readFileSync(join(shared, "sentinel"), "utf8")).toBe("intact");
     expect(readFileSync(argsFile, "utf8")).toContain("previous session already worked on this branch");
     expect(store.get(t.id).last_update).toMatch(/continuing earlier work/);
   });
