@@ -266,6 +266,12 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       return json(res, 200, store.setStatus(actor, id, status, message));
     }
+    case "move": {
+      const status = body.status === undefined ? undefined : body.status as Status;
+      if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
+      const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
+      return json(res, 200, store.move(actor, id, { status, before }));
+    }
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));

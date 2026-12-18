@@ -198,6 +198,8 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .card::before { content: ""; position: absolute; left: 0; top: var(--sp-2-5); bottom: var(--sp-2-5); width: 3px; border-radius: 3px; background: transparent; }
 .card:hover { border-color: var(--line-strong); }
 .card.dragging { opacity: .45; transform: scale(.98); }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drop-line { flex-shrink: 0; height: 2px; margin: calc(var(--sp-2) / -2 - 1px) 0; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .card.in_progress::before { background: var(--accent); }
 .card.blocked, .card.needs-answer { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn-soft) 35%, var(--surface)); }
 .card.blocked::before, .card.needs-answer::before { background: var(--warn); }
