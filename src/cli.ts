@@ -2,8 +2,11 @@
 import { Command } from "commander";
 import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
-import { defaultActor, defaultDbPath } from "./config.js";
+import { dataDir, defaultActor, defaultDbPath } from "./config.js";
 import { deleteTask } from "./delete.js";
+import { fmtSize, planSweep, runSweep } from "./cleanup.js";
+import { createInterface } from "node:readline/promises";
+import { join } from "node:path";
 
 const program = new Command()
   .name("tt")
@@ -44,6 +47,34 @@ project.command("list").description("list projects")
   .action(() =>
     withStore((s, _actor, opts) => { const ps = s.projects(); out(opts, ps, () => ps.map((p) => `${p.id}  ${p.name.padEnd(20)} ${p.path}`).join("\n") || "no projects"); })());
 
+project.command("cleanup <name>").description("remove worktrees and task branches left behind by finished tasks")
+  .option("-y, --yes", "skip the confirmation prompt")
+  .option("--dry-run", "only show what would be removed")
+  .action(async (name: string, o: { yes?: boolean; dryRun?: boolean }) => {
+    const opts = program.opts<Opts>();
+    const store = new Store(opts.db);
+    try {
+      const p = store.resolveProject(name);
+      const items = planSweep(store, p);
+      if (!items.length) { out(opts, items, () => "nothing to clean up"); return; }
+      const line = (i: (typeof items)[number]) => `${i.kind.padEnd(9)} ${i.name}${i.size !== null ? ` (${fmtSize(i.size)})` : ""}  · ${i.reason}`;
+      if (o.dryRun) { out(opts, items, () => items.map(line).join("\n")); return; }
+      if (!opts.json) console.log(items.map(line).join("\n"));
+      if (!o.yes) {
+        const rl = createInterface({ input: process.stdin, output: process.stderr });
+        const answer = (await rl.question(`Remove ${items.length} item${items.length === 1 ? "" : "s"}? [y/N] `)).trim().toLowerCase();
+        rl.close();
+        if (answer !== "y" && answer !== "yes") { console.error("aborted"); return; }
+      }
+      const r = runSweep(store, p, { patchDir: join(dataDir(), "patches") }, opts.as);
+      out(opts, r, () => [r.summary, ...r.removed.map((x) => `removed ${x}`), ...r.patches.map((x) => `saved ${x}`), ...r.errors.map((x) => `failed: ${x}`)].join("\n"));
+      if (r.errors.length) process.exitCode = 1;
+    } catch (e) {
+      if (e instanceof StoreError) { console.error(`error: ${e.message}`); process.exitCode = 1; } else throw e;
+    } finally {
+      store.close();
+    }
+  });
 const DEFAULT_LIMITS = { max_sessions: Number(process.env.TT_MAX_SESSIONS ?? 3), max_per_goal: Number(process.env.TT_MAX_PER_GOAL ?? 2), max_resolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1) };
 const fmtLimits = (l: Limits) => `max parallel agents: ${l.max_sessions}\nmax parallel agents per parent task: ${l.max_per_goal}\nmax parallel conflict resolvers: ${l.max_resolvers}`;
 const settings = program.command("settings").description("show scheduler settings");

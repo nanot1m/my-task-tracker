@@ -3,7 +3,7 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
@@ -924,6 +924,63 @@ function ActivityOverview({ tasks, limits, openTask }: { tasks: Task[]; limits: 
   </>;
 }
 
+interface CleanupItem { kind: "worktree" | "branch" | "stale"; name: string; path: string | null; size: number | null; task_id: string | null; reason: string }
+interface SweepResult { removed: string[]; patches: string[]; errors: string[]; summary: string }
+
+const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`;
+
+function ProjectCleanup({ project }: { project: Project }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [items, setItems] = useState<CleanupItem[] | null>(null);
+  const [result, setResult] = useState<SweepResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const open = async () => {
+    setItems(null); setResult(null); setError(null);
+    dialog.current?.showModal();
+    const r = await fetch(`/api/projects/${project.id}/cleanup`);
+    const body = await r.json().catch(() => ({})) as CleanupItem[] | { error?: string };
+    if (!r.ok || !Array.isArray(body)) return setError((body as { error?: string }).error ?? "Could not load the preview.");
+    setItems(body);
+  };
+  const run = async () => {
+    setBusy(true);
+    const r = await fetch(`/api/projects/${project.id}/cleanup`, { method: "POST" });
+    const body = await r.json().catch(() => ({})) as SweepResult & { error?: string };
+    setBusy(false);
+    if (!r.ok) return setError(body.error ?? "Cleanup failed.");
+    setResult(body);
+  };
+  const total = items?.reduce((n, i) => n + (i.size ?? 0), 0) ?? 0;
+  return <>
+    <button onClick={() => void open()} title="Remove worktrees and task branches left behind by finished tasks"><Brush /> Clean up</button>
+    <dialog className="composer cleanup" ref={dialog} aria-labelledby="cleanup-heading" onCancel={e => { if (busy) e.preventDefault(); }}>
+      <form onSubmit={e => { e.preventDefault(); if (!busy) void run(); }}>
+        <strong id="cleanup-heading">Clean up {project.name}</strong>
+        {error && <div role="alert">{error}</div>}
+        {!error && items === null && <small>Looking for leftovers…</small>}
+        {result ? <>
+          <div>{result.summary}</div>
+          {result.patches.length > 0 && <ul className="cleanup-list">{result.patches.map(p => <li key={p}>Uncommitted changes saved to <code>{p}</code></li>)}</ul>}
+          {result.errors.length > 0 && <ul className="cleanup-list" role="alert">{result.errors.map(e => <li key={e}>{e}</li>)}</ul>}
+        </> : items && (items.length === 0 ? <div>Nothing to clean up.</div> : <>
+          <ul className="cleanup-list">
+            {items.map(i => <li key={`${i.kind}:${i.name}`}>
+              <span className="badge">{i.kind}</span> <code>{i.name}</code>{i.size !== null && <> · {fmtSize(i.size)}</>}
+              <small>{i.reason}{i.task_id ? ` · #${i.task_id}` : ""}</small>
+            </li>)}
+          </ul>
+          <small>{items.length} item{items.length === 1 ? "" : "s"}{total ? ` · ${fmtSize(total)} on disk` : ""} · Uncommitted changes are saved as patch files first. The main checkout is never touched.</small>
+        </>)}
+        <div className="composer-options">
+          <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>{result || items?.length === 0 ? "Close" : "Cancel"}</button>
+          {!result && items && items.length > 0 && <button className="danger" disabled={busy}>{busy ? "Cleaning…" : `Remove ${items.length} item${items.length === 1 ? "" : "s"}`}</button>}
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
 
 function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
@@ -1244,6 +1301,7 @@ export function App() {
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
+          {active && <ProjectCleanup project={active} />}
           <input id="board-search" className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>

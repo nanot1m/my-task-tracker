@@ -571,6 +571,9 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .limit [role="alert"] { color: var(--danger); }
 .composer small { color: var(--muted); margin-right: auto; }
 .composer [role="alert"] { color: var(--danger); }
+.cleanup-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.cleanup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.cleanup-list li small { flex-basis: 100%; margin: 0; }
 .confirm { display: grid; gap: 12px; }
 .confirm h2 { margin: 0; font-size: var(--fs-lg, 1.1rem); overflow-wrap: anywhere; }
 .confirm p { margin: 0; color: var(--muted); line-height: var(--lh-snug); }

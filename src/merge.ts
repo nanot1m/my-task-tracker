@@ -29,8 +29,6 @@ const gh = async (args: string[], cwd?: string) => {
   }
 };
 
-const git = async (cwd: string, args: string[]) => (await run("git", args, { cwd })).stdout.trim();
-
 export const prInfo = async (url: string): Promise<PrInfo> => JSON.parse(await gh(["pr", "view", url, "--json", PR_FIELDS])) as PrInfo;
 
 // Why a PR cannot be merged automatically, or null when it is ready.
@@ -50,25 +48,6 @@ export const blocker = (pr: PrInfo): string | null => {
   if (failed.length) return `checks failed: ${failed.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
   if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `blocked by branch protection (GitHub reports ${pr.mergeStateStatus.toLowerCase()})`;
   return null;
-};
-
-const worktreeFor = async (repo: string, branch: string): Promise<string | null> => {
-  let path: string | null = null;
-  for (const line of (await git(repo, ["worktree", "list", "--porcelain"])).split("\n")) {
-    if (line.startsWith("worktree ")) path = line.slice(9);
-    else if (line === `branch refs/heads/${branch}` && path && path !== repo) return path;
-  }
-  return null;
-};
-
-export const cleanupBranch = async (repo: string, branch: string): Promise<string[]> => {
-  const done: string[] = [];
-  const wt = await worktreeFor(repo, branch);
-  if (wt && existsSync(wt)) { await git(repo, ["worktree", "remove", "--force", wt]); done.push(`worktree ${wt}`); }
-  await git(repo, ["worktree", "prune"]);
-  const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
-  if (exists) { await git(repo, ["branch", "-D", branch]); done.push(`branch ${branch}`); }
-  return done;
 };
 
 export interface MergeOptions { auto?: boolean; retry?: boolean }
@@ -99,16 +78,7 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
   store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
-  store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
-  if (repo && existsSync(repo)) {
-    try {
-      const cleaned = await cleanupBranch(repo, pr.headRefName);
-      if (cleaned.length) store.update(actor, taskId, `cleaned up ${cleaned.join(" and ")}`);
-    } catch (e) {
-      store.update(actor, taskId, `merged, but cleanup failed: ${(e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e))}`);
-    }
-  }
-  return store.get(taskId);
+  return store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
 };
 
 // Auto-merge needs no human event: it fires as soon as a PR is attached, an agent posts "done" or the checkbox
