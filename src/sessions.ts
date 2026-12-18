@@ -329,14 +329,15 @@ Post evidence via post_update including revision, commands, results and coverage
     for (const t of this.store.board().filter(t => ids.has(t.id))) {
       const art = t.artifacts.find(a => a.conflicts && a.url === this.store.pullRequest(t.id));
       if (!art || !t.project_id || !this.store.getProject(t.project_id).auto_resolve) continue;
-      const attempts = this.store.autoResolveAttempts(t.id, art.url);
       const base = art.pr?.base_oid ?? null;
+      const attempts = this.store.autoResolveAttempts(t.id, art.url, base);
       const skip =
         t.assignee && !t.assignee.startsWith("agent:") ? `${t.assignee.slice(t.assignee.indexOf(":") + 1)} is assigned`
         : art.pr?.state === "draft" ? "PR is a draft"
         : active.has(t.id) ? "a session is already running"
+        : attempts.retry ? null
         : attempts.count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "needs manual conflict resolution"
-        : attempts.count && attempts.lastBase === base ? "waiting for a new master commit"
+        : attempts.count && !attempts.triggered ? "waiting for a new master commit"
         : null;
       if (!skip) { out.push({ task: t, opened: art.pr?.created_at ?? this.store.artifactAddedAt(t.id, art.url) }); continue; }
       const body = `auto-resolve skipped: ${skip} (${art.url})`;

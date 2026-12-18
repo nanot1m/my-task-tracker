@@ -28,6 +28,32 @@ describe("summarizePr", () => {
   });
 });
 
+it("prefers the live base branch head over the PR's pinned baseRefOid", () => {
+  expect(summarizePr({ ...ready, baseRefOid: "f67852f" }).base_oid).toBe("f67852f");
+  expect(summarizePr({ ...ready, baseRefOid: "f67852f" }, "a9f149c").base_oid).toBe("a9f149c");
+});
+
+it("records returning conflicts on in-review tasks only", () => {
+  const s = new Store(":memory:");
+  const review = s.create("human:a", { title: "r" });
+  const done = s.create("human:a", { title: "d" });
+  const url = "https://github.com/o/r/pull/8";
+  s.addArtifact("agent:1", review.id, url);
+  s.addArtifact("agent:1", done.id, "https://github.com/o/r/pull/9");
+  s.setStatus("human:a", done.id, "done");
+  const conflicts = { ...summarizePr(ready, "abc"), mergeability: "conflicts" as const };
+  s.putPrStatus(url, conflicts);
+  s.putPrStatus("https://github.com/o/r/pull/9", conflicts);
+  expect(s.events(review.id).filter((e) => e.kind === "conflict")).toEqual([]);
+  s.putPrStatus(url, summarizePr(ready, "abc"));
+  s.putPrStatus(url, conflicts);
+  s.putPrStatus("https://github.com/o/r/pull/9", summarizePr(ready, "abc"));
+  s.putPrStatus("https://github.com/o/r/pull/9", conflicts);
+  expect(s.events(review.id).filter((e) => e.kind === "conflict").map((e) => e.body)).toEqual([`conflicts returned (base abc) ${url}`]);
+  expect(s.events(done.id).filter((e) => e.kind === "conflict")).toEqual([]);
+  s.close();
+});
+
 describe("pr status cache", () => {
   it("stores status per PR and exposes it on board artifacts", () => {
     const s = new Store(":memory:");

@@ -319,6 +319,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
     case "merge": { const task = await mergeTaskPr(store, actor, id); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "retry-resolve": { store.requestResolveRetry(actor, id); sessions.schedule(); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id)); }
     case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id));
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));

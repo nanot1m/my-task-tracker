@@ -68,3 +68,18 @@ test("stylesheet resets the title button and flattens the launch group into the 
   expect(css).toMatch(/\.launch \{ display: contents; \}/);
   expect(css).toMatch(/\.card-foot \.time \{[^}]*margin-left: auto;/);
 });
+
+test("a conflicting PR in review offers Retry resolve now unless a resolver is running", async () => {
+  const conflicting = { ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } };
+  const task = { ...base, ...states.in_review, artifacts: [conflicting] } as Task;
+  const labels = (host: HTMLElement) => [...host.querySelectorAll(".actions button")].map(b => b.textContent);
+  let r = await render(task);
+  expect(labels(r.host)).toContain("Retry resolve now");
+  r.unmount();
+  r = await render({ ...task, conflict_resolution: "resolving" });
+  expect(labels(r.host)).not.toContain("Retry resolve now");
+  r.unmount();
+  r = await render({ ...base, ...states.in_review } as Task);
+  expect(labels(r.host)).not.toContain("Retry resolve now");
+  r.unmount();
+});
