@@ -37,7 +37,7 @@ export interface PrStatus {
   error: string | null;
   fetched_at: string;
 }
-export interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
+export interface Artifact { conflicts?: boolean; label: string | null; url: string; actor: string; created_at: string; pr: PrStatus | null }
 export interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 export interface ConversationItem { id?: string; kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 export interface Poll {

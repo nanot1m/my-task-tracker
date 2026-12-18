@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { StoreError, type Project, type Task } from "../store.js";
+import { cloneNodeModules } from "./clone.js";
 
 export interface Checkout { cwd: string; branch: string | null; resumed: boolean }
 
@@ -58,5 +59,6 @@ export const prepareWorktree = (task: Task, project: Project | null, o: { worktr
   const mods = join(cwd, "node_modules");
   if (lstatSync(mods, { throwIfNoEntry: false })?.isSymbolicLink() &&
       readlinkSync(mods) === join(repo, "node_modules")) unlinkSync(mods);
+  cloneNodeModules(repo, cwd);
   return { cwd, branch, resumed };
 };

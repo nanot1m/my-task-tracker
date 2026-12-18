@@ -4,7 +4,8 @@ Each agent session runs in its own git worktree under `~/.my-task-tracker/worktr
 
 ## Dependencies
 
-- Every worktree installs its own `node_modules` from the repository lockfile (`npm ci`, or the dev watcher's `npm install --prefer-offline`). Installing, patching or uninstalling a package in one worktree does not change the main checkout or any sibling.
+- Every worktree owns its `node_modules`. On macOS, when the worktree has none and its manifests and lockfile match the main checkout, the main `node_modules` is cloned with APFS copy-on-write (`src/sessions/clone.ts`); otherwise the agent installs from the lockfile (`npm ci`, or the dev watcher's `npm install --prefer-offline`). Either way, installing, patching or uninstalling a package in one worktree does not change the main checkout or any sibling.
+- Cloning is skipped when the main `node_modules` is a symlink, sits on another volume, or contains links back into the checkout (`npm link`, `file:` dependencies). `.cache`, `.vite` and `.vite-temp` are left out of the clone.
 - `node_modules` is never linked. A symlink to the main checkout's `node_modules` left by tracker versions before `b9a72d2` is removed at launch, including a dangling one; any other symlink or a real directory is kept.
 - `scripts/dev.mjs` refuses to install while `node_modules` is a symlink, so a stale link can never redirect an install into another checkout.
 - Vite's `cacheDir` is `.vite` relative to `web/` and `site/`, so optimized bundles live inside the worktree that built them.
@@ -41,4 +42,4 @@ Reproduce with `node scripts/bench-worktree-setup.mjs [repo] [--offline]`; it cr
 - git 2.x with worktree support. The worktree root must be writable and must not already hold an unregistered directory for the task.
 - macOS and Linux. Windows paths are not handled by the launch or cleanup code.
 
-Verification: `npx vitest run test/sessions/isolation.test.ts` covers two concurrent worktrees with different package versions, legacy symlinks, per-worktree Vite caches, a failed checkout and cleanup.
+Verification: `npx vitest run test/sessions/isolation.test.ts test/sessions/clone.test.ts` covers two concurrent worktrees with different package versions, edits to a cloned copy, legacy symlinks, per-worktree Vite caches, a failed checkout, cleanup and the clone preconditions.

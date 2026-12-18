@@ -44,6 +44,8 @@ const setup = () => {
   return { dir, repo, store, project, o, prepare };
 };
 
+const notLinked = (root: string) => expect(lstatSync(join(root, "node_modules"), { throwIfNoEntry: false })?.isSymbolicLink() ?? false).toBe(false);
+
 const mainIntact = (repo: string) => {
   expect(lstatSync(join(repo, "node_modules")).isDirectory()).toBe(true);
   expect(version(repo)).toBe("0.0.1");
@@ -56,8 +58,14 @@ describe("worktree dependency isolation", () => {
     const a = prepare(store.create("human:a", { title: "a" }).id);
     const b = prepare(store.create("human:a", { title: "b" }).id);
     expect(a.cwd).not.toBe(b.cwd);
-    expect(existsSync(join(a.cwd, "node_modules"))).toBe(false);
-    expect(existsSync(join(b.cwd, "node_modules"))).toBe(false);
+    notLinked(a.cwd);
+    notLinked(b.cwd);
+    if (existsSync(dep(a.cwd))) {
+      expect(version(a.cwd)).toBe("0.0.1");
+      writeFileSync(join(dep(a.cwd), "index.js"), "edited clone");
+      expect(body(b.cwd)).toBe("main checkout");
+      mainIntact(repo);
+    }
 
     npm(a.cwd, "install", tarball(dir, "1.0.0"));
     npm(b.cwd, "install", tarball(dir, "2.0.0"));
@@ -88,14 +96,17 @@ describe("worktree dependency isolation", () => {
     const id = store.create("human:a", { title: "a" }).id;
     const { cwd } = prepare(id);
     const mods = join(cwd, "node_modules");
+    const reset = () => rmSync(mods, { recursive: true, force: true });
 
+    reset();
     symlinkSync(join(repo, "node_modules"), mods, "dir");
     writeFileSync(join(repo, "node_modules", "sentinel"), "intact");
     expect(prepare(id)).toMatchObject({ cwd, resumed: true });
-    expect(lstatSync(mods, { throwIfNoEntry: false })).toBeUndefined();
+    notLinked(cwd);
     expect(readFileSync(join(repo, "node_modules", "sentinel"), "utf8")).toBe("intact");
     mainIntact(repo);
 
+    reset();
     renameSync(join(repo, "node_modules"), join(repo, "node_modules.bak"));
     symlinkSync(join(repo, "node_modules"), mods, "dir");
     prepare(id);
