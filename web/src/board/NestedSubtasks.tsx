@@ -7,7 +7,7 @@ import { ErrorBanner } from "../ui";
 import { Avatar } from "./CardMeta";
 import { CardTitle } from "./CardTitle";
 import { useLaunch } from "./hooks/useLaunch";
-import { RunState } from "./StatusChips";
+import { Chip, RunState } from "./StatusChips";
 import { TaskChat } from "./TaskChat";
 
 export function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
@@ -33,7 +33,7 @@ export function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; sel
       }}>
       <div className="nested-row">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><CardTitle title={t.title} /></button>
-        {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
+        {live ? <RunState session={s} /> : <Chip className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</Chip>}
         <Avatar id={t.assignee} />
         {!live && !t.waiting && t.status !== "done" && t.status !== "cancelled" &&
           <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={() => launch()}>{launching ? "Starting…" : "Run"}</button>}

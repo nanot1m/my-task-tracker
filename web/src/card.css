@@ -72,7 +72,8 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .auto-merge { font-size: var(--fs-base); color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); cursor: pointer; white-space: nowrap; }
 .auto-merge .auto-merge-state { padding: 0 var(--sp-1-5); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.04em; }
 .card .session { font-variant-numeric: tabular-nums; }
-.card .badges > .chip { max-width: 100%; min-width: 0; }
+.card .badges > .agent-type, .card .badges > .session { max-width: 100%; min-width: 0; }
+.card .badges > .chip, .nested-row > .chip { max-width: 100%; min-width: 0; }
 .chip .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip .chip-text > svg { vertical-align: -2px; }
 .chip .chip-action { flex: none; display: inline-flex; align-items: center; height: auto; margin: 0 calc(-1 * var(--sp-1)) 0 0; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: inherit; opacity: 0.7; }
@@ -92,7 +93,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .nested-child.needs-answer { background: color-mix(in srgb, var(--warn-soft) 35%, var(--surface)); }
 .nested-child.done .title, .nested-child.cancelled .title { color: var(--muted); }
 .nested-child.cancelled .title { text-decoration: line-through; }
-.nested-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1-5); }
+.nested-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1-5); min-width: 0; }
 .nested-row .title { flex: 1 1 120px; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 :root[data-theme="dark"] {
   .card.cancelled:not(.dragging), .badge.pr-status.stale { opacity: 1; border-style: dashed; }
