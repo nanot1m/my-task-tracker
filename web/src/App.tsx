@@ -12,7 +12,7 @@ import type { ComposerHandle } from "./board/TaskComposer";
 import { TaskDetail } from "./board/TaskDetail";
 import { filterTasks } from "./board/tasks";
 import { Toolbar } from "./board/Toolbar";
-import { Chat } from "./Chat";
+import { ChatPanel } from "./chat/ChatPanel";
 import { CommandPalette } from "./CommandPalette";
 import { useDesktopBadge } from "./desktop";
 import { GitPage } from "./GitPage";
@@ -26,6 +26,7 @@ import { Toasts, setToastHandler, type Toast } from "./toast";
 import { ToolsBanner } from "./ToolsBanner";
 import type { DetailFocus } from "./types";
 import { ErrorBanner, SkeletonLines } from "./ui";
+import "./CanvasPage.css";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 
 export function App() {
@@ -224,7 +225,7 @@ export function App() {
             ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
-            <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
+            <ChatPanel key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
           </div>
         </div>
       )}

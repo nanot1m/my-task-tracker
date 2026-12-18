@@ -5,6 +5,7 @@ import { actorName, ago } from "../format";
 import type { ConversationItem, Poll, Task } from "../types";
 import { ToolActivity, splitToolText, type ToolCall } from "../ToolActivity";
 import { EmptyState, SkeletonLines } from "../ui";
+import "../detail.css";
 
 export const groupConversation = (items: ConversationItem[]) => {
   const rows: (ConversationItem | { calls: ToolCall[] })[] = [];

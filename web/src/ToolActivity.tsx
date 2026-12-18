@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Wrench } from "lucide-react";
 import { useEffect, useState } from "react";
+import "./ToolActivity.css";
 
 export interface ToolCall { name: string; detail?: string }
 

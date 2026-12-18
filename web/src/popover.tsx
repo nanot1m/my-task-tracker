@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import "./popover.css";
 
 export type Align = "start" | "end" | "center";
 export type Side = "top" | "bottom";

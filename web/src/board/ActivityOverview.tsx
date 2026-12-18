@@ -3,6 +3,7 @@ import { ArrowUpRight, X } from "lucide-react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { activity } from "../activity";
 import type { Limits, Task } from "../types";
+import "../dialogs.css";
 
 export function ActivityOverview({ tasks, limits, openTask }: { tasks: Task[]; limits: Limits | null; openTask: (id: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);

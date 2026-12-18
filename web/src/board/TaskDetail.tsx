@@ -21,6 +21,7 @@ import { conflictLabel, latestPr, prNumber } from "./pr";
 import { AutoMergeToggle, PickupBadge, PrStatusChip, QueuedBadge } from "./StatusChips";
 import { FollowUp, PollView, Question } from "./TaskChat";
 import { orderChildren, siblingsOf } from "./tasks";
+import "../detail.css";
 
 // Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
 const markdownCache = new Map<string, string>();

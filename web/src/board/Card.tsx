@@ -16,6 +16,7 @@ import { conflictLabel, latestPr, prNumber } from "./pr";
 import { AutoMergeToggle, Chip, PickupBadge, PrStatusChip, QueuedBadge, RunState } from "./StatusChips";
 import { TaskChat, Question } from "./TaskChat";
 import { pickupHint, readyToggle } from "./tasks";
+import "../card.css";
 
 export const INTERACTIVE = "button, a, input, select, textarea, [role=dialog], .nested-child, .log, .task-chat";
 

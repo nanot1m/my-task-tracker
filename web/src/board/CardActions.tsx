@@ -10,6 +10,7 @@ import { useLaunch } from "./hooks/useLaunch";
 import { LaunchControl } from "./LaunchControl";
 import { latestPr } from "./pr";
 import { readyToggle } from "./tasks";
+import "../dialogs.css";
 
 export function SecondaryActions({ t, menu = false }: { t: Task; menu?: boolean }) {
   const item = (label: string, hint: string, icon: ReactNode) => menu ? <><span className="icon">{icon}</span><span className="label">{label}</span><span className="hint">{hint}</span></> : label;

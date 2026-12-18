@@ -1,5 +1,6 @@
 import React from "react";
 import type { Task } from "./types";
+import "./ChildProgress.css";
 
 // Dependencies still holding a child back; a running session means it already started, so none apply.
 export function waitingOn(t: Task): string[] {

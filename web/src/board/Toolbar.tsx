@@ -13,6 +13,7 @@ import { useAgentModel } from "./hooks/useLaunch";
 import { useProjectCleanup } from "./hooks/useProjectCleanup";
 import { backlogCandidates, cancelCandidates, deleteCandidates, readyCandidates, runCandidates, takeCandidates } from "./selection";
 import { TaskComposer, type ComposerHandle } from "./TaskComposer";
+import "../board.css";
 
 export function MenuButton({ label, icon, badge = 0, align = "end", className = "", children }: {
   label: string; icon: ReactNode; badge?: number; align?: Align; className?: string; children: (close: () => void) => ReactNode;

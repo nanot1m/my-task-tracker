@@ -10,6 +10,7 @@ import type { Selection } from "./hooks/useSelection";
 import { prNumber, unmergedPr } from "./pr";
 import { bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates } from "./selection";
 import { BulkBar } from "./Toolbar";
+import "../board.css";
 
 export function BoardSkeleton() {
   return (

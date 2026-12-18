@@ -1,0 +1,6 @@
+.canvas { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.canvas-head { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2-5) var(--sp-4); }
+.canvas-head h2 { margin: 0; font-size: var(--fs-2xl); font-weight: var(--semibold); }
+.canvas-head .save { margin-left: auto; font-size: var(--fs-sm); color: var(--muted); }
+.canvas-head .save.error { color: var(--danger); }
+.canvas-body { flex: 1; min-height: 0; }

@@ -2,6 +2,7 @@ import { Wifi, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Project } from "./Sidebar";
 import { ThemeToggle } from "./theme";
+import "./shell.css";
 
 export type PageKey = "board" | "agents" | "git" | "canvas";
 

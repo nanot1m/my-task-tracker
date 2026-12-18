@@ -6,6 +6,7 @@ import { ModelPicker, useModels } from "../ModelPicker";
 import type { Project } from "../Sidebar";
 import type { Limits } from "../types";
 import { useProjectAgent } from "./hooks/useLaunch";
+import "../dialogs.css";
 
 function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
   const [draft, setDraft] = useState(String(value));

@@ -7,6 +7,7 @@ import { InfoTip, Tooltip, useTooltip } from "../ui";
 import { markDone } from "./actions";
 import { Card } from "./Card";
 import { groupTasks, nestTasks } from "./tasks";
+import "../board.css";
 
 export const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
 // Cards disable pointer events while a drag is over the column, so the slot comes from geometry rather than the event target.
