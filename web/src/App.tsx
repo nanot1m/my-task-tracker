@@ -2,9 +2,9 @@ import { ModelPicker, useModels } from "./ModelPicker";
 import { activity, needsAttention } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks, pickupHint } from "./board";
+import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -308,6 +308,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   };
   const s = t.session;
   const live = s !== null && s.status !== "exited";
+  const toggle = live ? null : readyToggle(t);
   const ids = agent === "claude" ? claudeModels : models;
   return (
     <>
@@ -334,6 +335,9 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
             <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
         )}
+        {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
+          {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
+        </button>}
         {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button disabled={merging} onClick={() => markDone(t)}>
@@ -432,7 +436,11 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} draggable
+    <div className={cls} draggable tabIndex={0}
+      onKeyDown={(e) => {
+        const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
+        if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
+      }}
       onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
       onDragEnd={() => setDragging(false)}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}

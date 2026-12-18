@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Task } from "../web/src/App";
-import { filterTasks, groupTasks, pickupHint } from "../web/src/board";
+import { filterTasks, groupTasks, pickupHint, readyToggle } from "../web/src/board";
 
 const tasks = [
   { id: "ab12", title: "Fix board", status: "todo", assignee: null, project_id: "a" },
@@ -30,4 +30,13 @@ test("groups preserve card order and include unassigned tasks", () => {
   expect(groupTasks(tasks, "project")).toEqual([["a", [tasks[0], tasks[2], tasks[3]]], ["b", [tasks[1]]]]);
   expect(groupTasks(tasks, "assignee")).toEqual([["", [tasks[0], tasks[3]]], ["agent:x", tasks.slice(1, 3)]]);
   expect(groupTasks(tasks, "")).toEqual([["", tasks]]);
+});
+
+test("ready toggle moves Backlog to Todo and Todo back, except human-held Todo", () => {
+  expect(readyToggle({ status: "backlog", assignee: null })?.status).toBe("todo");
+  expect(readyToggle({ status: "backlog", assignee: "human:tim" })?.status).toBe("todo");
+  expect(readyToggle({ status: "todo", assignee: null })?.status).toBe("backlog");
+  expect(readyToggle({ status: "todo", assignee: "agent:x" })?.status).toBe("backlog");
+  expect(readyToggle({ status: "todo", assignee: "human:tim" })).toBeNull();
+  expect(readyToggle({ status: "in_progress", assignee: null })).toBeNull();
 });
