@@ -1,8 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, StoreError, normalizeUrl, type Agent, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
+import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -54,6 +54,19 @@ Do what it asks: for example resolve merge conflicts, address review comments, o
 
 export const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 
+export interface AgentNode extends Session {
+  project_id: string | null;
+  project: string | null;
+  task_title: string;
+  task_status: Task["status"];
+  question: string | null;
+  poll: { question: string; options: string[] } | null;
+  // null when the session has written nothing yet; the log, not the session, is what is missing.
+  last_activity_at: string | null;
+  last_activity: string | null;
+}
+export interface AgentGraphView { nodes: AgentNode[]; edges: AgentGraph["edges"] }
+
 export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
 const EARLY_EXIT_MS = 15_000;
@@ -70,13 +83,14 @@ export class SessionManager {
     mkdirSync(cfg.worktreeDir, { recursive: true });
     this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
     for (const s of store.activeSessions()) {
-      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null);
+      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null, "lost");
       else this.adopted.add(s.id);
     }
     if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
   }
 
   private adopted = new Set<string>();
+  private stopping = new Set<string>();
   private pending = new Map<string, FollowUp[]>();
   onConflictResolved: (taskId: string) => void = () => {};
 
@@ -86,7 +100,7 @@ export class SessionManager {
       if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
       this.adopted.delete(id);
       if (s.status !== "exited") {
-        this.store.setSessionStatus(id, "exited", null);
+        this.store.setSessionStatus(id, "exited", null, this.stopping.delete(id) ? "stopped" : "lost");
         const t = this.store.get(s.task_id);
         if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
         this.releaseWorktree(s);
@@ -386,9 +400,11 @@ Post evidence via post_update including revision, commands, results and coverage
       done = true;
       log.end();
       this.procs.delete(session.id);
-      this.store.setSessionStatus(session.id, "exited", code);
       const t = this.store.get(task.id);
-      if (code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS) {
+      const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
+      const reason = code === 0 ? "completed" : code === null ? (this.stopping.delete(session.id) ? "stopped" : "killed") : early ? "startup_failed" : "failed";
+      this.store.setSessionStatus(session.id, "exited", code, reason);
+      if (early) {
         const err = readSessionLog(session.id).lines.findLast((l) => l.kind === "stderr")?.text.split("\n").filter(Boolean).at(-1);
         this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
       } else if (t.assignee === session.actor && t.status === "in_progress") {
@@ -484,9 +500,10 @@ Post evidence via post_update including revision, commands, results and coverage
     if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
     const proc = this.procs.get(id);
     const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
+    if (action === "stop") this.stopping.add(id);
     if (proc) proc.kill(sig);
     else if (s.pid && alive(s.pid)) process.kill(s.pid, sig);
-    else return this.store.setSessionStatus(id, "exited", null);
+    else { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
     if (action === "stop") {
       setTimeout(() => { if (this.procs.has(id)) this.procs.get(id)?.kill("SIGKILL"); }, 5000).unref();
       return s;
@@ -518,6 +535,40 @@ Post evidence via post_update including revision, commands, results and coverage
   log(id: string, after = 0): { lines: LogLine[]; next: number } {
     this.store.getSession(id);
     return readSessionLog(id, after);
+  }
+
+  graph(): AgentGraphView {
+    const { nodes, edges } = this.store.agentGraph();
+    const questions = new Map(this.store.openQuestions().map((q) => [q.task_id, q.body]));
+    const polls = new Map(this.store.openPolls().map((p) => [p.task_id, p]));
+    const projects = new Map(this.store.projects().map((p) => [p.id, p.name]));
+    const tasks = new Map<string, Task>();
+    const taskOf = (id: string) => { let t = tasks.get(id); if (!t) { t = this.store.get(id); tasks.set(id, t); } return t; };
+    return {
+      edges,
+      nodes: nodes.map((s) => {
+        const t = taskOf(s.task_id);
+        const live = s.status !== "exited";
+        const poll = live ? polls.get(s.task_id) : undefined;
+        const last = this.lastActivity(s.id);
+        return {
+          ...s,
+          project_id: t.project_id, project: t.project_id ? projects.get(t.project_id) ?? null : null,
+          task_title: t.title, task_status: t.status,
+          question: live ? questions.get(s.task_id) ?? null : null,
+          poll: poll ? { question: poll.question, options: poll.options } : null,
+          ...last,
+        };
+      }),
+    };
+  }
+
+  private lastActivity(id: string): Pick<AgentNode, "last_activity_at" | "last_activity"> {
+    const path = this.logPath(id);
+    if (!existsSync(path)) return { last_activity_at: null, last_activity: null };
+    const at = statSync(path).mtime.toISOString();
+    const line = readSessionLog(id).lines.findLast((l) => l.kind !== "stderr") ?? null;
+    return { last_activity_at: at, last_activity: line?.text ?? null };
   }
 }
 

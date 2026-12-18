@@ -567,6 +567,66 @@ describe("SessionManager", () => {
     expect(await output(mgr.deliver(task.id, "poll: merge").session!.id)).toContain("Do not merge.");
   });
 
+  it("records why each session ended and distinguishes an unrecorded reason", async () => {
+    const { store, mgr } = setup("exit 0");
+    const ok = mgr.launch(store.create("human:a", { title: "ok" }).id);
+    await until(() => store.getSession(ok.id).status === "exited");
+    expect(store.getSession(ok.id)).toMatchObject({ exit_code: 0, exit_reason: "completed" });
+
+    const { store: st2, mgr: m2 } = setup("sleep 5");
+    const run = m2.launch(st2.create("human:a", { title: "y" }).id);
+    await until(() => st2.getSession(run.id).pid !== null);
+    expect(m2.signal(run.id, "pause").status).toBe("paused");
+    expect(st2.getSession(run.id).exit_reason).toBeNull();
+    expect(m2.signal(run.id, "resume").status).toBe("running");
+    m2.signal(run.id, "stop");
+    await until(() => st2.getSession(run.id).status === "exited");
+    expect(st2.getSession(run.id)).toMatchObject({ exit_code: null, exit_reason: "stopped" });
+
+    const killed = m2.launch(st2.create("human:a", { title: "z" }).id);
+    await until(() => st2.getSession(killed.id).pid !== null);
+    process.kill(st2.getSession(killed.id).pid!, "SIGKILL");
+    await until(() => st2.getSession(killed.id).status === "exited");
+    expect(st2.getSession(killed.id)).toMatchObject({ exit_code: null, exit_reason: "killed" });
+
+    const { store: st3, mgr: m3 } = setup("exit 3");
+    const t3 = st3.create("human:a", { title: "fail fast" });
+    const quick = m3.launch(t3.id);
+    await until(() => st3.getSession(quick.id).status === "exited");
+    expect(st3.getSession(quick.id)).toMatchObject({ exit_code: 3, exit_reason: "startup_failed" });
+    const claimed = st3.create("human:a", { title: "fail late" });
+    const late = m3.launch(claimed.id);
+    st3.claim(late.actor, claimed.id);
+    await until(() => st3.getSession(late.id).status === "exited");
+    expect(st3.getSession(late.id)).toMatchObject({ exit_code: 3, exit_reason: "failed" });
+
+    const legacy = st3.createSession(t3.id, "/tmp");
+    st3.setSessionStatus(legacy.id, "exited", null);
+    expect(st3.getSession(legacy.id).exit_reason).toBeNull();
+  });
+
+  it("exposes project, task, pending question and last activity on the agent graph", async () => {
+    const { dir, store, mgr } = setup(`echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'; echo '{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}'; sleep 5`);
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    const p = store.addProject("demo", repo);
+    const t = store.create("human:a", { title: "graph me", project: p.id });
+    const s = mgr.launch(t.id);
+    await until(() => mgr.log(s.id).lines.length === 2);
+    store.claim(s.actor, t.id);
+    store.needsHuman(s.actor, t.id, "Which colour?");
+    const node = mgr.graph().nodes.find(n => n.id === s.id)!;
+    expect(node).toMatchObject({ project: "demo", project_id: p.id, task_title: "graph me", task_status: "blocked", question: "Which colour?", poll: null, exit_reason: null, last_activity: "done" });
+    expect(Date.parse(node.last_activity_at!)).toBeGreaterThan(Date.parse(s.started_at) - 1000);
+
+    const blank = store.createSession(t.id, "/tmp");
+    const silent = mgr.graph().nodes.find(n => n.id === blank.id)!;
+    expect(silent).toMatchObject({ last_activity_at: null, last_activity: null, question: "Which colour?" });
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.graph().nodes.find(n => n.id === s.id)).toMatchObject({ exit_reason: "stopped", question: null });
+  });
+
   it("marks orphaned sessions exited on startup", () => {
     const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
     const db = join(dir, "t.db");

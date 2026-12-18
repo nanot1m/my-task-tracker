@@ -26,3 +26,12 @@ export function pickupHint(t: Pick<Task, "status" | "assignee" | "pickup">): { t
   if (!t.pickup) return null;
   return { text: t.pickup, tone: t.pickup.startsWith("ready") ? "ready" : "waiting" };
 }
+
+export function readyToggle(t: Pick<Task, "status" | "assignee">): { status: "todo" | "backlog"; label: string; title: string } | null {
+  if (t.status === "backlog") {
+    const human = t.assignee?.startsWith("human:");
+    return { status: "todo", label: "Ready", title: `Move to Todo · ${human ? "no automatic pickup while a person is assigned" : "an agent picks it up automatically when a slot is free"} (M)` };
+  }
+  if (t.status !== "todo" || t.assignee?.startsWith("human:")) return null;
+  return { status: "backlog", label: "Back to backlog", title: "Move to Backlog · cancels the pending automatic pickup (M)" };
+}
