@@ -1,6 +1,7 @@
 import { ModelPicker, useModels } from "./ModelPicker";
 import { AgentModelPicker, type Agent, AGENT_NAMES, shortLabel } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
+import { useDesktopBadge } from "./desktop";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, Columns3, Ellipsis, Eye, Filter, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Search, SlidersHorizontal, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
@@ -1364,6 +1365,7 @@ export function App() {
   const [attention, setAttention] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
 
+  useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [connected, setConnected] = useState(false);
   const [page0, setPage] = useState(() => location.hash);
   useEffect(() => {

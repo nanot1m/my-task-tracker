@@ -38,6 +38,16 @@ The dev watcher runs on Node alone. It runs `npm install` on first start, after 
 
 Environment: `PORT`, `TT_DB`, `TT_MAX_SESSIONS` (3), `TT_MAX_PER_GOAL` (2) and `TT_MAX_RESOLVERS` (1) as defaults until `tt settings set` stores a value, `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS`, `TT_WORKDIR` (fallback for tasks without a project).
 
+## Desktop app
+
+```sh
+cd electron && npm install && cd ..
+npm run dev:desktop    # Electron shell with hot reload
+npm run test:desktop   # smoke test: window loads, API answers
+```
+
+The app runs its own server on a free port with the database under Electron's `userData` directory and records `{ pid, port, db }` in `~/.my-task-tracker/desktop.json`; while it runs, `tt` and `tt-mcp` use that server and database unless `TT_SERVER_URL` / `TT_DB` are set. Details in `electron/README.md`.
+
 ## Board
 
 ```sh
