@@ -28,7 +28,7 @@ test("subtask and parent links route per task id and open the linked task", asyn
   const base = { status: "todo", session: null, artifacts: [], poll: null, question: null, description: "", depends_on: [], blocked_by: [], updated_at: new Date().toISOString() };
   const goal = { ...base, id: "aba220", title: "Goal" };
   const child = { ...base, id: "c1", title: "Child", parent_id: goal.id, status: "in_progress", assignee: "agent:781a4e" };
-  const later = { ...base, id: "c2", title: "Later", parent_id: goal.id, status: "backlog", depends_on: ["c1"], blocked_by: ["c1"] };
+  const later = { ...base, id: "c2", title: "Later", parent_id: goal.id, status: "in_progress", depends_on: ["c1"], blocked_by: ["c1"] };
   try {
     await act(async () => root.render(<App />));
     act(() => stream.onmessage!(new MessageEvent("message", { data: JSON.stringify([goal, later, child]) })));
@@ -40,8 +40,13 @@ test("subtask and parent links route per task id and open the linked task", asyn
     expect(rows[0]?.textContent).toContain("In progress");
     expect(rows[0]?.textContent).toContain("781a4e");
     expect(rows[0]?.textContent).toContain("#c1");
-    expect(rows[1]?.textContent).toContain("waiting on #c1");
+    expect(rows[0]?.textContent).toContain("active");
+    expect(rows[1]?.querySelector(".reason")?.textContent).toBe("Queued · waiting for Child");
+    expect(rows[1]?.querySelector(".reason a")?.getAttribute("href")).toBe("/tasks/c1");
+    expect(rows[1]?.textContent).not.toContain("active");
     expect(rows[1]?.querySelector(".depends-on")?.textContent).toContain("after Child");
+    expect(rows[1]?.querySelector(".depends-on a [title]")?.getAttribute("title")).toBe("Child");
+    expect([...rows].every(li => li.querySelector(":scope > .title") && li.querySelector(":scope > .meta"))).toBe(true);
     expect(host.querySelector(".detail .child-progress")?.textContent).toContain("0/2 completed");
     act(() => rows[0]!.querySelector<HTMLButtonElement>(".depends-on button")!.click());
     act(() => rows[0]!.querySelector<HTMLInputElement>(".dependency-picker input")!.click());

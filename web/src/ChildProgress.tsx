@@ -1,12 +1,19 @@
 import React from "react";
 import type { Task } from "./App";
 
+// Dependencies still holding a child back; a running session means it already started, so none apply.
+export function waitingOn(t: Task): string[] {
+  if (t.status === "done" || t.status === "cancelled" || t.status === "in_review" || t.session?.status === "running") return [];
+  return t.blocked_by ?? [];
+}
+
 function stage(t: Task) {
   if (t.status === "done") return "completed";
   if (t.status === "cancelled") return "cancelled";
   if (t.question || t.poll?.status === "open") return "blocked on input";
   if (t.waiting) return "queued for slot";
-  if ((t.status === "todo" || t.status === "backlog") && t.blocked_by?.length) return "waiting on " + t.blocked_by.map((id) => "#" + id).join(", ");
+  const deps = waitingOn(t);
+  if (deps.length) return "queued · waiting for " + deps.map((id) => "#" + id).join(", ");
   if (t.session?.status === "paused") return "blocked (paused)";
   if (t.status === "blocked") return "blocked";
   if (t.status === "in_review") return "in review";

@@ -4,7 +4,7 @@ import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, Columns3, Ellipsis, Eye, Filter, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Search, SlidersHorizontal, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
-import { ChildProgress, childReason } from "./ChildProgress";
+import { ChildProgress, childReason, waitingOn } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
 import { Fragment, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -794,6 +794,17 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
+function DepLink({ id, all, onOpen }: { id: string; all: Map<string, Task>; onOpen: (id: string) => void }) {
+  const title = all.get(id)?.title ?? "#" + id;
+  return <TaskLink id={id} onOpen={onOpen}><span title={title}>{title}</span></TaskLink>;
+}
+
+function ChildReason({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
+  const deps = waitingOn(t);
+  if (!deps.length) return childReason(t);
+  return <>Queued · waiting for {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<DepLink id={id} all={all} onOpen={onOpen} /></Fragment>)}</>;
+}
+
 function DependsOn({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
   const siblings = siblingsOf(t, all);
@@ -801,7 +812,7 @@ function DependsOn({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen
   const toggle = (id: string, on: boolean) => task(t.id, "dependencies", { depends_on: on ? [...deps, id] : deps.filter((d) => d !== id) });
   if (!siblings.length) return null;
   return <span className="depends-on">
-    {deps.length > 0 && <small>after {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</small>}
+    {deps.length > 0 && <small>after {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<DepLink id={id} all={all} onOpen={onOpen} /></Fragment>)}</small>}
     <button type="button" className="quiet" aria-expanded={editing} aria-label={`Set what ${t.title} runs after`} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : deps.length ? "Edit" : "Runs after…"}</button>
     {editing && <ul className="dependency-picker">
       {siblings.map((sib) => <li key={sib.id}><label>
@@ -910,12 +921,14 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
             <ol className="subtasks">{orderChildren(children).map((c) => <li key={c.id} className={c.status}>
               <TaskLink id={c.id} onOpen={onOpen} className="title">{c.title}</TaskLink>
-              <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
-              <Actor id={c.assignee} />
-              {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
-              <span className="detail-id">#{c.id}</span>
-              <small>{childReason(c)}</small>
-              <DependsOn t={c} all={parents} onOpen={onOpen} />
+              <div className="meta">
+                <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
+                <Actor id={c.assignee} />
+                {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
+                <span className="detail-id">#{c.id}</span>
+                <small className="reason"><ChildReason t={c} all={parents} onOpen={onOpen} /></small>
+                <DependsOn t={c} all={parents} onOpen={onOpen} />
+              </div>
             </li>)}</ol>
           </div>
         )}
