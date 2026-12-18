@@ -3,7 +3,7 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, Columns3, Ellipsis, Eye, Filter, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Search, SlidersHorizontal, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
@@ -16,7 +16,7 @@ import { Divider, useLayout } from "./layout";
 import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
-import { Popover } from "./popover";
+import { Popover, type Align } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -980,13 +980,14 @@ interface SweepResult { removed: string[]; patches: string[]; errors: string[]; 
 
 const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / (1 << 30)).toFixed(2)} GB`;
 
-function ProjectCleanup({ project }: { project: Project }) {
+function useProjectCleanup(project: Project | undefined) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<CleanupItem[] | null>(null);
   const [result, setResult] = useState<SweepResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const open = async () => {
+    if (!project) return;
     setItems(null); setResult(null); setError(null);
     dialog.current?.showModal();
     const r = await fetch(`/api/projects/${project.id}/cleanup`);
@@ -996,16 +997,14 @@ function ProjectCleanup({ project }: { project: Project }) {
   };
   const run = async () => {
     setBusy(true);
-    const r = await fetch(`/api/projects/${project.id}/cleanup`, { method: "POST" });
+    const r = await fetch(`/api/projects/${project!.id}/cleanup`, { method: "POST" });
     const body = await r.json().catch(() => ({})) as SweepResult & { error?: string };
     setBusy(false);
     if (!r.ok) return setError(body.error ?? "Cleanup failed.");
     setResult(body);
   };
   const total = items?.reduce((n, i) => n + (i.size ?? 0), 0) ?? 0;
-  return <>
-    <button onClick={() => void open()} title="Remove worktrees and task branches left behind by finished tasks"><Brush /> Clean up</button>
-    <dialog className="composer cleanup" ref={dialog} aria-labelledby="cleanup-heading" onCancel={e => { if (busy) e.preventDefault(); }}>
+  const element = project && <dialog className="composer cleanup" ref={dialog} aria-labelledby="cleanup-heading" onCancel={e => { if (busy) e.preventDefault(); }}>
       <form onSubmit={e => { e.preventDefault(); if (!busy) void run(); }}>
         <strong id="cleanup-heading">Clean up {project.name}</strong>
         {error && <div role="alert">{error}</div>}
@@ -1028,7 +1027,60 @@ function ProjectCleanup({ project }: { project: Project }) {
           {!result && items && items.length > 0 && <button className="danger" disabled={busy}>{busy ? "Cleaning…" : `Remove ${items.length} item${items.length === 1 ? "" : "s"}`}</button>}
         </div>
       </form>
-    </dialog>
+    </dialog>;
+  return { open: () => void open(), dialog: element };
+}
+
+function MenuButton({ label, icon, badge = 0, align = "end", className = "", children }: {
+  label: string; icon: ReactNode; badge?: number; align?: Align; className?: string; children: (close: () => void) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const close = () => {
+    setOpen(false);
+    trigger.current?.focus();
+  };
+  return (
+    <div className={`menu-button ${className}`}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
+      onKeyDown={(e) => {
+        if (!open) return;
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !(e.target instanceof HTMLSelectElement)) {
+          e.preventDefault();
+          const items = Array.from(panel.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input, select") ?? []);
+          const index = items.indexOf(document.activeElement as HTMLElement);
+          const next = e.key === "ArrowDown" ? index + 1 : (index <= 0 ? items.length : index) - 1;
+          items[next % items.length]?.focus();
+        }
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          close();
+        }
+      }}>
+      <button ref={trigger} className={open || badge > 0 ? "on" : ""} aria-haspopup="true" aria-expanded={open} aria-label={badge ? `${label} (${badge} active)` : label}
+        onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}>
+        {icon}<span className="menu-label">{label}</span>{badge > 0 && <span className="badge accent">{badge}</span>}
+      </button>
+      {open && (
+        <Popover anchor={trigger} align={align} className="card-options menu-panel" role="group" aria-label={label} ref={panel}
+          onMouseDown={(e) => { if (!(e.target instanceof Element && e.target.closest("select"))) e.preventDefault(); }}>
+          {children(close)}
+        </Popover>
+      )}
+    </div>
+  );
+}
+
+function AttentionToggle({ count, on, onToggle }: { count: number; on: boolean; onToggle: () => void }) {
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  const label = `Needs attention (${count})`;
+  return <>
+    <button ref={button} {...handlers} className={`icon-btn attention ${on ? "on" : count === 0 ? "quiet muted" : "quiet"}`} aria-pressed={on} aria-label={label} onClick={onToggle}>
+      <TriangleAlert />{count > 0 && <span className="badge warn">{count}</span>}
+    </button>
+    {shown && <Tooltip anchor={button}>{label}</Tooltip>}
   </>;
 }
 
@@ -1254,6 +1306,9 @@ export function App() {
   }, [closeTask]);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchEl = useRef<HTMLInputElement>(null);
+  const cleanup = useProjectCleanup(projects.find((p) => p.id === filter));
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
@@ -1489,42 +1544,72 @@ export function App() {
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <div className="toolbar">
-          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
-          {active && <ProjectCleanup project={active} />}
-          <input id="board-search" className="input" type="search" aria-label="Search tasks"
-            placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
-          <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
-            <option value="">All statuses</option>
-            {COLUMNS.map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
-          </select>
-          <select className="input" aria-label="Filter by assignment" value={assignment} onChange={e => setAssignment(e.target.value)}>
-            <option value="">Any assignment</option>
-            <option value="assigned">Assigned</option>
-            <option value="unassigned">Unassigned</option>
-          </select>
-          <select className="input" aria-label="Group within columns" value={group} onChange={e => setGroup(e.target.value)}>
-            <option value="">No grouping</option>
-            <option value="project">Group by project</option>
-            <option value="assignee">Group by assignee</option>
-          </select>
-          <button aria-pressed={attention} className={attention ? "primary" : ""} onClick={() => setAttention(!attention)}>
-            <TriangleAlert /> Needs attention ({flagged.length})
-          </button>
-          <label className="hide-empty">
-            <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} />
-            Hide empty columns
-          </label>
-          {collapsed.length > 0 && <button onClick={() => setCollapsed([])}>Expand all</button>}
-          {(filtered || attention || group || hideEmpty || collapsed.length > 0) &&
-            <button onClick={() => {
-              resetFilters();
-              setGroup("");
-              setHideEmpty(false);
-              setCollapsed([]);
-            }}>Reset view</button>}
+          <div className="toolbar-row">
+            <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
+              models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
+            <div className={`board-search ${searchOpen || query ? "open" : ""}`}>
+              <button type="button" className="quiet icon-btn search-toggle" aria-label="Search tasks" title="Search tasks"
+                onClick={() => { setSearchOpen(true); requestAnimationFrame(() => searchEl.current?.focus()); }}><Search /></button>
+              <Search className="search-icon" aria-hidden />
+              <input id="board-search" ref={searchEl} className="input" type="search" aria-label="Search tasks"
+                placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} onBlur={() => setSearchOpen(false)} />
+            </div>
+            <MenuButton label="Filter" icon={<Filter />} align="start" className="filter-menu" badge={[statusFilter, assignment, group].filter(Boolean).length}>
+              {() => <>
+                <label className="menu-field">Status
+                  <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
+                    <option value="">All statuses</option>
+                    {COLUMNS.map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+                  </select>
+                </label>
+                <label className="menu-field">Assignment
+                  <select className="input" aria-label="Filter by assignment" value={assignment} onChange={e => setAssignment(e.target.value)}>
+                    <option value="">Any assignment</option>
+                    <option value="assigned">Assigned</option>
+                    <option value="unassigned">Unassigned</option>
+                  </select>
+                </label>
+                <label className="menu-field">Grouping
+                  <select className="input" aria-label="Group within columns" value={group} onChange={e => setGroup(e.target.value)}>
+                    <option value="">No grouping</option>
+                    <option value="project">Group by project</option>
+                    <option value="assignee">Group by assignee</option>
+                  </select>
+                </label>
+              </>}
+            </MenuButton>
+            <div className="toolbar-right">
+              <AttentionToggle count={flagged.length} on={attention} onToggle={() => setAttention(!attention)} />
+              <MenuButton label="View" icon={<SlidersHorizontal />} className="view-menu">
+                {(close) => <>
+                  <div className="group">
+                    <label className="hide-empty">
+                      <input type="checkbox" checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)} />
+                      Hide empty columns
+                    </label>
+                  </div>
+                  <div className="group">
+                    {collapsed.length > 0
+                      ? <button onClick={() => { setCollapsed([]); close(); }}><span className="icon"><ChevronsUpDown /></span><span className="label">Expand all</span></button>
+                      : <button onClick={() => { setCollapsed(COLUMNS.map(c => c.status)); close(); }}><span className="icon"><ChevronsDownUp /></span><span className="label">Collapse all</span></button>}
+                    <button disabled={!(filtered || attention || group || hideEmpty || collapsed.length > 0)} onClick={() => {
+                      resetFilters();
+                      setGroup("");
+                      setHideEmpty(false);
+                      setCollapsed([]);
+                      close();
+                    }}><span className="icon"><RotateCcw /></span><span className="label">Reset view</span></button>
+                  </div>
+                  {active && <div className="group">
+                    <button onClick={() => { close(); cleanup.open(); }}><span className="icon"><Brush /></span><span className="label">Clean up</span><span className="hint">worktrees and branches</span></button>
+                  </div>}
+                </>}
+              </MenuButton>
+            </div>
+          </div>
           {pickedTasks.length > 0 && <BulkBar tasks={pickedTasks} project={active ?? null} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
             onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
+          {cleanup.dialog}
         </div>
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}

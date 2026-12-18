@@ -71,8 +71,11 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
     expect(todo.querySelector(".card .pickup.human")?.textContent).toContain("tim will do this · no automatic pickup");
     expect(host.querySelector(".column.backlog .card .pickup")).toBeNull();
     expect(host.querySelector(".column.backlog .card .launch")).not.toBeNull();
-    const filter = host.querySelector<HTMLSelectElement>('select[aria-label="Filter by status"]')!;
+    expect(host.querySelector('.toolbar select[aria-label="Filter by status"]')).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
+    const filter = document.querySelector<HTMLSelectElement>('select[aria-label="Filter by status"]')!;
     expect([...filter.options].map(o => o.value)).toContain("backlog");
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Filter"]')!.click());
 
     const dataTransfer = { getData: () => "queued", types: ["text/task-id"], dropEffect: "move" } as unknown as DataTransfer;
     const backlog = host.querySelector(".column.backlog")!;
