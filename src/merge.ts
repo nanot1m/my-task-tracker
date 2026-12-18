@@ -76,12 +76,14 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   const task = store.get(taskId);
   const url = store.pullRequest(taskId);
   if (!url) throw new StoreError(`task ${taskId} has no pull request artifact`);
+  if (opts.auto && store.manuallyDone(taskId)) return task;
   const pr = await prInfo(url);
+  if (opts.auto && store.manuallyDone(taskId)) return store.get(taskId);
   const why = blocker(pr);
   const auto = opts.auto === true;
   if (why === "already merged") {
     store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
-    return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`);
+    return store.setStatus(actor, taskId, "done", `PR already merged: ${url}`, "merge");
   }
   if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
     const decision = { outcome: "skipped" as const, auto, reason: why, url };
@@ -94,7 +96,7 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
   store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
-  store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`);
+  store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
   if (repo && existsSync(repo)) {
     try {
       const cleaned = await cleanupBranch(repo, pr.headRefName);
@@ -124,7 +126,7 @@ export class AutoMerger {
       if (e.kind !== "status" || !e.body.startsWith("done") || !e.actor.startsWith("agent:") || this.busy.has(e.task_id)) continue;
       const task = this.store.get(e.task_id);
       const url = this.store.pullRequest(task.id);
-      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
       this.start(task.id, url);
     }
   }
@@ -134,7 +136,7 @@ export class AutoMerger {
       if (this.busy.has(id)) continue;
       const task = this.store.get(id);
       const url = this.store.pullRequest(id);
-      if (!task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
       this.start(id, url, true);
     }
   }
@@ -142,7 +144,7 @@ export class AutoMerger {
   private start(taskId: string, url: string, retry = false) {
     this.busy.add(taskId);
     mergeTaskPr(this.store, "system", taskId, { auto: true, retry })
-      .catch((err) => this.store.recordMerge("system", taskId, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
+      .catch((err) => !this.store.manuallyDone(taskId) && this.store.recordMerge("system", taskId, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
       .finally(() => { this.busy.delete(taskId); this.onChange(taskId); });
   }
 }

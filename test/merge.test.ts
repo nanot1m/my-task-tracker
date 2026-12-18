@@ -1,9 +1,11 @@
+import { summarizePr } from "../src/prstatus.js";
+import { checkReviews } from "../src/review.js";
 import { mkdtempSync, writeFileSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
+import { AutoMerger, blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
 import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } }).toString().trim();
@@ -107,4 +109,37 @@ describe("pendingAutoMerges", () => {
     expect(s.pendingAutoMerges()).toEqual([waiting.id]);
     expect(s.pendingAutoMerges().every((id) => isWaiting(parseMerge(s.get(id).last_update!)!))).toBe(true);
   });
+});
+
+it.each(["CLOSED", "OPEN", "MERGED"] as const)("keeps manual completion separate from a %s PR", (state) => {
+  const path = join(mkdtempSync(join(tmpdir(), "tt-done-")), "tasks.db");
+  const url = "https://github.com/o/r/pull/7";
+  let s = new Store(path);
+  const project = s.addProject("p", "/tmp/p");
+  s.setAutoMerge(project.id, true);
+  const { id } = s.create("human:a", { title: "review", project_id: project.id });
+  s.addArtifact("agent:1", id, url);
+  s.putPrStatus(url, summarizePr({ ...ready, state }));
+  s.recordMerge("system", id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
+  expect(s.pendingAutoMerges()).toEqual([id]);
+  s.setStatus("human:a", id, "done");
+  expect(s.events(id).at(-1)).toMatchObject({ actor: "human:a", kind: "manual_done" });
+  s.close();
+
+  s = new Store(path);
+  s.putPrStatus(url, summarizePr({ ...ready, state }));
+  checkReviews(s, () => { throw Error("unexpected review"); });
+  expect(s.board()[0]).toMatchObject({
+    status: "done", merge: { outcome: "skipped" },
+    artifacts: [{ url, pr: { state: state.toLowerCase() } }],
+  });
+  const merger = new AutoMerger(s, () => { throw Error("unexpected merge"); });
+  s.setStatus("agent:1", id, "done");
+  merger.tick();
+  merger.retry();
+  expect(merger["busy"].size).toBe(0);
+  expect(s.pendingAutoMerges()).toEqual([]);
+  s.setStatus("human:a", id, "todo");
+  expect(s.manuallyDone(id)).toBe(false);
+  s.close();
 });
