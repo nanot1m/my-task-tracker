@@ -14,7 +14,7 @@ import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
@@ -1171,6 +1171,23 @@ export function parseTaskLink(hash: string): DetailFocus | null {
   return { id: m[1]!, tab: m[0].includes("/logs") ? "Logs" : "Activity", run: m[2] };
 }
 
+function ColumnHead({ col, folded, count, dropping, onToggle }: { col: typeof COLUMNS[number]; folded: boolean; count: number; dropping: boolean; onToggle: () => void }) {
+  const action = (folded ? "Expand" : "Collapse") + " " + col.title;
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <h2>
+      <button ref={button} className="column-toggle" aria-expanded={!folded} aria-label={`${action} (${count})`} onClick={onToggle} {...handlers}>
+        <span className="col-title">{col.title}</span>
+        <span className="count">{count || (dropping ? "Drop here" : "Empty")}</span>
+      </button>
+      {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
+      <ChevronDown className="col-chevron" aria-hidden onClick={onToggle} {...handlers} />
+      {shown && <Tooltip anchor={button}>{action}</Tooltip>}
+    </h2>
+  );
+}
+
 export function App() {
   const models = useModels();
   const [all, setAll] = useState<Task[] | null>(null);
@@ -1495,7 +1512,6 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {marquee && <div className="marquee" aria-hidden style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />}
         {columns.map(({ col, items, droppable, folded }) => {
-          const action = folded ? "Expand" : "Collapse";
           const toggle = () => setCollapsed(prev => prev.includes(col.status)
             ? prev.filter(status => status !== col.status) : [...prev, col.status]);
           const move = (id: string, before: string | null) => {
@@ -1540,16 +1556,7 @@ export function App() {
               onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
-              <h2>
-                <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
-                  aria-label={action + " " + col.title + " (" + items.length + ")"}
-                  onClick={toggle}>
-                  <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
-                </button>
-                {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
-                <ChevronDown className="col-chevron" aria-hidden onClick={toggle} />
-              </h2>
+              <ColumnHead col={col} folded={folded} count={items.length} dropping={dropTarget?.status === col.status} onToggle={toggle} />
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>

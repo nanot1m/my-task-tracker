@@ -5,21 +5,25 @@ export type Align = "start" | "end" | "center";
 const GAP = 4;
 const PAD = 8;
 
+export type Side = "bottom" | "top";
+
 export function place(anchor: DOMRect, panel: { width: number; height: number }, align: Align,
-  viewport = { width: window.innerWidth, height: window.innerHeight }) {
+  viewport = { width: window.innerWidth, height: window.innerHeight }, prefer: Side = "bottom") {
   const below = anchor.bottom + GAP;
-  const fits = below + panel.height <= viewport.height - PAD;
-  const roomAbove = anchor.top - GAP - panel.height >= PAD;
-  const flip = !fits && roomAbove;
-  const top = flip ? anchor.top - GAP - panel.height : below;
+  const above = anchor.top - GAP - panel.height;
+  const fitsBelow = below + panel.height <= viewport.height - PAD;
+  const fitsAbove = above >= PAD;
+  const onTop = prefer === "top" ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove;
+  const top = onTop ? above : below;
   const wanted = align === "start" ? anchor.left : align === "end" ? anchor.right - panel.width : anchor.left + (anchor.width - panel.width) / 2;
   const left = Math.max(PAD, Math.min(wanted, viewport.width - PAD - panel.width));
-  return { top: Math.round(top), left: Math.round(left), placement: flip ? "top" : "bottom" } as const;
+  return { top: Math.round(top), left: Math.round(left), placement: onTop ? "top" : "bottom" } as const;
 }
 
-export function Popover({ anchor, align = "start", className, style, children, ref, ...rest }: {
+export function Popover({ anchor, align = "start", side = "bottom", className, style, children, ref, ...rest }: {
   anchor: RefObject<HTMLElement | null>;
   align?: Align;
+  side?: Side;
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -32,7 +36,7 @@ export function Popover({ anchor, align = "start", className, style, children, r
     const update = () => {
       const a = anchor.current;
       if (!a) return;
-      setPos(place(a.getBoundingClientRect(), { width: el.offsetWidth, height: el.offsetHeight }, align));
+      setPos(place(a.getBoundingClientRect(), { width: el.offsetWidth, height: el.offsetHeight }, align, undefined, side));
     };
     update();
     window.addEventListener("scroll", update, true);
@@ -44,7 +48,7 @@ export function Popover({ anchor, align = "start", className, style, children, r
       window.removeEventListener("resize", update);
       ro?.disconnect();
     };
-  }, [el, anchor, align]);
+  }, [el, anchor, align, side]);
   return createPortal(
     <div {...rest} className={`popover${className ? " " + className : ""}`} data-placement={pos?.placement}
       ref={node => {
