@@ -3,6 +3,12 @@
   "productName": "Tasks",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Timur Khazamov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanot1m/my-task-tracker.git"
+  },
   "description": "Desktop shell for my-task-tracker",
   "main": "dist/main.js",
   "scripts": {

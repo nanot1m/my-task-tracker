@@ -2,6 +2,16 @@
   "name": "my-task-tracker",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Timur Khazamov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanot1m/my-task-tracker.git"
+  },
+  "homepage": "https://github.com/nanot1m/my-task-tracker#readme",
+  "bugs": {
+    "url": "https://github.com/nanot1m/my-task-tracker/issues"
+  },
   "type": "module",
   "bin": {
     "tt": "./dist/cli.js",
