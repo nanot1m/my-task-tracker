@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
+import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, type Limits, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -176,16 +176,35 @@ export class SessionManager {
   private checkCaps(taskId: string) {
     const active = this.store.activeSessions();
     if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
-    if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
+    const { max_sessions, max_per_goal } = this.limits();
+    if (active.length >= max_sessions) throw new StoreError(`max ${max_sessions} concurrent sessions reached`);
     const root = this.store.rootOf(taskId);
     const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
-    if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
+    if (inGoal >= max_per_goal) throw new StoreError(`max ${max_per_goal} sessions per goal reached`);
+  }
+
+  limits(): Limits {
+    return this.store.limits({ max_sessions: this.cfg.maxSessions, max_per_goal: this.cfg.maxPerGoal });
+  }
+
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>): Limits {
+    const limits = this.store.setLimits(patch, { max_sessions: this.cfg.maxSessions, max_per_goal: this.cfg.maxPerGoal });
+    this.schedule();
+    this.onChange();
+    return limits;
   }
 
   hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
-    if (active.length >= this.cfg.maxSessions) return false;
+    return this.slotReason(taskId, active) === null;
+  }
+
+  // Why no session can start right now, naming the cap that is full; null when a slot is free.
+  slotReason(taskId: string, active = this.store.activeSessions()): string | null {
+    const { max_sessions, max_per_goal } = this.limits();
+    if (active.length >= max_sessions) return `waiting for a slot, ${active.length}/${max_sessions} running`;
     const root = this.store.rootOf(taskId);
-    return active.filter((s) => this.store.rootOf(s.task_id) === root).length < this.cfg.maxPerGoal;
+    const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
+    return inGoal >= max_per_goal ? `waiting for a slot, ${inGoal}/${max_per_goal} running under this parent task` : null;
   }
 
   // Explicit Run keeps the direct session response for leaves and conflict resolution.
@@ -343,7 +362,7 @@ Post evidence via post_update including revision, commands, results and coverage
     const deps = this.store.unmetDependencies(task.id);
     if (deps.length) return `waiting on ${deps.map((id) => "#" + id).join(", ")}`;
     if (!this.store.humanReady(task.id)) return "ran before · move to Todo again to retry";
-    return this.hasSlot(task.id, active) ? "ready for automatic pickup" : "waiting for slot";
+    return this.slotReason(task.id, active) ?? "ready for automatic pickup";
   }
 
   private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {

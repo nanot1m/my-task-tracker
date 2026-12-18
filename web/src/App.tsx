@@ -37,6 +37,7 @@ export interface Task {
   poll: Poll | null;
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null } | null;
   waiting: boolean;
+  slot: string | null;
   pickup: string | null;
   conflict_resolution: "resolving" | "manual" | null;
 }
@@ -570,7 +571,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -728,7 +729,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
-          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
+          {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -810,7 +811,7 @@ function useProjectAgent(projectId?: string | null) {
   }] as const;
 }
 
-function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: string) => void }) {
+function ActivityOverview({ tasks, max, openTask }: { tasks: Task[]; max: number | null; openTask: (id: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -822,7 +823,7 @@ function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: s
   const [running, waiting, completed] = groups;
   return <>
     <button className="activity-counts" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
-      {running.length} running · {waiting.length} awaiting input · {completed.length} completed (24h)
+      {running.length}{max !== null && ` of ${max}`} running · {waiting.length} awaiting input · {completed.length} completed (24h)
     </button>
     <dialog className="activity" ref={dialog} aria-labelledby="activity-title" onKeyDown={e => e.stopPropagation()}>
       <button style={{ float: "right" }} aria-label="Close activity" onClick={() => dialog.current?.close()}><X /></button>
@@ -843,10 +844,30 @@ function ActivityOverview({ tasks, openTask }: { tasks: Task[]; openTask: (id: s
   </>;
 }
 
-function TaskComposer({ active, projects, models, toggleAutoMerge, toggleAutoResolve, setCodexModel }: {
+export interface Limits { max_sessions: number; max_per_goal: number }
+
+function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
+  const [draft, setDraft] = useState(String(value));
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = async () => {
+    const n = Number(draft);
+    if (n === value) return setError(null);
+    try { await onSave(n); setError(null); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  return <label className="limit" title={title}>
+    {label} <input className="input" type="number" min={1} max={20} step={1} value={draft} aria-invalid={error ? true : undefined}
+      onChange={e => setDraft(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void commit(); } }} />
+    {error && <small role="alert">{error}</small>}
+  </label>;
+}
+
+function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, setCodexModel }: {
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
+  limits: Limits | null;
+  saveLimits: (patch: Partial<Limits>) => Promise<void>;
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
@@ -919,6 +940,11 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, toggleAutoRes
           {!active && projects.length > 1 && project &&
             <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>
+        {limits && <div className="composer-options limits">
+          <small>All projects · 1..20 · Lowering a cap never stops running agents</small>
+          <LimitInput label="Max parallel agents" title="How many agent sessions may run at once across all projects" value={limits.max_sessions} onSave={n => saveLimits({ max_sessions: n })} />
+          <LimitInput label="Max parallel agents per parent task" title="How many sessions may run at once under one root task" value={limits.max_per_goal} onSave={n => saveLimits({ max_per_goal: n })} />
+        </div>}
         {error && <div role="alert">{error}</div>}
         <div className="composer-options">
           <small>⌘/Ctrl + Enter · {ready ? "Agent picks it up" : "No agent starts"}</small>
@@ -1036,6 +1062,14 @@ export function App() {
   };
 
   const loadProjects = () => fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
+  const [limits, setLimits] = useState<Limits | null>(null);
+  const loadLimits = () => fetch("/api/settings").then((r) => r.json()).then(setLimits).catch(() => {});
+  const saveLimits = async (patch: Partial<Limits>) => {
+    const r = await fetch("/api/settings", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+    const body = (await r.json()) as Limits & { error?: string };
+    if (!r.ok) throw new Error(body.error || "Try again.");
+    setLimits(body);
+  };
 
   useEffect(() => {
     loadProjects();
@@ -1044,6 +1078,7 @@ export function App() {
       setAll(JSON.parse(e.data));
       setConnected(true);
       loadProjects();
+      loadLimits();
     };
     es.onerror = () => setConnected(false);
     return () => es.close();
@@ -1108,7 +1143,7 @@ export function App() {
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
-          <ActivityOverview tasks={all} openTask={(id) => { resetFilters(); openTask(id); }} />
+          <ActivityOverview tasks={all} max={limits?.max_sessions ?? null} openTask={(id) => { resetFilters(); openTask(id); }} />
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
           <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
@@ -1127,7 +1162,7 @@ export function App() {
       : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
-            models={models} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
+            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
           <input id="board-search" className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} />
           <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>

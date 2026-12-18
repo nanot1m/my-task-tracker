@@ -39,7 +39,7 @@ export function needsAttention(t: Task) {
 
 export function waitingReason(t: Task) {
   if (t.status === "done" || t.status === "cancelled") return null;
-  if (t.waiting) return "waiting for slot";
+  if (t.waiting) return t.slot ?? "waiting for slot";
   const hint = pickupHint(t);
   return hint?.tone === "waiting" ? hint.text : null;
 }

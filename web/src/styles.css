@@ -564,6 +564,11 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .composer form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
 .composer textarea.input { min-height: 100px; padding: 10px; resize: vertical; }
 .composer-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.composer-options.limits { gap: var(--sp-2) 14px; }
+.composer-options.limits > small { flex-basis: 100%; }
+.limit { font-size: var(--fs-base); color: var(--muted); display: inline-flex; align-items: center; gap: var(--sp-1); white-space: nowrap; }
+.limit input { width: 4.5em; }
+.limit [role="alert"] { color: var(--danger); }
 .composer small { color: var(--muted); margin-right: auto; }
 .composer [role="alert"] { color: var(--danger); }
 
