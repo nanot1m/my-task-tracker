@@ -1,49 +1,69 @@
-name: Release desktop app
+name: Release
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            electron/package-lock.json
-
-      - name: Check tag matches electron/package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+      - name: Tag must match package.json versions
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(node -p "require('./electron/package.json').version")"
-          if [ "$tag" != "$version" ]; then
-            echo "::error::tag v$tag does not match electron/package.json version $version"
+          root=$(node -p "require('./package.json').version")
+          desktop=$(node -p "require('./electron/package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$root" ] || [ "$GITHUB_REF_NAME" != "v$desktop" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json ($root) / electron/package.json ($desktop)"
             exit 1
           fi
 
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+          - os: ubuntu-latest
+            target: --linux
+          - os: windows-latest
+            target: --win
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@v4
+        id: modules
+        with:
+          path: |
+            node_modules
+            electron/node_modules
+          key: modules-${{ runner.os }}-${{ hashFiles('package-lock.json', 'electron/package-lock.json') }}
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: electron-${{ runner.os }}-${{ hashFiles('electron/package-lock.json') }}
       - run: npm ci
+        if: steps.modules.outputs.cache-hit != 'true'
       - run: npm ci --prefix electron
+        if: steps.modules.outputs.cache-hit != 'true'
       - run: npm run build
       - run: npm run build:web
-
-      - name: Package and publish
+      - run: npm run build --prefix electron
+      - name: Package
         shell: bash
+        working-directory: electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -53,7 +73,6 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-          PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
         run: |
           # electron-builder treats a present-but-empty variable as set, so drop the ones GitHub left blank.
           for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
@@ -71,16 +90,30 @@ jobs:
           if [ "$RUNNER_OS" = Windows ] && [ -z "${WIN_CSC_LINK:-}" ]; then
             echo "::warning::WIN_CSC_LINK is not set; the Windows installer is unsigned."
           fi
-          npm --prefix electron run dist -- --publish "$PUBLISH"
-
+          npx electron-builder ${{ matrix.target }} --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-${{ matrix.os }}
+          name: ${{ runner.os }}
           if-no-files-found: error
           path: |
             electron/release/*.dmg
             electron/release/*.zip
-            electron/release/*.exe
             electron/release/*.AppImage
+            electron/release/*.deb
+            electron/release/*.exe
             electron/release/*.blockmap
-            electron/release/*.yml
+            electron/release/latest*.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "$GITHUB_REF_NAME" artifacts/*

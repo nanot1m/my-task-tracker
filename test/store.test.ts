@@ -184,6 +184,58 @@ describe("Store", () => {
   });
 });
 
+describe("parent moves", () => {
+  it("moves unfinished unassigned children along between Backlog and Todo and leaves the rest alone", () => {
+    const s = new Store(":memory:");
+    const goal = s.create(human, { title: "goal" });
+    const child = (title: string, over: object = {}) => s.create(human, { title, parent_id: goal.id, ...over });
+    const open = child("open");
+    const held = child("held", { assignee: "human:tim" });
+    const taken = child("taken", { assignee: agent });
+    const running = child("running");
+    s.claim(agent, running.id);
+    const review = child("review");
+    s.addArtifact(agent, review.id, "https://github.com/o/r/pull/1");
+    const done = child("done");
+    s.setStatus(human, done.id, "done");
+    const cancelled = child("cancelled");
+    s.setStatus(human, cancelled.id, "cancelled");
+    const already = child("already", { status: "todo" });
+
+    const ready = s.setStatus(human, goal.id, "todo");
+    expect(ready.status).toBe("todo");
+    expect(ready.moved).toEqual([open.id, taken.id]);
+    const statuses = () => Object.fromEntries(s.list({ parent_id: goal.id }).map((c) => [c.title, c.status]));
+    expect(statuses()).toEqual({ open: "todo", held: "backlog", taken: "todo", running: "in_progress", review: "in_review", done: "done", cancelled: "cancelled", already: "todo" });
+    expect(s.events(open.id).filter((e) => e.kind === "status").map((e) => e.body)).toEqual([`todo: with parent #${goal.id}`]);
+    expect(s.get(open.id).last_update).toBe(`with parent #${goal.id}`);
+
+    const back = s.move(human, goal.id, { status: "backlog" });
+    expect(back.moved?.sort()).toEqual([open.id, taken.id, already.id].sort());
+    expect(statuses()).toMatchObject({ open: "backlog", taken: "backlog", already: "backlog", held: "backlog" });
+    expect(s.events(open.id).filter((e) => e.kind === "status")).toHaveLength(2);
+
+    expect(s.setStatus(human, goal.id, "todo", undefined, undefined, false).moved).toBeUndefined();
+    expect(statuses()).toMatchObject({ open: "backlog", already: "backlog" });
+    expect(s.move(human, goal.id, { before: null }).moved).toBeUndefined();
+  });
+
+  it("cascades through nested parents and only along Backlog and Todo", () => {
+    const s = new Store(":memory:");
+    const goal = s.create(human, { title: "goal" });
+    const mid = s.create(human, { title: "mid", parent_id: goal.id });
+    const leaf = s.create(human, { title: "leaf", parent_id: mid.id });
+    const parkedMid = s.create(human, { title: "parked mid", parent_id: goal.id, status: "todo" });
+    const parkedLeaf = s.create(human, { title: "parked leaf", parent_id: parkedMid.id });
+    expect(s.setStatus(human, goal.id, "todo").moved).toEqual([mid.id, leaf.id]);
+    expect([mid, leaf, parkedMid, parkedLeaf].map((t) => s.get(t.id).status)).toEqual(["todo", "todo", "todo", "backlog"]);
+    expect(s.setStatus(human, goal.id, "cancelled").moved).toBeUndefined();
+    expect(s.get(mid.id).status).toBe("todo");
+    expect(s.setStatus(human, mid.id, "backlog").moved).toEqual([leaf.id]);
+    expect(s.setStatus(human, leaf.id, "done").moved).toBeUndefined();
+  });
+});
+
 describe("board", () => {
   it("answer unblocks and returns to the assignee", () => {
     const s = new Store(":memory:");

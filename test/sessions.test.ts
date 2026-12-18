@@ -328,7 +328,7 @@ describe("SessionManager", () => {
     else store.setStatus("human:a", goal.id, "todo");
     mgr.schedule();
     expect(store.activeSessions().map(s => s.task_id)).toEqual([first.id, second.id]);
-    expect(mgr.waiting()).toEqual([third.id]);
+    expect(mgr.waiting()).toEqual(mode === "run" ? [third.id] : [third.id, parked.id]);
     expect(store.get(goal.id).status).toBe(mode === "run" ? "backlog" : "todo");
     expect(store.get(goal.id).last_update).toBe(`Verification waiting on ${blocked.id} blocked`);
     expect(store.sessionsForTask(goal.id)).toEqual([]);
@@ -337,13 +337,13 @@ describe("SessionManager", () => {
     expect(() => store.claim("human:a", goal.id)).toThrow(/unfinished subtasks/);
     expect(store.get(dependent.id).status).toBe("todo");
     expect(store.get(unrelated.id).status).toBe("backlog");
-    expect(store.get(parked.id).status).toBe("backlog");
+    expect(store.get(parked.id).status).toBe(mode === "run" ? "backlog" : "in_progress");
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
     store.setStatus("human:a", first.id, "done");
     const next = mgr.schedule();
-    expect(next.map(s => s.task_id)).toEqual([third.id, dependent.id]);
-    expect(store.get(parked.id).status).toBe("backlog");
+    expect(next.map(s => s.task_id)).toEqual(mode === "run" ? [third.id, dependent.id] : [third.id, parked.id]);
+    expect(store.get(parked.id).status).toBe(mode === "run" ? "backlog" : "in_progress");
     expect(next.every(s => s.agent === (mode === "run" ? "codex" : "claude"))).toBe(true);
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
@@ -500,6 +500,24 @@ describe("SessionManager", () => {
     expect(mgr.pickupReason(store.get(goal.id))).toBe("waiting on 2 of 2 subtasks");
     expect(store.get(later.id).status).toBe("backlog");
     expect(mgr.schedule()).toEqual([]);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("readying a Backlog goal readies its children in dependency order and keeps the goal waiting on them", async () => {
+    const { store, mgr } = setup("sleep 5");
+    const goal = store.create("human:a", { title: "goal" });
+    const first = store.create("human:a", { title: "first", parent_id: goal.id });
+    const second = store.create("human:a", { title: "second", parent_id: goal.id, depends_on: [first.id] });
+    expect(store.setStatus("human:a", goal.id, "todo").moved).toEqual([first.id, second.id]);
+    expect(mgr.pickupReason(store.get(goal.id))).toBe("waiting on 2 of 2 subtasks");
+    expect(mgr.pickupReason(store.get(second.id))).toBe(`waiting on #${first.id}`);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([first.id]);
+    expect(store.get(goal.id).status).toBe("todo");
+    expect(store.get(second.id).status).toBe("todo");
+    expect(store.setStatus("human:a", goal.id, "backlog").moved).toEqual([second.id]);
+    expect(mgr.waiting()).toEqual([]);
+    expect(store.get(first.id).status).toBe("in_progress");
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
   });

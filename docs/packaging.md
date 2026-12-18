@@ -34,9 +34,7 @@ The database is `~/.my-task-tracker/tasks.db` unless `TT_DB` is set; the Electro
 
 ## Releases, signing and auto-update
 
-`.github/workflows/release.yml` runs on every `v*` tag (and manually via workflow_dispatch) and builds on macOS, Windows and Linux with electron-builder, publishing to a **draft** GitHub Release on the tag. The tag must equal `electron/package.json`'s version (`v0.1.1` ↔ `0.1.1`); the workflow fails early otherwise.
-
-To ship: bump `electron/package.json` version, merge, `git tag v0.1.1 && git push --tags`, then publish the draft release once all three jobs attach their files. electron-updater only sees published releases.
+`.github/workflows/release.yml` runs on every `v*` tag: it checks the tag equals both `package.json` versions, builds on macOS, Windows and Linux with electron-builder, then a final job creates the GitHub Release with the installers and the electron-updater feeds (`latest*.yml`). Ship with `npm run release:patch` (or `minor` / `major`) from a clean `master`, see the root README.
 
 ### Secrets (added by a human in repo Settings → Secrets → Actions; never committed)
 
