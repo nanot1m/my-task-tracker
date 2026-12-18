@@ -35,7 +35,7 @@ export interface Task {
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
   question: string | null;
   poll: Poll | null;
-  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null } | null;
+  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null; resolving: 0 | 1 } | null;
   waiting: boolean;
   slot: string | null;
   pickup: string | null;
@@ -821,7 +821,7 @@ function useProjectAgent(projectId?: string | null) {
   }] as const;
 }
 
-function ActivityOverview({ tasks, max, openTask }: { tasks: Task[]; max: number | null; openTask: (id: string) => void }) {
+function ActivityOverview({ tasks, limits, openTask }: { tasks: Task[]; limits: Limits | null; openTask: (id: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -831,9 +831,11 @@ function ActivityOverview({ tasks, max, openTask }: { tasks: Task[]; max: number
   const groups = (["Running", "Awaiting input", "Completed", "Failed"] as const).map(label =>
     tasks.filter(t => activity(t, now) === label));
   const [running, waiting, completed] = groups;
+  const resolving = running.filter(t => t.session?.resolving).length;
+  const working = running.length - resolving;
   return <>
     <button className="activity-counts" aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>
-      {running.length}{max !== null && ` of ${max}`} running · {waiting.length} awaiting input · {completed.length} completed (24h)
+      {working}{limits && ` of ${limits.max_sessions}`} running · {resolving}{limits && ` of ${limits.max_resolvers}`} resolving · {waiting.length} awaiting input · {completed.length} completed (24h)
     </button>
     <dialog className="activity" ref={dialog} aria-labelledby="activity-title" onKeyDown={e => e.stopPropagation()}>
       <button style={{ float: "right" }} aria-label="Close activity" onClick={() => dialog.current?.close()}><X /></button>
@@ -854,7 +856,7 @@ function ActivityOverview({ tasks, max, openTask }: { tasks: Task[]; max: number
   </>;
 }
 
-export interface Limits { max_sessions: number; max_per_goal: number }
+export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
 
 function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
   const [draft, setDraft] = useState(String(value));
@@ -954,6 +956,7 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
           <small>All projects · 1..20 · Lowering a cap never stops running agents</small>
           <LimitInput label="Max parallel agents" title="How many agent sessions may run at once across all projects" value={limits.max_sessions} onSave={n => saveLimits({ max_sessions: n })} />
           <LimitInput label="Max parallel agents per parent task" title="How many sessions may run at once under one root task" value={limits.max_per_goal} onSave={n => saveLimits({ max_per_goal: n })} />
+          <LimitInput label="Max parallel conflict resolvers" title="Reserved pool for conflict-resolution sessions; they neither count against nor use the caps above" value={limits.max_resolvers} onSave={n => saveLimits({ max_resolvers: n })} />
         </div>}
         {error && <div role="alert">{error}</div>}
         <div className="composer-options">
@@ -1153,7 +1156,7 @@ export function App() {
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
-          <ActivityOverview tasks={all} max={limits?.max_sessions ?? null} openTask={(id) => { resetFilters(); openTask(id); }} />
+          <ActivityOverview tasks={all} limits={limits} openTask={(id) => { resetFilters(); openTask(id); }} />
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
           <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>

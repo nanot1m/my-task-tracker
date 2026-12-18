@@ -106,6 +106,7 @@ export interface Session {
   exit_reason: ExitReason | null;
   started_at: string;
   ended_at: string | null;
+  resolving: 0 | 1;
 }
 
 export interface AgentGraph {
@@ -140,6 +141,7 @@ export interface PrStatus {
   review: ReviewState;
   mergeability: Mergeability;
   base_oid?: string | null;
+  created_at?: string | null;
   error: string | null;
 }
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
@@ -156,8 +158,8 @@ export interface BoardTask extends Task {
 
 export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;
 
-export interface Limits { max_sessions: number; max_per_goal: number }
-export const LIMIT_KEYS: (keyof Limits)[] = ["max_sessions", "max_per_goal"];
+export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
+export const LIMIT_KEYS: (keyof Limits)[] = ["max_sessions", "max_per_goal", "max_resolvers"];
 export const LIMIT_RANGE = { min: 1, max: 20 };
 
 export class StoreError extends Error {}
@@ -229,7 +231,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   exit_code INTEGER,
   exit_reason TEXT,
   started_at TEXT NOT NULL,
-  ended_at TEXT
+  ended_at TEXT,
+  resolving INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
 CREATE TABLE IF NOT EXISTS polls (
@@ -340,6 +343,7 @@ export class Store {
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     if (!columns("sessions").includes("exit_reason")) this.db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
+    if (!columns("sessions").includes("resolving")) this.db.exec("ALTER TABLE sessions ADD COLUMN resolving INTEGER NOT NULL DEFAULT 0");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
     if (!columns("tasks").includes("position")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");
@@ -416,7 +420,7 @@ export class Store {
   limits(defaults: Limits): Limits {
     const rows = this.db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
     const stored = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
-    return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal };
+    return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal, max_resolvers: stored.max_resolvers ?? defaults.max_resolvers };
   }
 
   setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits {
@@ -784,6 +788,12 @@ export class Store {
     return this.get(id);
   }
 
+  // When the PR was first attached; the fallback for PR age before GitHub reports created_at.
+  artifactAddedAt(id: string, url: string): string {
+    const rows = this.db.prepare("SELECT body, created_at FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string; created_at: string }[];
+    return rows.find((r) => normalizeUrl(parseArtifact(r.body).url) === normalizeUrl(url))?.created_at ?? now();
+  }
+
   artifacts(id: string): Artifact[] {
     const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string }[];
     return dedupeArtifacts(rows.map((r) => parseArtifact(r.body)));
@@ -972,15 +982,15 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string } = {}): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string; resolving?: boolean } = {}): Session {
     this.get(taskId);
     const parentId = opts.parentId ?? null;
     const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
     if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at, resolving) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now(), opts.resolving ? 1 : 0);
     return this.getSession(id);
   }
 

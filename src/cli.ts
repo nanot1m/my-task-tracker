@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { resolve } from "node:path";
-import { Store, StoreError, STATUSES, LIMIT_RANGE, type Status, type Task } from "./store.js";
+import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 
 const program = new Command()
@@ -43,17 +43,18 @@ project.command("list").description("list projects")
   .action(() =>
     withStore((s, _actor, opts) => { const ps = s.projects(); out(opts, ps, () => ps.map((p) => `${p.id}  ${p.name.padEnd(20)} ${p.path}`).join("\n") || "no projects"); })());
 
-const DEFAULT_LIMITS = { max_sessions: Number(process.env.TT_MAX_SESSIONS ?? 3), max_per_goal: Number(process.env.TT_MAX_PER_GOAL ?? 2) };
-const fmtLimits = (l: { max_sessions: number; max_per_goal: number }) => `max parallel agents: ${l.max_sessions}\nmax parallel agents per parent task: ${l.max_per_goal}`;
+const DEFAULT_LIMITS = { max_sessions: Number(process.env.TT_MAX_SESSIONS ?? 3), max_per_goal: Number(process.env.TT_MAX_PER_GOAL ?? 2), max_resolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1) };
+const fmtLimits = (l: Limits) => `max parallel agents: ${l.max_sessions}\nmax parallel agents per parent task: ${l.max_per_goal}\nmax parallel conflict resolvers: ${l.max_resolvers}`;
 const settings = program.command("settings").description("show scheduler settings");
 settings.action(() => withStore((s, _actor, opts) => { const l = s.limits(DEFAULT_LIMITS); out(opts, l, () => fmtLimits(l)); })());
 settings.command("set").description(`change scheduler settings (${LIMIT_RANGE.min}..${LIMIT_RANGE.max}); the running server applies them without a restart`)
   .option("--max-sessions <n>", "max parallel agents")
   .option("--max-per-goal <n>", "max parallel agents per parent task")
-  .action((o: { maxSessions?: string; maxPerGoal?: string }) =>
+  .option("--max-resolvers <n>", "max parallel conflict resolvers (their own pool, not counted against the caps above)")
+  .action((o: { maxSessions?: string; maxPerGoal?: string; maxResolvers?: string }) =>
     withStore((s, _actor, opts) => {
-      if (o.maxSessions === undefined && o.maxPerGoal === undefined) throw new StoreError("pass --max-sessions and/or --max-per-goal");
-      const l = s.setLimits({ max_sessions: o.maxSessions, max_per_goal: o.maxPerGoal }, DEFAULT_LIMITS);
+      if (o.maxSessions === undefined && o.maxPerGoal === undefined && o.maxResolvers === undefined) throw new StoreError("pass --max-sessions, --max-per-goal and/or --max-resolvers");
+      const l = s.setLimits({ max_sessions: o.maxSessions, max_per_goal: o.maxPerGoal, max_resolvers: o.maxResolvers }, DEFAULT_LIMITS);
       out(opts, l, () => fmtLimits(l));
     })());
 
