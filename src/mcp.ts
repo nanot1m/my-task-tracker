@@ -33,7 +33,7 @@ server.registerTool("list_projects", {
 
 server.registerTool("list_tasks", {
   annotations: { readOnlyHint: true, openWorldHint: false },
-  description: "List tasks. Filter by status, assignee, or project (name or id). Use mine=true for tasks assigned to you.",
+  description: "List tasks in board order (top of each column first; the order is the priority). Filter by status, assignee, or project (name or id). Use mine=true for tasks assigned to you.",
   inputSchema: { status: z.enum(STATUSES).optional(), assignee: z.string().optional(), mine: z.boolean().optional(), project: z.string().optional() },
 }, ({ status, assignee, mine, project }) => run(() => store.list({ status, assignee: mine ? actor : assignee, project_id: project ? store.resolveProject(project).id : undefined })));
 
@@ -81,6 +81,11 @@ if (manage) server.registerTool("set_status", {
   description: "Change task status. Use done when finished, cancelled when it should not happen.",
   inputSchema: { id: z.string(), status: z.enum(STATUSES), message: z.string().optional() },
 }, ({ id, status, message }) => run(() => store.setStatus(actor, id, status, message)));
+
+if (plan) server.registerTool("move_task", {
+  description: "Reorder a task within its column or drop it into another status. The column order is the pickup priority: top first. before is the id of the task to place above; omit it for the bottom of the column.",
+  inputSchema: { id: z.string(), status: z.enum(STATUSES).optional(), before: z.string().optional() },
+}, ({ id, status, before }) => run(() => store.move(actor, id, { status, before: before ?? null })));
 
 if (manage) server.registerTool("add_artifact", {
   description: "Attach a link to something you produced: a PR, branch, file, or doc. A GitHub pull request URL moves the task to review.",

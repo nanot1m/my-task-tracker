@@ -61,7 +61,7 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
       drop.dataTransfer = dataTransfer;
       backlog.dispatchEvent(drop);
     });
-    expect(posts).toEqual([{ url: "/api/tasks/queued/status", body: { status: "backlog" } }]);
+    expect(posts).toEqual([{ url: "/api/tasks/queued/move", body: { status: "backlog", before: null } }]);
     posts.length = 0;
 
     const backlogCard = backlog.querySelector<HTMLElement>(".card")!;
