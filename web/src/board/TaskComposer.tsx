@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { AGENT_NAMES, type Agent } from "../AgentModelPicker";
 import { createTask } from "../api/tasks";
 import { ModelPicker, useModels } from "../ModelPicker";
+import { usePersistedState } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Limits } from "../types";
 import { useProjectAgent } from "./hooks/useLaunch";
@@ -44,6 +45,7 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
   const project = active ?? (projects.length === 1 ? projects[0] : projects.find(p => p.id === destination));
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useRef<HTMLInputElement>(null);
+  const [draft, setDraft, clearDraft] = usePersistedState(`tt.draft.new:${project?.id ?? ""}`, { title: "", description: "" });
   const [agent, pickAgent] = useProjectAgent(project?.id);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,7 +61,7 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
     <button className="primary" onClick={open}><Plus /> New task</button>
     <dialog className="composer" ref={dialog} aria-labelledby="composer-heading"
       onCancel={e => { if (saving) e.preventDefault(); }}
-      onClose={() => { if (title.current) title.current.value = ""; const description = dialog.current?.querySelector("textarea"); if (description) description.value = ""; setError(null); }}>
+      onClose={() => setError(null)}>
       <form onKeyDown={e => {
         if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
           e.preventDefault();
@@ -68,16 +70,14 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
       }} onSubmit={async e => {
         e.preventDefault();
         if (saving) return;
-        const data = new FormData(e.currentTarget);
-        const name = String(data.get("title")).trim();
+        const name = draft.title.trim();
         if (!name) return setError("Enter a title.");
         setSaving(true);
-        const err = await createTask({
-          project: project?.id, title: name, description: String(data.get("description")).trim(), status: ready ? "todo" : "backlog",
-        });
+        const err = await createTask({ project: project?.id, title: name, description: draft.description.trim(), status: ready ? "todo" : "backlog" });
         setSaving(false);
-        if (err) setError(err);
-        else dialog.current?.close();
+        if (err) return setError(err);
+        clearDraft();
+        dialog.current?.close();
       }}>
         <strong id="composer-heading">New task{active && ` in ${active.name}`}</strong>
         {!active && projects.length > 0 && <select className="input" aria-label="Project" required disabled={saving}
@@ -85,8 +85,10 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
           <option value="" disabled>Select a project</option>
           {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>}
-        <input className="input" ref={title} name="title" placeholder="Task title" aria-label="Task title" required disabled={saving} />
-        <textarea className="input" name="description" placeholder="Description (optional)" aria-label="Description" disabled={saving} />
+        <input className="input" ref={title} name="title" placeholder="Task title" aria-label="Task title" required disabled={saving}
+          value={draft.title} onChange={e => setDraft(d => ({ ...d, title: e.target.value }))} />
+        <textarea className="input" name="description" placeholder="Description (optional)" aria-label="Description" disabled={saving}
+          value={draft.description} onChange={e => setDraft(d => ({ ...d, description: e.target.value }))} />
         <label className="ready-toggle" title="Todo cards without a person assigned start an agent automatically when a slot is free">
           <input type="checkbox" checked={ready} disabled={saving} onChange={e => setReady(e.target.checked)} /> Ready for pickup
           <small>{ready ? "Goes to Todo; an agent starts when a slot is free" : "Goes to Backlog; nothing starts until you move it to Todo"}</small>

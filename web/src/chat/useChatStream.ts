@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import type { Agent } from "../AgentModelPicker";
+import { openStream } from "../api/stream";
 import { useQueue } from "./useQueue";
 
 export type Planner = { agent: Agent; model: string; access?: string };
@@ -69,9 +70,8 @@ export function useChatStream(base: string | null) {
       if (q.length) setBusy(true);
       setSnapshot((n) => n + 1);
     });
-    const es = new EventSource(`${base}/stream`);
-    es.onmessage = (m) => {
-      const e = JSON.parse(m.data) as ChatEvent;
+    const close = openStream(`${base}/stream`, { message: (data) => {
+      const e = JSON.parse(data) as ChatEvent;
       if (e.type === "planner") return setPlanner(e.planner);
       if (e.type !== "done" && e.type !== "unqueued") setArrival((n) => n + 1);
       if (e.type === "done") setBusy(false);
@@ -80,8 +80,8 @@ export function useChatStream(base: string | null) {
         if (e.type === "user") { setBusy(true); apply(e); }
         setEvents((prev) => [...prev, e]);
       }
-    };
-    return () => { closed = true; es.close(); };
+    } });
+    return () => { closed = true; close(); };
   }, [base]);
 
   const send = async (text: string, files: Attachment[]) => {

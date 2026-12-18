@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Wrench } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePersistedState } from "./persist";
 import "./ToolActivity.css";
 
 export interface ToolCall { name: string; detail?: string }
@@ -31,18 +32,24 @@ export const splitToolText = (text: string): ToolCall => {
   return { name, detail: rest.join(" ") || undefined };
 };
 
-export function ToolActivity({ calls, live, className = "" }: { calls: ToolCall[]; live: boolean; className?: string }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => { if (!live) setOpen(false); }, [live]);
+export function ToolActivity({ id, calls, live, className = "" }: { id?: string; calls: ToolCall[]; live: boolean; className?: string }) {
+  const [open, setOpen] = usePersistedState(`tt.tool.${id ?? ""}`, false, "session");
+  const [local, setLocal] = useState(false);
+  const [isOpen, toggle] = id ? [open, setOpen] : [local, setLocal];
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (wasLive.current && !live) toggle(false);
+    wasLive.current = live;
+  }, [live]);
   const summary = live ? ["Working…", ...describeTools(calls)].join(" · ") : `Used ${calls.length} ${calls.length === 1 ? "tool" : "tools"}`;
   return (
     <div className={`tool-activity ${live ? "live" : ""} ${className}`}>
-      <button type="button" className="tool-summary" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {open ? <ChevronDown /> : <ChevronRight />}
+      <button type="button" className="tool-summary" aria-expanded={isOpen} onClick={() => toggle((o) => !o)}>
+        {isOpen ? <ChevronDown /> : <ChevronRight />}
         {live ? <i className="spin" aria-hidden /> : <Wrench />}
         <span className="tool-summary-text">{summary}</span>
       </button>
-      {open && (
+      {isOpen && (
         <ul className="tool-calls">
           {calls.map((c, i) => {
             const running = live && i === calls.length - 1;

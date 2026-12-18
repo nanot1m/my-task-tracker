@@ -1,6 +1,7 @@
-import { type RefObject, useCallback, useRef, useState } from "react";
+import { type RefObject, useCallback, useState } from "react";
 import { Check, Columns3 } from "lucide-react";
 import { removeTask, task } from "../api/tasks";
+import { readPersisted, writePersisted } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Status, Task } from "../types";
 import { EmptyState, SkeletonCard } from "../ui";
@@ -11,6 +12,8 @@ import { prNumber, unmergedPr } from "./pr";
 import { bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates } from "./selection";
 import { BulkBar } from "./Toolbar";
 import "../board.css";
+
+interface BoardScroll { left: number; columns: Record<string, number> }
 
 export function BoardSkeleton() {
   return (
@@ -33,20 +36,23 @@ export function Board({ all, parents, tasks, projects, byId, active, filter, sel
   const { picked, marquee, pick, extend, startMarquee, clear } = selection;
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
-  const scrollPositions = useRef(new Map<string, number>());
   const mountBoard = useCallback((node: HTMLDivElement | null) => {
     boardEl.current = node;
     if (!node) return;
-    const positions = scrollPositions.current;
-    node.scrollLeft = positions.get(filter) ?? 0;
-    for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) {
-      list.scrollTop = positions.get(filter + ":" + list.dataset.column) ?? 0;
-    }
+    const key = `tt.board-scroll.${filter}`;
+    const saved = readPersisted<BoardScroll>(key, { left: 0, columns: {} }, "session");
+    node.scrollLeft = saved.left;
+    for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) list.scrollTop = saved.columns[list.dataset.column!] ?? 0;
+    const save = () => {
+      const columns: Record<string, number> = {};
+      for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) columns[list.dataset.column!] = list.scrollTop;
+      writePersisted(key, { left: node.scrollLeft, columns } satisfies BoardScroll, "session");
+    };
+    // Scroll events do not bubble; the capturing listener sees the board and every column list.
+    node.addEventListener("scroll", save, true);
     return () => {
-      positions.set(filter, node.scrollLeft);
-      for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) {
-        positions.set(filter + ":" + list.dataset.column, list.scrollTop);
-      }
+      save();
+      node.removeEventListener("scroll", save, true);
       boardEl.current = null;
     };
   }, [filter]);

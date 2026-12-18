@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchProjects, updateProject } from "../../api/projects";
-import { openTaskStream } from "../../api/sessions";
+import { openStream } from "../../api/stream";
 import { fetchLimits, updateLimits } from "../../api/settings";
 import type { Project } from "../../Sidebar";
 import type { Limits, Task } from "../../types";
@@ -69,15 +69,15 @@ export function useBoardData() {
 
   useEffect(() => {
     loadProjects();
-    const es = openTaskStream();
-    es.onmessage = (e) => {
-      setAll(JSON.parse(e.data));
-      setConnected(true);
-      loadProjects();
-      loadLimits();
-    };
-    es.onerror = () => setConnected(false);
-    return () => es.close();
+    return openStream("/api/stream", {
+      message: (data) => {
+        setAll(JSON.parse(data));
+        setConnected(true);
+        loadProjects();
+        loadLimits();
+      },
+      error: () => setConnected(false),
+    });
   }, []);
 
   return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, saveLimits };

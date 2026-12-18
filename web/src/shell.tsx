@@ -49,7 +49,9 @@ export function TopBar({ page, projects, projectsLoaded, active, onSelect, conne
       </nav>
       <div className="topbar-right">
         {right}
-        <span className={`connection ${connected ? "on" : "off"}`} role="status" aria-label={connected ? "Live" : "Disconnected"} title={connected ? "live" : "disconnected"}>{connected ? <Wifi /> : <WifiOff />}</span>
+        <span className={`connection ${connected ? "on" : "off"}`} role="status" aria-label={connected ? "Live" : "Reconnecting"} title={connected ? "live" : "connection lost, reconnecting"}>
+          {connected ? <Wifi /> : <><WifiOff /><span className="reconnecting">Reconnecting…</span></>}
+        </span>
         <ThemeToggle />
       </div>
     </header>

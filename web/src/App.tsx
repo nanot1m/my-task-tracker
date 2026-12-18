@@ -25,7 +25,7 @@ import { Sidebar, type Project } from "./Sidebar";
 import { Toasts, setToastHandler, type Toast } from "./toast";
 import { ToolsBanner } from "./ToolsBanner";
 import type { DetailFocus } from "./types";
-import { ErrorBanner, SkeletonLines } from "./ui";
+import { SkeletonLines } from "./ui";
 import "./CanvasPage.css";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 
@@ -33,9 +33,9 @@ export function App() {
   const models = useModels();
   const data = useBoardData();
   const { all, projects, projectsLoaded, connected, limits } = data;
-  const view = useBoardView();
-  const { query, statusFilter, assignment, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
+  const view = useBoardView(filter);
+  const { query, statusFilter, assignment, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
 
   useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -197,7 +197,6 @@ export function App() {
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
         </>}
       />
-      {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       <ToolsBanner />
       <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px`, "--split-w": `${layout.widths.split}px` } as React.CSSProperties}>
       {layout.sidebarOpen && (

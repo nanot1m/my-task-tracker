@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowUpRight, GitPullRequest, Hourglass, X } from "lucide-react";
@@ -8,6 +8,7 @@ import { fetchTaskChanges } from "../api/git";
 import { fetchActivity, removeQueued, task, type Activity } from "../api/tasks";
 import { ChildProgress, childReason, waitingOn } from "../ChildProgress";
 import { actorName, ago } from "../format";
+import { usePersistedState } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Changes, DetailFocus, Run, Task } from "../types";
 import { SkeletonLines } from "../ui";
@@ -103,7 +104,8 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
   const live = s !== null && s.status !== "exited";
   const children = [...parents.values()].filter((c) => c.parent_id === t.id);
   const col = COLUMNS.find((c) => c.status === t.status);
-  const [tab, select] = useState<string>(focus?.tab ?? "Activity");
+  const [tab, select] = usePersistedState<string>(`tt.detail-tab.${t.id}`, "Activity", "session");
+  useLayoutEffect(() => { if (focus?.tab) select(focus.tab); }, []);
   const [activity, setActivity] = useState<Activity>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
