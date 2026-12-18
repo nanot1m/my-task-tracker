@@ -4,7 +4,7 @@ Each agent session runs in its own git worktree under `~/.my-task-tracker/worktr
 
 ## Dependencies
 
-- Every worktree owns its `node_modules`. On macOS, when the worktree has none and its manifests and lockfile match the main checkout, the main `node_modules` is cloned with APFS copy-on-write (`src/sessions/clone.ts`); otherwise the agent installs from the lockfile (`npm ci`, or the dev watcher's `npm install --prefer-offline`). Either way, installing, patching or uninstalling a package in one worktree does not change the main checkout or any sibling.
+- Every worktree owns its `node_modules`. On macOS, when the worktree has none and its manifests and lockfile match the main checkout, the main `node_modules` is cloned with APFS copy-on-write (`src/sessions/clone.ts`); otherwise the server installs inside the worktree before the agent starts (`src/sessions/install.ts`): `npm ci`, `pnpm install --frozen-lockfile` or `yarn install --immutable` (`--frozen-lockfile` for Yarn 1), chosen from `packageManager` and the lockfile (`src/sessions/deps.ts`), through `corepack` when a pnpm or Yarn version is pinned. A successful clone or install records `node_modules/.tt-deps.json` with hashes of the manifests, workspace manifests, lockfile and rc files plus the Node version and platform; a later launch reinstalls when any of them changed. Installs run asynchronously, one at a time per worktree, with a 15 minute timeout. The outcome is posted on the task card; after a failure the agent still starts and the card names the command to rerun. Stop during an install aborts it. Either way, installing, patching or uninstalling a package in one worktree does not change the main checkout or any sibling.
 - Cloning is skipped when the main `node_modules` is a symlink, sits on another volume, or contains links back into the checkout (`npm link`, `file:` dependencies). `.cache`, `.vite` and `.vite-temp` are left out of the clone.
 - `node_modules` is never linked. A symlink to the main checkout's `node_modules` left by tracker versions before `b9a72d2` is removed at launch, including a dangling one; any other symlink or a real directory is kept.
 - `scripts/dev.mjs` refuses to install while `node_modules` is a symlink, so a stale link can never redirect an install into another checkout.
@@ -38,7 +38,7 @@ Reproduce with `node scripts/bench-worktree-setup.mjs [repo] [--offline]`; it cr
 ## Supported configurations
 
 - Node 22.13 or later (unflagged `node:sqlite`); measured on Node 24.
-- npm with `package-lock.json`. Other package managers are not detected.
+- npm, pnpm and Yarn, detected from `packageManager` and the lockfile; a `packageManager` that contradicts the lockfile, or lockfiles from two managers, fail the launch with a message. Projects without `package.json` skip dependency handling.
 - git 2.x with worktree support. The worktree root must be writable and must not already hold an unregistered directory for the task.
 - macOS and Linux. Windows paths are not handled by the launch or cleanup code.
 

@@ -9,7 +9,9 @@ import { loggedOutcome, sessionLogPath, startupError } from "../log.js";
 import { releaseWorktree } from "./cleanup.js";
 import { assertLaunchable, assertModel } from "./guards.js";
 import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
+import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
 import { prepareWorktree } from "./worktree.js";
+import type { DepsStatus } from "./deps.js";
 import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
 
 export interface LaunchHooks {
@@ -19,7 +21,7 @@ export interface LaunchHooks {
 }
 
 interface SpawnRequest {
-  cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null;
+  cwd: string; branch: string | null; resumed: boolean; deps: DepsStatus | null; agent: Agent; model?: string | null;
   parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void; lost?: Session | null;
 }
 
@@ -32,11 +34,11 @@ const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) =
 
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 // The agent owns its process group, so its MCP servers and shells go with it.
-const signalGroup = (pid: number, sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone */ } } };
 const logLine = (id: string, text: string) => appendFileSync(sessionLogPath(id), JSON.stringify({ type: "stderr", text }) + "\n");
 
 export class ProcessLauncher implements Launcher {
   private procs = new Map<string, ChildProcess>();
+  private installs = new Map<string, InstallHandle>();
   private adopted = new Set<string>();
   private stopping = new Set<string>();
   readonly cfg: SessionConfig;
@@ -109,21 +111,21 @@ export class ProcessLauncher implements Launcher {
     if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
       throw new StoreError("expected a project task with a conflicting PR");
     }
-    const { cwd, branch, resumed } = this.checkout(task);
+    const { cwd, branch, resumed, deps } = this.checkout(task);
     if (url) {
       if (!branch) throw new StoreError("expected a git worktree");
       const previous = this.store.sessionsForTask(taskId).at(-1);
       const text = conflictInstructions(url, branch);
-      return this.spawn(task, { cwd, branch, resumed, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
+      return this.spawn(task, { cwd, branch, resumed, deps, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
     }
-    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
+    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed, deps });
   }
 
   resume(task: Task, messages: FollowUp[], lost: Session | null = null): Session {
     this.caps.checkCaps(task.id, false);
     const last = this.store.sessionsForTask(task.id).at(-1) ?? null;
-    const { cwd, branch, resumed } = this.checkout(task);
-    return this.spawn(task, { cwd, branch, resumed, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last, lost });
+    const { cwd, branch, resumed, deps } = this.checkout(task);
+    return this.spawn(task, { cwd, branch, resumed, deps, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last, lost });
   }
 
   private checkout(task: Task) {
@@ -150,47 +152,65 @@ export class ProcessLauncher implements Launcher {
         : resumePrompt(task, session.actor, o.messages, !canResume);
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
     const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
-    const startedAt = Date.now();
-    const logPath = sessionLogPath(session.id);
-    const fd = openSync(logPath, "a");
-    // Detached with its own process group and file-backed stdio, so a server restart neither signals nor starves it.
-    const child = spawn(bin, args, { cwd: o.cwd, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ...env } });
-    closeSync(fd);
-    child.unref();
-    let done = false;
-    const settle = (code: number | null) => {
-      if (done) return;
-      done = true;
-      this.procs.delete(session.id);
-      const t = this.store.get(task.id);
-      const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
-      const reason = code === 0 ? "completed" : code === null ? (this.stopping.delete(session.id) ? "stopped" : "killed") : early ? "startup_failed" : "failed";
-      this.store.setSessionStatus(session.id, "exited", code, reason);
-      if (early) {
-        const err = startupError(session.id);
-        this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
-      } else if (t.assignee === session.actor && t.status === "in_progress") {
-        this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
-      }
-      if (o.onResolved) {
-        this.store.recordConflict("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
-        o.onResolved();
-      }
-      releaseWorktree(this.store, this.cfg.worktreeDir, session);
-      this.hooks.onExit(task.id);
+    const start = () => {
+      const startedAt = Date.now();
+      const logPath = sessionLogPath(session.id);
+      const fd = openSync(logPath, "a");
+      // Detached with its own process group and file-backed stdio, so a server restart neither signals nor starves it.
+      const child = spawn(bin, args, { cwd: o.cwd, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ...env } });
+      closeSync(fd);
+      child.unref();
+      let done = false;
+      const settle = (code: number | null) => {
+        if (done) return;
+        done = true;
+        this.procs.delete(session.id);
+        const t = this.store.get(task.id);
+        const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
+        const reason = code === 0 ? "completed" : code === null ? (this.stopping.delete(session.id) ? "stopped" : "killed") : early ? "startup_failed" : "failed";
+        this.store.setSessionStatus(session.id, "exited", code, reason);
+        if (early) {
+          const err = startupError(session.id);
+          this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
+        } else if (t.assignee === session.actor && t.status === "in_progress") {
+          this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
+        }
+        if (o.onResolved) {
+          this.store.recordConflict("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
+          o.onResolved();
+        }
+        releaseWorktree(this.store, this.cfg.worktreeDir, session);
+        this.hooks.onExit(task.id);
+      };
+      child.on("error", (e) => {
+        const code = (e as NodeJS.ErrnoException).code;
+        logLine(session.id, code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}`);
+        if (!child.pid) settle(1);
+      });
+      child.on("exit", settle);
+      if (child.pid) this.store.setSessionPid(session.id, child.pid, logPath);
+      this.procs.set(session.id, child);
     };
-    child.on("error", (e) => {
-      const code = (e as NodeJS.ErrnoException).code;
-      logLine(session.id, code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}`);
-      if (!child.pid) settle(1);
-    });
-    child.on("exit", settle);
-    if (child.pid) this.store.setSessionPid(session.id, child.pid, logPath);
-    this.procs.set(session.id, child);
     const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
     const what = o.messages === null ? `launched ${AGENT_NAMES[o.agent]} session ${session.id}${by}` : `resumed ${AGENT_NAMES[o.agent]} as session ${session.id} with a message`;
     this.store.update("system", task.id, o.lost ? resumeNote(this.store.getSession(session.id)) : `${what}${o.branch ? ` on branch ${o.branch}` : ""}${o.resumed && o.messages === null ? " (continuing earlier work)" : ""}`);
+    if (o.deps?.changes.length) this.install(task.id, session, o.cwd, o.deps, start);
+    else start();
     return this.store.getSession(session.id);
+  }
+
+  // The agent starts once its dependencies are in place; a failed install still starts it so it can repair the worktree.
+  private install(taskId: string, session: Session, cwd: string, deps: DepsStatus, start: () => void) {
+    const handle = installDeps(cwd, deps);
+    this.installs.set(session.id, handle);
+    const why = deps.installed ? deps.changes.join("; ") : "no dependencies installed in this worktree";
+    this.store.update("system", taskId, `installing dependencies with ${deps.spec.manager} (${why})`);
+    handle.done.then((r) => {
+      if (!this.installs.delete(session.id)) return;
+      if (r.ok) this.store.update("system", taskId, `dependencies installed with ${r.command} in ${r.seconds}s`);
+      else this.store.update("system", taskId, `dependency install failed: ${r.command} ${r.detail}\nThe agent starts anyway; ${retryGuidance(cwd, r)}.`);
+      start();
+    });
   }
 
   private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, model: string | null): [string, string[]] {
@@ -220,6 +240,17 @@ export class ProcessLauncher implements Launcher {
   signal(id: string, action: "pause" | "resume" | "stop"): Session {
     const s = this.store.getSession(id);
     if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
+    const install = this.installs.get(id);
+    if (install) {
+      if (action !== "stop") throw new StoreError(`session ${id} is still installing dependencies`);
+      this.installs.delete(id);
+      install.abort();
+      const session = this.store.setSessionStatus(id, "exited", null, "stopped");
+      this.store.update("system", s.task_id, "stopped while installing dependencies");
+      releaseWorktree(this.store, this.cfg.worktreeDir, session);
+      this.hooks.onExit(s.task_id);
+      return session;
+    }
     const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
     if (action === "stop") this.stopping.add(id);
     if (!s.pid || !alive(s.pid)) { this.stopping.delete(id); return this.markLost(s); }
