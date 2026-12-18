@@ -38,6 +38,7 @@ test("#/task/<id>/logs/<run> opens the task detail on the focused run log and cl
     await act(async () => stream.onmessage!(new MessageEvent("message", { data: JSON.stringify([task]) })));
     await act(async () => { await Promise.resolve(); });
     expect(location.hash).toBe("");
+    expect(location.pathname).toBe("/tasks/abc");
     expect(localStorage.getItem("tt.project")).toBe("");
     const detail = host.querySelector(".detail")!;
     expect(detail.textContent).toContain("Deep");
@@ -50,5 +51,6 @@ test("#/task/<id>/logs/<run> opens the task detail on the focused run log and cl
     act(() => root.unmount());
     vi.unstubAllGlobals();
     localStorage.clear();
+    history.replaceState(null, "", "/");
   }
 });

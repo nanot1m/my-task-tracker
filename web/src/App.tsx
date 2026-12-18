@@ -1,18 +1,19 @@
 import { ModelPicker, useModels } from "./ModelPicker";
+import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
-import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
+import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, SkeletonCard, SkeletonLines } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -26,6 +27,7 @@ export interface Task {
   created_by: string;
   assignee: string | null;
   last_update: string | null;
+  position: number;
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
@@ -36,7 +38,6 @@ export interface Task {
   pickup: string | null;
   conflict_resolution: "resolving" | "manual" | null;
 }
-type Agent = "claude" | "codex";
 interface PrStatus {
   state: "open" | "draft" | "merged" | "closed";
   checks: { state: "none" | "pending" | "passing" | "failing"; total: number; pending: number; failed: number };
@@ -106,6 +107,14 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
 }
 
 const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
+// Cards disable pointer events while a drag is over the column, so the slot comes from geometry rather than the event target.
+const dropSlot = (column: HTMLElement, y: number): string | null => {
+  for (const card of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
+    const rect = card.getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return card.dataset.taskId!;
+  }
+  return null;
+};
 const COLUMNS: { status: Status; title: string; hint?: string }[] = [
   { status: "backlog", title: "Backlog", hint: "Not ready yet. Nothing here starts on its own; drag a card to Todo when it is ready." },
   { status: "todo", title: "Todo", hint: "Ready for pickup. Unassigned cards start an agent automatically when a slot is free; cards taken by a person wait for them." },
@@ -132,7 +141,7 @@ function markDone(t: Task) {
   const pr = t.status === "in_review" ? latestPr(t) : undefined;
 
   if (pr && pr.pr?.state !== "merged" && (pr.pr?.state !== "closed" || pr.pr.error)) {
-    if (!confirm(`Mark done without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
+    if (!confirm(`Finish the task without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
   }
   return task(t.id, "status", { status: "done" });
 }
@@ -148,6 +157,17 @@ const ago = (iso: string) => {
 };
 
 const actorName = (id: string) => { const [kind, name] = id.split(":", 2); return kind === "agent" ? `Agent ${name ?? id}` : name ?? id; };
+
+export const taskPath = (id: string) => "/tasks/" + id;
+export const taskIdFromPath = (pathname: string) => /^\/tasks\/([^/]+)$/.exec(pathname)?.[1] ?? null;
+
+function TaskLink({ id, onOpen, className, children }: { id: string; onOpen: (id: string) => void; className?: string; children: React.ReactNode }) {
+  return <a href={taskPath(id)} className={className} onClick={(e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpen(id);
+  }}>{children}</a>;
+}
 
 function Actor({ id }: { id: string | null }) {
   if (!id) return <span className="actor unassigned">unassigned</span>;
@@ -287,22 +307,16 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
 }
 
 const CodexModels = createContext<string[]>([]);
-const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
 function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
   const models = useContext(CodexModels);
-  const modelKeyFor = (a: Agent) => `tt.model.${t.project_id ?? "global"}.${a}`;
-  const modelKey = modelKeyFor(agent);
+  const modelKey = `tt.model.${t.project_id ?? "global"}.${agent}`;
   const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(modelKey) ?? "");
-  const pickModel = (id: string) => {
-    localStorage.setItem(modelKey, id);
-    window.dispatchEvent(new Event("agent-change"));
-  };
-  const switchAgent = (next: Agent) => {
-    localStorage.setItem(modelKeyFor(next), "");
+  const pick = (next: Agent, id: string) => {
+    localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
     pickAgent(next);
   };
   const launch = async (action = "launch") => {
@@ -326,7 +340,6 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const toggle = live ? null : readyToggle(t);
-  const ids = agent === "claude" ? claudeModels : models;
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
@@ -336,20 +349,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
-            <span className="split">
-              <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
-              </button>
-              <select className="run-select" aria-label="Agent" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
-                {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
-              </select>
-              <select className="run-select" aria-label="Model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
-                <option value="">Default</option>
-                {model && !ids.includes(model) && <option value={model}>{model}</option>}
-                {ids.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
-            </span>
-            <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
+            <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
+              {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+            </button>
+            <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
           </div>
         )}
         {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
@@ -357,9 +360,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         </button>}
         {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
         {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
-        {t.status === "in_review" && <button disabled={merging} onClick={() => markDone(t)}>
-          {pr && pr.pr?.state !== "merged" ? "Mark done without merging" : "Mark done"}
-        </button>}
+        {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
         {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
       </div>
@@ -440,10 +441,72 @@ function PickupBadge({ t }: { t: Task }) {
   return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
 }
 
-export function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
+function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; onSelect: (id: string) => void }) {
+  const [showChat, setShowChat] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [agent] = useProjectAgent(t.project_id);
+  const el = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const run = async () => {
+    setError(null);
+    setLaunching(true);
+    const model = localStorage.getItem(`tt.model.${t.project_id ?? "global"}.${agent}`) || undefined;
+    const err = await post(`/api/tasks/${t.id}/launch`, { agent, model });
+    setLaunching(false);
+    if (err) setError(`Launch failed: ${err}`);
+  };
+  const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
+  return (
+    <li className={cls} ref={el} draggable
+      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}>
+      <div className="nested-row">
+        <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
+        {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
+        <Avatar id={t.assignee} />
+        {!live && t.status !== "done" && t.status !== "cancelled" &&
+          <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
+        {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
+      </div>
+      {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+      {showChat && <TaskChat id={t.id} live={live} />}
+    </li>
+  );
+}
+
+function NestedChildren({ parent, children, selectedId, onSelect }: { parent: Task; children: Task[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const key = `tt.nest.${parent.id}`;
+  const [stored, setStored] = useState(() => localStorage.getItem(key));
+  const collapsed = stored === null ? children.length > 5 : stored === "1";
+  const toggle = () => {
+    const next = collapsed ? "0" : "1";
+    localStorage.setItem(key, next);
+    setStored(next);
+  };
+  const done = children.filter(c => c.status === "done").length;
+  return (
+    <div className="nested">
+      <button className="quiet nested-toggle" aria-expanded={!collapsed} onClick={toggle}>
+        <ChevronDown /> {children.length} subtask{children.length === 1 ? "" : "s"} here{done ? ` · ${done} done` : ""}
+      </button>
+      {!collapsed && <ul className="nested-list">
+        {children.map(c => <NestedChild key={c.id} t={c} selected={c.id === selectedId} onSelect={onSelect} />)}
+      </ul>}
+    </div>
+  );
+}
+
+export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
@@ -453,13 +516,19 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} draggable tabIndex={0}
+    <div className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={() => setDragging(false)}
       onKeyDown={(e) => {
+        if (onReorder && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
+          requestAnimationFrame(() => e.currentTarget.focus());
+          return;
+        }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
         if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
-      }}
-      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
-      onDragEnd={() => setDragging(false)}>
+      }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
@@ -477,6 +546,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
+      {nested.length > 0 && <NestedChildren parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} />}
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -573,7 +643,7 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
 
 export interface DetailFocus { id: string; tab: "Activity" | "Logs"; run?: string }
 
-function TaskDetail({ t, parents, project, focus, onClose }: { t: Task; parents: Map<string, Task>; project?: Project; focus?: DetailFocus; onClose: () => void }) {
+function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; focus?: DetailFocus; onClose: () => void; onOpen: (id: string) => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
@@ -614,7 +684,10 @@ function TaskDetail({ t, parents, project, focus, onClose }: { t: Task; parents:
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
       <div className="detail-body">
-        <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
+        <div className="parent">
+          {project?.name}{project && parent && " › "}
+          {parent && <TaskLink id={parent.id} onOpen={onOpen}>{parent.title}</TaskLink>}
+        </div>
         <h2><TaskTitle title={t.title} /></h2>
         <ChildProgress parent={t} tasks={children} />
         <div className="meta">
@@ -659,7 +732,14 @@ function TaskDetail({ t, parents, project, focus, onClose }: { t: Task; parents:
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{childReason(c)}</small></li>)}</ul>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>
+              <TaskLink id={c.id} onOpen={onOpen} className="title">{c.title}</TaskLink>
+              <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
+              <Actor id={c.assignee} />
+              {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
+              <span className="detail-id">#{c.id}</span>
+              <small>{childReason(c)}</small>
+            </li>)}</ul>
           </div>
         )}
         <ol className="timeline">
@@ -851,33 +931,49 @@ export function App() {
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
   const layout = useLayout();
-  const { selectedId, closeTask } = layout;
+  const { selectedId, closeTask, show } = layout;
+  const routed = useRef(taskIdFromPath(location.pathname));
+  useEffect(() => {
+    if (routed.current) show("detail", routed.current);
+    routed.current = null;
+    const on = () => {
+      const id = taskIdFromPath(location.pathname);
+      if (id) show("detail", id); else closeTask();
+    };
+    window.addEventListener("popstate", on);
+    return () => window.removeEventListener("popstate", on);
+  }, [show, closeTask]);
+  const closeDetail = useCallback(() => {
+    if (taskIdFromPath(location.pathname)) history.pushState(null, "", "/");
+    closeTask();
+  }, [closeTask]);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [draggingCard, setDraggingCard] = useState(false);
-  const [dropTarget, setDropTarget] = useState<Status | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const [focus, setFocus] = useState<DetailFocus>();
   useEffect(() => {
     const link = parseTaskLink(page0);
     if (!link || !all) return;
-    if (all.some((t) => t.id === link.id)) {
+    const known = all.some((t) => t.id === link.id);
+    if (known) {
       resetFilters();
       if (filter && all.find((t) => t.id === link.id)?.project_id !== filter) setFilter("");
       setFocus(link);
       layout.show("detail", link.id);
     }
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", known ? taskPath(link.id) : location.pathname);
     setPage("");
   }, [page0, all === null]);
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
   useEffect(() => {
     if (!taskVisible || !selectedId) return;
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeTask(); };
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeDetail(); };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [selectedId, taskVisible, closeTask]);
+  }, [selectedId, taskVisible, closeDetail]);
 
   const onCreated = (p: Project) => {
     setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -960,6 +1056,12 @@ export function App() {
     counts.set(key, c);
   }
 
+  const openTask = (id: string) => {
+    location.hash = "";
+    if (active && parents.get(id)?.project_id !== active.id) setFilter("");
+    if (location.pathname !== taskPath(id)) history.pushState(null, "", taskPath(id));
+    layout.show("detail", id);
+  };
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
@@ -968,20 +1070,12 @@ export function App() {
     if (hidden && !(draggingCard && droppable)) return [];
     return [{ col, items, droppable, folded: hidden || collapsed.includes(col.status) }];
   });
-  const foldedCols = columns.filter(c => c.folded).length;
-  const openCols = columns.length - foldedCols;
-
   return (
     <CodexModels.Provider value={models.ids}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
-          <ActivityOverview tasks={all} openTask={id => {
-            location.hash = "";
-            resetFilters();
-            if (active && parents.get(id)?.project_id !== active.id) setFilter("");
-            layout.show("detail", id);
-          }} />
+          <ActivityOverview tasks={all} openTask={(id) => { resetFilters(); openTask(id); }} />
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
           <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
@@ -997,7 +1091,7 @@ export function App() {
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
-      : <main className="board-page" style={{ "--open-cols": openCols, "--folded-cols": foldedCols } as React.CSSProperties}>
+      : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
@@ -1041,41 +1135,69 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {columns.map(({ col, items, droppable, folded }) => {
           const action = folded ? "Expand" : "Collapse";
+          const toggle = () => setCollapsed(prev => prev.includes(col.status)
+            ? prev.filter(status => status !== col.status) : [...prev, col.status]);
+          const move = (id: string, before: string | null) => {
+            const from = parents.get(id);
+            if (!from) return;
+            if (from.status === col.status) {
+              const i = items.findIndex((t) => t.id === id);
+              if (before === id || items[i + 1]?.id === before || (before === null && i === items.length - 1)) return;
+              return task(id, "move", { before });
+            }
+            if (col.status === "done") return markDone(from);
+            task(id, "move", { status: col.status, before });
+          };
+          const reorder = (id: string, direction: -1 | 1) => {
+            const { roots } = nestTasks(items, parents);
+            const i = roots.findIndex((t) => t.id === id);
+            const target = direction === -1 ? roots[i - 1] : roots[i + 2];
+            if (direction === -1 && i <= 0) return;
+            if (direction === 1 && i >= roots.length - 1) return;
+            move(id, target?.id ?? null);
+          };
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
+            const before = dropTarget?.status === col.status ? dropTarget.before : null;
             setDraggingCard(false);
             setDropTarget(null);
-            const id = e.dataTransfer.getData("text/task-id");
-            const from = parents.get(id);
-            if (!from || from.status === col.status) return;
-            if (col.status === "done") markDone(from);
-            else task(id, "status", { status: col.status });
+            move(e.dataTransfer.getData("text/task-id"), before);
           };
+          const onDragOver = (e: React.DragEvent) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const before = dropSlot(e.currentTarget, e.clientY);
+            if (dropTarget?.status !== col.status || dropTarget.before !== before) setDropTarget({ status: col.status, before });
+          };
+          const line = dropTarget?.status === col.status ? dropTarget.before : undefined;
           return (
-            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget === col.status ? "drop" : ""}`}
-              onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
+            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget?.status === col.status ? "drop" : ""}`}
+              onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
               <h2>
                 <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
                   aria-label={action + " " + col.title + " (" + items.length + ")"}
-                  onClick={() => setCollapsed(prev => prev.includes(col.status)
-                    ? prev.filter(status => status !== col.status) : [...prev, col.status])}>
+                  onClick={toggle}>
                   <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget === col.status ? "Drop here" : "Empty")}</span>
-                  <ChevronDown />
+                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
                 </button>
+                {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
+                <ChevronDown className="col-chevron" aria-hidden onClick={toggle} />
               </h2>
-              {!folded && col.hint && <p className="col-hint">{col.hint}</p>}
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>
                     {group && <h3 className="task-group">
                       {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
                     </h3>}
-                    {members.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} />)}
+                    {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
+                      {line === t.id && <div className="drop-line" aria-hidden />}
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} />
+                    </Fragment>); })()}
                   </Fragment>
                 ))}
+                {line === null && <div className="drop-line" aria-hidden />}
               </div>}
             </section>
           );
@@ -1091,7 +1213,7 @@ export function App() {
             <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
           </div>
           {taskVisible && (selected
-            ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeTask} />
+            ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
             <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />

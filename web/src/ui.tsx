@@ -1,4 +1,4 @@
-import { CircleAlert, X } from "lucide-react";
+import { CircleAlert, Info, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
@@ -43,5 +43,14 @@ export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactN
       {onRetry && <button type="button" onClick={onRetry}>Retry</button>}
       {onDismiss && <button type="button" className="quiet" onClick={onDismiss} aria-label="Dismiss"><X /></button>}
     </div>
+  );
+}
+
+export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+  return (
+    <span className="info-tip">
+      <button type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
+      <span role="tooltip" id={id} className="tooltip">{text}</span>
+    </span>
   );
 }
