@@ -138,3 +138,7 @@ claude mcp add tasks -e TT_ACTOR=agent:$(hostname) -- node /path/to/my-task-trac
 - `Merge PR` squash-merges the task's PR with `gh pr merge --squash --delete-branch`, posts the outcome as a task event, and removes the task worktree and local branch. GitHub's branch protection decides; nothing is force-pushed. HTTP: `POST /api/tasks/:id/merge`.
 - **Auto-merge** (checkbox on the card next to the PR chip and in the task detail; `POST /api/tasks/:id/auto-merge {enabled}`, `tt auto-merge <id> on|off`, `auto_merge` on `create_task` / `tt create --auto-merge`): when an agent sets a task `done` and its PR is open, has no conflicts, and all checks passed, the server merges it the same way. Otherwise it posts why it was skipped (failing or pending checks, conflicts, draft, branch protection). Turning the checkbox on after the agent finished triggers the same attempt. The project header checkbox (`POST /api/projects/:id/auto-merge {enabled}`) is the default for new tasks; tasks created before the per-task setting follow the project toggle until set explicitly.
 - Each card has a `💬 Chat`: messages go to the agent that worked the task. If the agent is running, the message is delivered when the run ends; otherwise the Claude conversation is resumed in the task's worktree (recreated if it was cleaned up). Codex sessions start fresh with the message as context.
+
+## License
+
+[MIT](LICENSE)
