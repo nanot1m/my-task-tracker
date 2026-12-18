@@ -640,3 +640,5 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
   }
   .msg.user :focus-visible, .tc.user :focus-visible { outline-color: var(--on-accent); }
 }
+.card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(.card.todo, .card.backlog) .launch { flex: 1 1 auto; }
