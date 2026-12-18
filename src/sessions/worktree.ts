@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { StoreError, type Project, type Task } from "../store.js";
-import { depsStatus, type DepsStatus } from "./deps.js";
+import { depsStatus, writeInstalledFingerprint, type DepsStatus } from "./deps.js";
+import { cloneNodeModules } from "./clone.js";
 
 // deps is null for non-Node projects.
 export interface Checkout { cwd: string; branch: string | null; resumed: boolean; deps: DepsStatus | null }
@@ -60,5 +61,9 @@ export const prepareWorktree = (task: Task, project: Project | null, o: { worktr
   const mods = join(cwd, "node_modules");
   if (lstatSync(mods, { throwIfNoEntry: false })?.isSymbolicLink() &&
       readlinkSync(mods) === join(repo, "node_modules")) unlinkSync(mods);
-  return { cwd, branch, resumed, deps: depsStatus(cwd) };
+  // A fresh clone carries the main checkout's install, which matched this worktree's inputs by construction.
+  const cloned = cloneNodeModules(repo, cwd);
+  let deps = depsStatus(cwd);
+  if (cloned && deps) { writeInstalledFingerprint(cwd, deps.fingerprint); deps = depsStatus(cwd); }
+  return { cwd, branch, resumed, deps };
 };

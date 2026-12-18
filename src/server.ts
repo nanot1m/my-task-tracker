@@ -14,6 +14,7 @@ import { handleApi } from "./routes/index.js";
 import { json, push, type AppContext } from "./routes/context.js";
 import { serveStatic } from "./routes/static.js";
 import { fixPath } from "./tools.js";
+import { shutdown } from "./shutdown.js";
 
 fixPath();
 
@@ -114,4 +115,4 @@ createServer(async (req, res) => {
   }
 }).listen(PORT, () => console.log(`board: http://localhost:${PORT}${DEV ? " (dev, hot reload)" : ""}\nprojects: ${store.projects().map((p) => `${p.name} (${p.path})`).join(", ") || "none yet, add one with: tt project add <name> <path>"}`));
 
-process.on("SIGINT", () => { store.close(); process.exit(0); });
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => shutdown(store, mainUpdater, sig, WORKDIR));

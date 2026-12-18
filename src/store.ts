@@ -118,6 +118,7 @@ export class Store {
   lastMerge(id: string): MergeDecision | null { return this.prs.lastMerge(id); }
   manuallyDone(id: string): boolean { return this.prs.manuallyDone(id); }
   addArtifact(actor: string, id: string, url: string, label?: string): Task { return this.prs.addArtifact(actor, id, url, label); }
+  removeArtifact(actor: string, id: string, url: string): Task { return this.prs.removeArtifact(actor, id, url); }
   artifactAddedAt(id: string, url: string): string { return this.prs.artifactAddedAt(id, url); }
   artifacts(id: string): Artifact[] { return this.prs.artifacts(id); }
   putPrStatus(url: string, status: PrStatus): CachedPrStatus { return this.prs.putPrStatus(url, status); }
@@ -139,6 +140,6 @@ export class Store {
   findSession(id: string): Session | null { return this.sessionStore.findSession(id); }
   activeSessions(): Session[] { return this.sessionStore.activeSessions(); }
   setSessionCwd(id: string, cwd: string) { return this.sessionStore.setSessionCwd(id, cwd); }
-  setSessionPid(id: string, pid: number) { return this.sessionStore.setSessionPid(id, pid); }
+  setSessionPid(id: string, pid: number, logPath: string | null = null) { return this.sessionStore.setSessionPid(id, pid, logPath); }
   setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null, reason?: ExitReason): Session { return this.sessionStore.setSessionStatus(id, status, exitCode, reason); }
 }

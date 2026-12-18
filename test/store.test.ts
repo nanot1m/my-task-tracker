@@ -257,7 +257,7 @@ describe("board", () => {
     s.answer(human, t.id, "yes");
     s.needsHuman(agent, t.id, "second?");
     const [b] = s.board();
-    expect(b?.artifacts).toEqual([{ label: "PR", url: "https://a/1", pr: null }, { label: null, url: "https://a/2", pr: null }]);
+    expect(b?.artifacts).toMatchObject([{ label: "PR", url: "https://a/1", pr: null, actor: agent }, { label: null, url: "https://a/2", pr: null }]);
     expect(b?.question).toBe("second?");
   });
 
@@ -271,7 +271,7 @@ describe("board", () => {
     s.setStatus(agent, t.id, "in_progress");
     s.addArtifact(agent, t.id, "https://github.com/o/r/pull/7", "Fix PR");
     expect(s.get(t.id).status).toBe("in_progress");
-    expect(s.board()[0]?.artifacts).toEqual([{ label: "Fix PR", url: "https://github.com/o/r/pull/7", pr: null }]);
+    expect(s.board()[0]?.artifacts).toMatchObject([{ label: "Fix PR", url: "https://github.com/o/r/pull/7", pr: null }]);
   });
 
   it("dataVersion changes on writes from another connection", () => {

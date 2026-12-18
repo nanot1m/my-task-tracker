@@ -1,5 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { Bot, MessageCircle, User } from "lucide-react";
+import { Bot, MessageCircle, Paperclip, User } from "lucide-react";
 import { ago } from "../format";
 import { taskPath } from "../routes";
 import type { Artifact, Task } from "../types";
@@ -51,6 +51,7 @@ export function CardMeta({ t, chips, showChat, toggleChat }: { t: Task; chips: A
     <div className="card-foot">
       {t.status !== "cancelled" && <ChatButton t={t} open={showChat} toggle={toggleChat} />}
       <div className="artifacts">
+        {t.artifacts.length > 0 && <span className="badge artifact-count" title={`${t.artifacts.length} artifact${t.artifacts.length === 1 ? "" : "s"}`}><Paperclip />{t.artifacts.length}</span>}
         {chips.map((a) => prNumber(a.url)
           ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>#{prNumber(a.url)}</span></a>
           : <a key={a.url} href={a.url} target="_blank" rel="noreferrer">{a.label ?? a.url.replace(/^https?:\/\//, "")}</a>)}
