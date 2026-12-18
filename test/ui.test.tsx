@@ -58,6 +58,8 @@ test("cursor moves between columns and clamps rows; windows follow the focus", (
   expect(move({ col: 2, row: 4 }, "left", lengths)).toEqual({ col: 1, row: 0 });
   expect(move({ col: 0, row: 0 }, "up", lengths)).toEqual({ col: 0, row: 0 });
   expect(move({ col: 0, row: 0 }, "left", [])).toEqual({ col: 0, row: 0 });
+  expect(move({ col: 2, row: 9 }, "clamp", lengths)).toEqual({ col: 2, row: 4 });
+  expect(move({ col: 0, row: 1 }, "clamp", lengths)).toEqual({ col: 0, row: 1 });
   expect(scrollWindow(6, 6, 5, 0)).toBe(0);
   expect(scrollWindow(6, 2, 0, 0)).toBe(0);
   expect(scrollWindow(6, 2, 2, 0)).toBe(1);
