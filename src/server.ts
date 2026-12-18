@@ -105,6 +105,7 @@ const sse = (req: IncomingMessage, res: ServerResponse, pool: Set<ServerResponse
 let lastVersion = store.dataVersion();
 const prStatus = new PrStatusPoller(store, () => broadcast());
 const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); });
+sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
 setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
 setTimeout(() => void prStatus.tick(), 2000).unref();
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
@@ -129,6 +130,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && am) {
     const body = await readBody(req);
     return json(res, 200, store.setAutoMerge(store.resolveProject(decodeURIComponent(am[1]!)).id, body.enabled === true));
+  }
+  const ar = /^\/api\/projects\/([^/]+)\/auto-resolve$/.exec(path);
+  if (req.method === "POST" && ar) {
+    const body = await readBody(req);
+    return json(res, 200, store.setAutoResolve(store.resolveProject(decodeURIComponent(ar[1]!)).id, body.enabled === true));
   }
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);

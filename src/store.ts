@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge"] as const;
+export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge", "conflict"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -16,6 +16,7 @@ export interface Project {
   name: string;
   path: string;
   auto_merge: boolean;
+  auto_resolve: boolean;
   codex_model: string | null;
   created_at: string;
 }
@@ -130,6 +131,7 @@ export interface PrStatus {
   checks: { state: ChecksState; total: number; pending: number; failed: number };
   review: ReviewState;
   mergeability: Mergeability;
+  base_oid?: string | null;
   error: string | null;
 }
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
@@ -140,7 +142,10 @@ export interface BoardTask extends Task {
   question: string | null;
   poll: Poll | null;
   session: Session | null;
+  conflict_resolution: "resolving" | "manual" | null;
 }
+
+export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;
 
 export class StoreError extends Error {}
 
@@ -260,8 +265,8 @@ CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NO
 `;
 
 const now = () => new Date().toISOString();
-type ProjectRow = Omit<Project, "auto_merge"> & { auto_merge: number };
-const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1 });
+type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve"> & { auto_merge: number; auto_resolve: number };
+const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
 type Artifact = { label: string | null; url: string };
 const parseArtifact = (body: string): Artifact => {
@@ -307,6 +312,7 @@ export class Store {
     this.db.exec(SCHEMA);
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
+    if (!columns("projects").includes("auto_resolve")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_resolve INTEGER NOT NULL DEFAULT 1");
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
@@ -363,6 +369,12 @@ export class Store {
   setAutoMerge(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET auto_merge = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setAutoResolve(id: string, on: boolean): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET auto_resolve = ? WHERE id = ?").run(on ? 1 : 0, id);
     return this.getProject(id);
   }
 
@@ -606,6 +618,32 @@ export class Store {
     return this.get(id);
   }
 
+  recordConflict(actor: string, id: string, body: string): Task {
+    this.get(id);
+    this.db.prepare("UPDATE tasks SET last_update = ?, updated_at = ? WHERE id = ?").run(body, now(), id);
+    this.log(id, actor, "conflict", body);
+    return this.get(id);
+  }
+
+  lastConflictEvent(id: string): Event | null {
+    return (this.db.prepare("SELECT * FROM events WHERE task_id = ? AND kind = 'conflict' ORDER BY id DESC LIMIT 1").get(id) as Event | undefined) ?? null;
+  }
+
+  // Automatic conflict-resolution attempts on the given PR and the base commit of the latest one.
+  autoResolveAttempts(id: string, url: string): { count: number; lastBase: string | null } {
+    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'conflict' AND body LIKE 'auto-resolve started%' ORDER BY id").all(id) as unknown as { body: string }[];
+    const key = normalizeUrl(url);
+    let count = 0;
+    let lastBase: string | null = null;
+    for (const r of rows) {
+      const m = /^auto-resolve started \(base (\S+)\) (\S+)$/.exec(r.body);
+      if (!m || normalizeUrl(m[2]!) !== key) continue;
+      count++;
+      lastBase = m[1] === "unknown" ? null : m[1]!;
+    }
+    return { count, lastBase };
+  }
+
   // Tasks whose latest merge event is an auto-merge skip that only waited on GitHub.
   pendingAutoMerges(): string[] {
     const rows = this.db.prepare(`SELECT task_id, body FROM events m
@@ -831,9 +869,18 @@ export class Store {
       const prev = sessions.get(s.task_id);
       if (!prev || prev.status === "exited") sessions.set(s.task_id, s);
     }
-    return tasks.map((t) => ({
-      ...t, artifacts: dedupeArtifacts(byTask.get(t.id) ?? []).map(a => withStatus(t.id, a)), merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session: sessions.get(t.id) ?? null,
-    }));
+    return tasks.map((t) => {
+      const arts = dedupeArtifacts(byTask.get(t.id) ?? []).map(a => withStatus(t.id, a));
+      const session = sessions.get(t.id) ?? null;
+      const conflicting = arts.find(a => a.conflicts && isPullRequest(a.url));
+      const conflict_resolution = !conflicting ? null
+        : session && session.status !== "exited" ? "resolving"
+        : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
+        : null;
+      return {
+        ...t, artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
+      };
+    });
   }
 
   rootOf(id: string): string {

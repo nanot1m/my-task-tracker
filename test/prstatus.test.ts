@@ -7,7 +7,7 @@ const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", m
 
 describe("summarizePr", () => {
   it("summarizes a green approved PR", () => {
-    expect(summarizePr(ready)).toEqual({ state: "open", checks: { state: "passing", total: 1, pending: 0, failed: 0 }, review: "approved", mergeability: "clean", error: null });
+    expect(summarizePr(ready)).toEqual({ state: "open", checks: { state: "passing", total: 1, pending: 0, failed: 0 }, review: "approved", mergeability: "clean", base_oid: null, error: null });
   });
   it("counts failing and pending checks", () => {
     const checks = [{ name: "a", status: "COMPLETED", conclusion: "FAILURE" }, { name: "b", status: "IN_PROGRESS", conclusion: null }, { context: "c", state: "SUCCESS" }];
