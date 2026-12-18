@@ -36,8 +36,8 @@ test("stream updates a three-child goal on the board and in open details", async
       }
     }
     check("0/3 completed · 1 queued for slot · 1 active · 1 blocked on input");
-    check("waiting for children");
-    check("Run starts only the parent");
+    check("waiting on 3 of 3 subtasks");
+    check("Run schedules the ready subtasks");
     expect(host.querySelector(".subtasks")?.textContent).toContain("Approve?");
     const done = { status: "done" };
     emit([done, done, { status: "cancelled" }]);
@@ -45,6 +45,7 @@ test("stream updates a three-child goal on the board and in open details", async
     emit([done, done, done]);
     check("3/3 completed");
     check("Final verification · ready");
+    check("Run starts the verification session");
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

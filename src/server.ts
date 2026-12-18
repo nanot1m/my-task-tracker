@@ -292,6 +292,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
       return json(res, 200, store.move(actor, id, { status, before }));
     }
+    case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
     case "auto-merge": {
       if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
       return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));

@@ -51,7 +51,7 @@ server.registerTool("task_tree", {
 }, ({ root_id }) => run(() => store.tree(root_id)));
 
 if (plan) server.registerTool("create_task", {
-  description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself. New tasks start in backlog; pass status todo only when the work is ready for an agent to pick up automatically.",
+  description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself. New tasks start in backlog; pass status todo only when the work is ready for an agent to pick up automatically. Order subtasks with depends_on (ids of sibling tasks): a task is scheduled only after every task it depends on is done, so a chain of depends_on runs children one after another. A parent never runs while a subtask is unfinished: Run on it schedules the ready subtasks, and once the last subtask is done or cancelled the parent moves to Todo for a single verification session.",
   inputSchema: {
     title: z.string(),
     description: z.string().optional(),
@@ -88,6 +88,11 @@ if (plan) server.registerTool("move_task", {
   description: "Reorder a task within its column or drop it into another status. The column order is the pickup priority: top first. before is the id of the task to place above; omit it for the bottom of the column.",
   inputSchema: { id: z.string(), status: z.enum(STATUSES).optional(), before: z.string().optional() },
 }, ({ id, status, before }) => run(() => store.move(actor, id, { status, before: before ?? null })));
+
+if (plan) server.registerTool("set_dependencies", {
+  description: "Replace the tasks a task waits for. depends_on lists sibling task ids that must be done before it is scheduled; pass an empty list to let it run in any order.",
+  inputSchema: { id: z.string(), depends_on: z.array(z.string()) },
+}, ({ id, depends_on }) => run(() => store.setDependencies(actor, id, depends_on)));
 
 if (manage) server.registerTool("add_artifact", {
   description: "Attach a link to something you produced: a PR, branch, file, or doc. A GitHub pull request URL moves the task to review.",
