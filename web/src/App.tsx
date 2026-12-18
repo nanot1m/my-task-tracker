@@ -17,6 +17,7 @@ const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.C
 import { Divider, useLayout } from "./layout";
 import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
+import { ToolsBanner } from "./ToolsBanner";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover, type Align } from "./popover";
 
@@ -1671,6 +1672,7 @@ export function App() {
         </>}
       />
       {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
+      <ToolsBanner />
       <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px` } as React.CSSProperties}>
       {layout.sidebarOpen && (
         <div className="pane sidebar-pane">

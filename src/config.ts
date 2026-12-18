@@ -9,10 +9,11 @@ export const defaultDbPath = () => process.env.TT_DB ?? join(dataDir(), "tasks.d
 
 export const defaultActor = () => process.env.TT_ACTOR ?? `human:${userInfo().username}`;
 
-export const mcpCommand = (): { command: string; args: string[] } => {
+export const mcpCommand = (): { command: string; args: string[]; env?: Record<string, string> } => {
   const here = fileURLToPath(import.meta.url);
   const dev = here.endsWith(".ts");
   const entry = join(dirname(here), dev ? "mcp.ts" : "mcp.js");
+  if (process.versions.electron) return { command: process.execPath, args: [entry], env: { ELECTRON_RUN_AS_NODE: "1" } };
   if (!dev) return { command: process.execPath, args: [entry] };
   const loader = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
   return { command: process.execPath, args: ["--import", loader, entry] };

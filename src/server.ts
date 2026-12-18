@@ -17,6 +17,9 @@ import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
 import { Cleaner, planSweep, runSweep } from "./cleanup.js";
 import { deleteTask } from "./delete.js";
+import { checkTools, fixPath } from "./tools.js";
+
+fixPath();
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -159,6 +162,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const body = await readBody(req);
     return json(res, 200, store.setReserveChatSlot(store.resolveProject(decodeURIComponent(rc[1]!)).id, body.enabled === true));
   }
+  if (req.method === "GET" && path === "/api/tools") return json(res, 200, checkTools());
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
   if (req.method === "POST" && cmm) {

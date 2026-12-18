@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { StoreError, type ChatSession, type Planner, type Project } from "./store.js";
 import { codexBinary } from "./codex.js";
 import { mcpCommand } from "./config.js";
+import { missingToolMessage } from "./tools.js";
 
 export interface ChatConfig {
   dir: string;
@@ -225,7 +226,8 @@ export class ChatManager {
       ? `You are the planning assistant for the task board. Use only the available tasks tools. You can read the board${access === "plan" ? ", create tasks, post updates and edit canvases" : " only"}. For unavailable actions explain which Board access setting to change. Never work around these restrictions. Reply concisely with task IDs.`
       : SYSTEM;
     const env = { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl, TT_BOARD_ACCESS: access };
-    const tasks = { ...mcpCommand(), env };
+    const mcp = mcpCommand();
+    const tasks = { ...mcp, env: { ...mcp.env, ...env } };
     const codex = agent === "codex";
     const args = codex ? [
       "exec", "--sandbox", "read-only", ...(this.started ? ["resume"] : []),
@@ -233,7 +235,7 @@ export class ChatManager {
       "-c", `developer_instructions=${JSON.stringify(system)}`,
       "-c", `mcp_servers.tasks.command=${JSON.stringify(tasks.command)}`,
       "-c", `mcp_servers.tasks.args=${JSON.stringify(tasks.args)}`,
-      "-c", `mcp_servers.tasks.env={${Object.entries(env).map(([k,v]) => k + "=" + JSON.stringify(v)).join(",")}}`,
+      "-c", `mcp_servers.tasks.env={${Object.entries(tasks.env).map(([k,v]) => k + "=" + JSON.stringify(v)).join(",")}}`,
       ...(access === "plan" || access === "manage" ? ["-c", 'mcp_servers.tasks.default_tools_approval_mode="approve"'] : []),
       ...images.flatMap(path => ["-i", path]),
       ...(this.started ? [this.thread] : []), "-",
@@ -245,7 +247,8 @@ export class ChatManager {
       ...(model ? ["--model", model] : []),
       this.started ? "--resume" : "--session-id", this.thread,
     ];
-    const child = spawn(codex ? this.cfg.codexBin ?? codexBinary() : this.cfg.claudeBin, args, { cwd: this.cfg.cwd });
+    const bin = codex ? this.cfg.codexBin ?? codexBinary() : this.cfg.claudeBin;
+    const child = spawn(bin, args, { cwd: this.cfg.cwd });
     child.stdin.on("error", () => {});
     child.stdin.end(codex ? blocks.filter(b => b.type === "text").map(b => b.text).join("\n\n")
       : JSON.stringify({ type: "user", message: { role: "user", content: blocks } }) + "\n");
@@ -260,7 +263,7 @@ export class ChatManager {
       for (const line of lines) if (line.trim()) gotResult = this.handle(line) || gotResult;
     });
     child.stderr?.on("data", (d: Buffer) => { stderr += d.toString(); });
-    child.on("error", (e) => { this.failure = e.message; });
+    child.on("error", (e) => { this.failure = (e as NodeJS.ErrnoException).code === "ENOENT" ? missingToolMessage(bin) : e.message; });
     child.on("close", (code) => {
       if (buf.trim()) gotResult = this.handle(buf) || gotResult;
       this.finish(this.failure || (code === 0 && gotResult ? null : stderr.trim().slice(-600) || `No completed turn (exit ${code})`));
