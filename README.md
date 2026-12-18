@@ -26,6 +26,8 @@ New tasks start in **Backlog** (`tt create --ready`, the "Ready for pickup" box 
 
 Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`TT_CODEX_BIN` overrides the executable, otherwise prefer the ChatGPT app’s bundled CLI on macOS and fall back to `codex` on PATH; extra flags via `TT_CODEX_ARGS`). The picker lists models from that CLI’s `debug models` command and accepts custom IDs. No model is forced: set one per project in the board header ("Codex model") or globally with `TT_CODEX_MODEL`; otherwise the Codex CLI default applies. A session that exits non-zero within 15 seconds posts its last error line to the task card. When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
 
+**Delete** (task detail view, `tt delete <id>`, `DELETE /api/tasks/:id`, `delete_task` MCP tool) permanently removes a task, unlike Cancel which keeps the card. Subtasks are deleted with their parent; the confirmation dialog says how many. Deletion is refused while an agent session is running on the task or any subtask, naming the session and where it runs; stop it first. The task's worktree under `~/.my-task-tracker/worktrees/` and its local `task/<id>` branch are removed when present (a worktree created elsewhere, and a branch still checked out there, are kept); the GitHub PR is left untouched. Each deletion is recorded in the project's git events (`GET /api/projects/:id/git/events`, shown on the Git page) with the actor, the deleted ids and the git cleanup performed.
+
 ## Develop
 
 ```sh
@@ -71,13 +73,14 @@ tt inbox
 tt tree
 tt show <id>
 tt done <id>
+tt delete <id>    # permanent; removes subtasks, worktree and local branch
 ```
 
 Actor defaults to `human:$USER`. Override with `--as` or `TT_ACTOR`. Agents use `agent:<session>`.
 
 ## MCP
 
-`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `read_canvas`, `write_canvas`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running). `read_canvas(project, raw?)` returns a summary of the project's Excalidraw canvas (texts, labelled shapes, arrows as from/to, frames, groups); `raw=true` adds the element list. Same data over HTTP at `GET /api/projects/:ref/canvas/summary`. `write_canvas(project, ops)` draws: add text, add labelled shapes, add arrows between ids or labels, update, delete, clear; it goes through `PATCH /api/projects/:ref/canvas` (needs the board server) which builds the Excalidraw elements and pushes the document to open canvas pages over `GET /api/projects/:ref/canvas/stream`. No PNG export: Excalidraw's `exportToBlob`/`exportToSvg` need a browser DOM and fonts, which would mean bundling jsdom or a headless browser into the server for little gain over the summary.
+`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `read_canvas`, `write_canvas`, `delete_task`, `launch_agent`, `stop_agent`, `message_agent` (the last four need the board server running). `read_canvas(project, raw?)` returns a summary of the project's Excalidraw canvas (texts, labelled shapes, arrows as from/to, frames, groups); `raw=true` adds the element list. Same data over HTTP at `GET /api/projects/:ref/canvas/summary`. `write_canvas(project, ops)` draws: add text, add labelled shapes, add arrows between ids or labels, update, delete, clear; it goes through `PATCH /api/projects/:ref/canvas` (needs the board server) which builds the Excalidraw elements and pushes the document to open canvas pages over `GET /api/projects/:ref/canvas/stream`. No PNG export: Excalidraw's `exportToBlob`/`exportToSvg` need a browser DOM and fonts, which would mean bundling jsdom or a headless browser into the server for little gain over the summary.
 
 To use from another project:
 

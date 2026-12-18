@@ -540,6 +540,11 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .composer-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .composer small { color: var(--muted); margin-right: auto; }
 .composer [role="alert"] { color: var(--danger); }
+.confirm { display: grid; gap: 12px; }
+.confirm h2 { margin: 0; font-size: var(--fs-lg, 1.1rem); overflow-wrap: anywhere; }
+.confirm p { margin: 0; color: var(--muted); line-height: var(--lh-snug); }
+.confirm p.warn { color: var(--danger); display: flex; align-items: center; gap: 6px; }
+.confirm .composer-options { justify-content: flex-end; }
 
 .lucide { width: 1em; height: 1em; flex: none; vertical-align: -.15em; }
 button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5); }

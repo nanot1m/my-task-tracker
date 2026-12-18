@@ -3,6 +3,7 @@ import { Command } from "commander";
 import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, type Status, type Task } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
+import { deleteTask } from "./delete.js";
 
 const program = new Command()
   .name("tt")
@@ -127,6 +128,13 @@ program.command("done <id>").description("mark a task done")
   .option("-m, --message <text>")
   .action((id: string, o: { message?: string }) =>
     withStore((s, actor, opts) => { const t = s.setStatus(actor, id, "done", o.message); out(opts, t, () => fmt(t)); })());
+
+program.command("delete <id>").description("permanently delete a task and its subtasks; removes the task worktree and local branch, keeps any PR")
+  .action((id: string) =>
+    withStore((s, actor, opts) => {
+      const r = deleteTask(s, actor, id);
+      out(opts, r, () => [`deleted ${r.deleted.map((t) => t.id).join(", ")}`, ...r.cleanup].join("\n"));
+    })());
 
 program.command("artifact <id> <url>").description("attach a PR, branch, or file link")
   .option("-l, --label <text>")

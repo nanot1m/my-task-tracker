@@ -170,6 +170,12 @@ if (manage) server.registerTool("message_agent", {
   inputSchema: { id: z.string(), message: z.string() },
 }, ({ id, message }) => board(`/api/tasks/${id}/message`, { message }));
 
+if (manage) server.registerTool("delete_task", {
+  annotations: { destructiveHint: true },
+  description: "Permanently delete a task and all its subtasks. Unlike cancelling, nothing stays on the board. Refused while an agent session runs on the task or a subtask. Removes the task's worktree and local branch; any GitHub PR is left as is. Logged in the project git events.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => board(`/api/tasks/${encodeURIComponent(id)}`, {}, "DELETE"));
+
 if (manage) server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",
   inputSchema: { id: z.string() },

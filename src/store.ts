@@ -1005,6 +1005,48 @@ export class Store {
     ).all() as unknown as Event[];
   }
 
+  // Parent first, so callers can report the root and its subtasks separately.
+  subtree(id: string): Task[] {
+    const root = this.get(id);
+    const out: Task[] = [root];
+    for (let i = 0; i < out.length; i++) out.push(...this.list({ parent_id: out[i]!.id }));
+    return out;
+  }
+
+  assertDeletable(id: string): Task[] {
+    const tasks = this.subtree(id);
+    const ids = new Set(tasks.map((t) => t.id));
+    const live = this.activeSessions().find((s) => ids.has(s.task_id));
+    if (live) {
+      const where = live.task_id === id ? "" : ` on subtask ${live.task_id}`;
+      throw new StoreError(`cannot delete task ${id}: agent session ${live.id} is ${live.status}${where}; stop it first`);
+    }
+    return tasks;
+  }
+
+  deleteTask(actor: string, id: string, notes: string[] = []): Task[] {
+    return this.transaction(() => {
+      const tasks = this.assertDeletable(id);
+      const ids = tasks.map((t) => t.id);
+      const marks = ids.map(() => "?").join(", ");
+      this.db.prepare(`UPDATE sessions SET parent_id = NULL WHERE parent_id IN (SELECT id FROM sessions WHERE task_id IN (${marks}))`).run(...ids);
+      const del = (sql: string, args = ids) => this.db.prepare(`DELETE FROM ${sql.replaceAll("%", marks)}`).run(...args);
+      del("poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (%))");
+      del("polls WHERE task_id IN (%)");
+      del("sessions WHERE task_id IN (%)");
+      del("scheduling WHERE task_id IN (%)");
+      del("task_dependencies WHERE task_id IN (%) OR prerequisite IN (%)", [...ids, ...ids]);
+      del("events WHERE task_id IN (%)");
+      del("tasks WHERE id IN (%)");
+      const [root, ...children] = tasks as [Task, ...Task[]];
+      if (root.project_id) {
+        const body = [`deleted task ${root.id} "${root.title}"`, children.length ? `with ${children.length} subtask${children.length === 1 ? "" : "s"}: ${children.map((c) => c.id).join(", ")}` : "", ...notes].filter(Boolean).join("; ");
+        this.logGitAction(root.project_id, actor, "delete-task", body, true);
+      }
+      return tasks;
+    });
+  }
+
   tree(rootId?: string): (Task & { children: Task[] })[] {
     const all = this.list();
     const byParent = new Map<string | null, Task[]>();

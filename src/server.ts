@@ -15,6 +15,7 @@ import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
+import { deleteTask } from "./delete.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -32,8 +33,9 @@ const actor = defaultActor();
 const gitCache = new GitCache(Number(process.env.TT_GIT_CACHE_MS ?? 3000));
 const clients = new Set<ServerResponse>();
 const codexBin = codexBinary();
+const WORKTREE_DIR = join(homedir(), ".my-task-tracker", "worktrees");
 const sessions = new SessionManager(store, {
-  worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
+  worktreeDir: WORKTREE_DIR,
   fallbackCwd: WORKDIR,
   dbPath: DB_PATH,
   maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
@@ -266,6 +268,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
+  if (req.method === "DELETE" && !action) return json(res, 200, deleteTask(store, actor, id, WORKTREE_DIR));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -344,7 +347,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
-      if (req.method === "POST") { sessions.schedule(); broadcast(); }
+      if (req.method === "POST" || req.method === "DELETE") { sessions.schedule(); broadcast(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(res, path);
   } catch (e) {
