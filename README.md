@@ -1,5 +1,7 @@
 # my-task-tracker
 
+Landing page: https://nanot1m.github.io/my-task-tracker/
+
 Task tracker for a mixed team of humans and Claude Code agents. Local-only, SQLite, TypeScript.
 
 ## Setup
@@ -118,6 +120,8 @@ Keys: arrows or `hjkl` move between cards and columns, `g`/`G` jump to the first
 Actions on the selected card go through the board server's API; the line above the navigation hints lists the ones available right now with their keys: `R` run (opens an agent/model picker: `a` cycles the agent, `m`/`M` the model, `Enter` starts), `X` stop the agent, `t` take, `u` unassign, `m` Ready / Back to backlog, `d` done (warns when it would leave a PR unmerged), `M` merge the PR, `v` resolve conflicts, `x` cancel, `D` delete (the task with its subtasks and history; hidden while an agent runs), `o` reopen, `<`/`>` move to the neighbouring column, `K`/`J` reorder within the column, `n` new task, `N` new subtask of the selected card. Destructive actions ask `y/N` first. The task form takes a title and description (`Tab` switches field, `⌥Enter` adds a line, `^P` cycles the project, `^R` toggles Ready for pickup, `Enter` saves). API errors appear on the action line until you press `Esc`.
 
 ## Landing page
+
+The landing page is published at https://nanot1m.github.io/my-task-tracker/ by [`.github/workflows/pages.yml`](.github/workflows/pages.yml) on every push to `master` that touches `site/` (or by running the workflow manually). It needs GitHub Pages enabled with source "GitHub Actions"; set the `PAGES_CNAME` repository variable to serve a custom domain.
 
 `npm run build:site` builds the static site in `site/` to `site/dist`. Screenshots in `site/public/shots` come from a scratch database, never from real data: seed one with `TT_DB=/tmp/tt-demo/demo.db npx tsx site/scripts/seed-demo.ts <throwaway repo>`, start the server against it (`TT_DB=... PORT=4799 TT_DEV=1 npx tsx src/server.ts`), then run `npx tsx site/scripts/capture.mjs http://localhost:4799 <project id> <task id>` (headless Chrome, light and dark). `site/scripts/capture-tui.py` records a `tt ui` frame and `site/scripts/ansi-to-html.mjs` turns it into `site/src/tui.html`.
 
