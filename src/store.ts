@@ -17,6 +17,7 @@ export interface Project {
   path: string;
   auto_merge: boolean;
   auto_resolve: boolean;
+  reserve_chat_slot: boolean;
   codex_model: string | null;
   created_at: string;
 }
@@ -285,8 +286,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
-type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve"> & { auto_merge: number; auto_resolve: number };
-const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1 });
+type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve" | "reserve_chat_slot"> & { auto_merge: number; auto_resolve: number; reserve_chat_slot: number };
+const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1, reserve_chat_slot: r.reserve_chat_slot === 1 });
 type TaskRow = Omit<Task, "auto_merge"> & { auto_merge: number | null };
 const hydrateTask = (r: TaskRow): Task => ({ ...r, auto_merge: r.auto_merge === null ? null : r.auto_merge === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
@@ -335,6 +336,7 @@ export class Store {
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
     if (!columns("projects").includes("auto_resolve")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_resolve INTEGER NOT NULL DEFAULT 1");
+    if (!columns("projects").includes("reserve_chat_slot")) this.db.exec("ALTER TABLE projects ADD COLUMN reserve_chat_slot INTEGER NOT NULL DEFAULT 0");
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
@@ -409,6 +411,12 @@ export class Store {
   setAutoResolve(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET auto_resolve = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setReserveChatSlot(id: string, on: boolean): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET reserve_chat_slot = ? WHERE id = ?").run(on ? 1 : 0, id);
     return this.getProject(id);
   }
 
@@ -742,19 +750,37 @@ export class Store {
     return (this.db.prepare("SELECT * FROM events WHERE task_id = ? AND kind = 'conflict' ORDER BY id DESC LIMIT 1").get(id) as Event | undefined) ?? null;
   }
 
-  // Automatic conflict-resolution attempts on the given PR and the base commit of the latest one.
-  autoResolveAttempts(id: string, url: string): { count: number; lastBase: string | null } {
-    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'conflict' AND body LIKE 'auto-resolve started%' ORDER BY id").all(id) as unknown as { body: string }[];
+  // Attempts since the base branch last moved; `triggered` = GitHub re-reported conflicts since, `retry` = a human asked to bypass the guard once.
+  autoResolveAttempts(id: string, url: string, base: string | null = null): { count: number; lastBase: string | null; triggered: boolean; retry: boolean } {
+    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'conflict' ORDER BY id").all(id) as unknown as { body: string }[];
     const key = normalizeUrl(url);
     let count = 0;
     let lastBase: string | null = null;
+    let triggered = false;
+    let retry = false;
     for (const r of rows) {
-      const m = /^auto-resolve started \(base (\S+)\) (\S+)$/.exec(r.body);
-      if (!m || normalizeUrl(m[2]!) !== key) continue;
-      count++;
-      lastBase = m[1] === "unknown" ? null : m[1]!;
+      const m = /^(auto-resolve started|conflicts returned) \(base (\S+)\) (\S+)$/.exec(r.body);
+      if (m && normalizeUrl(m[3]!) === key) {
+        if (m[1] === "conflicts returned") { triggered = true; continue; }
+        const at = m[2] === "unknown" ? null : m[2]!;
+        if (at !== lastBase) count = 0;
+        count++;
+        lastBase = at;
+        triggered = false;
+        retry = false;
+        continue;
+      }
+      const rr = /^auto-resolve retry requested (\S+)$/.exec(r.body);
+      if (rr && normalizeUrl(rr[1]!) === key) retry = true;
     }
-    return { count, lastBase };
+    if (base !== null && lastBase !== base) count = 0;
+    return { count, lastBase, triggered, retry };
+  }
+
+  requestResolveRetry(actor: string, id: string): Task {
+    const url = this.pullRequest(id);
+    if (!url) throw new StoreError(`task ${id} has no pull request artifact`);
+    return this.recordConflict(actor, id, `auto-resolve retry requested ${url}`);
   }
 
   autoMergeCandidates(): { task: Task; url: string }[] {
@@ -866,6 +892,11 @@ export class Store {
 
   putPrStatus(url: string, status: PrStatus): CachedPrStatus {
     const fetched_at = now();
+    const prev = this.prStatuses().get(normalizeUrl(url));
+    if (prev?.mergeability === "clean" && status.mergeability === "conflicts") {
+      for (const p of this.pullRequests().filter((p) => normalizeUrl(p.url) === normalizeUrl(url) && p.task.status === "in_review"))
+        this.recordConflict("system", p.task.id, `conflicts returned (base ${status.base_oid ?? "unknown"}) ${p.url}`);
+    }
     this.db.prepare("INSERT INTO pr_status (url, status, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET status = excluded.status, fetched_at = excluded.fetched_at")
       .run(normalizeUrl(url), JSON.stringify(status), fetched_at);
     return { ...status, fetched_at };
@@ -1040,7 +1071,7 @@ export class Store {
       const conflicting = arts.find(a => a.conflicts && isPullRequest(a.url));
       const conflict_resolution = !conflicting ? null
         : session && session.status !== "exited" ? "resolving"
-        : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
+        : (({ count, retry }) => count >= MAX_AUTO_RESOLVE_ATTEMPTS && !retry)(this.autoResolveAttempts(t.id, conflicting.url, conflicting.pr?.base_oid ?? null)) ? "manual"
         : null;
       return {
         ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], auto_merge_effective: this.autoMerge(t), artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,

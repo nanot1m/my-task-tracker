@@ -607,6 +607,56 @@ describe("SessionManager", () => {
     await until(() => store.getSession(s.id).status === "exited", 6000);
   });
 
+  it("queues a chat message for the next slot ahead of Todo pickups and records the wait", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+    const busy = store.create("human:a", { title: "busy" });
+    mgr.run("human:a", busy.id);
+    const todo = store.create("human:a", { title: "todo", status: "todo" });
+    const chat = store.create("human:a", { title: "chat" });
+    expect(mgr.waiting()).toEqual([todo.id]);
+
+    const r = mgr.message(chat.id, "what is the status?", "human:a");
+    expect(r).toEqual({ session: null, queued: true });
+    expect(mgr.chatWaiting()).toEqual([chat.id]);
+    expect(mgr.pendingMessages(chat.id)).toEqual(["what is the status?"]);
+    expect(mgr.conversation(chat.id).at(-1)).toMatchObject({ role: "queued", kind: "next_in_line", text: "what is the status?" });
+    expect(store.get(chat.id).last_update).toBe("Waiting for a slot, next in line");
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.get(todo.id).status).toBe("todo");
+
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.schedule()).toEqual([]);
+    const active = store.activeSessions();
+    expect(active.map((s) => s.task_id)).toEqual([chat.id]);
+    expect(mgr.chatWaiting()).toEqual([]);
+    expect(mgr.pendingMessages(chat.id)).toEqual([]);
+    expect(store.get(todo.id).status).toBe("todo");
+    expect(store.events(chat.id).map((e) => e.body)).toContain(`resumed Claude Code as session ${active[0]!.id} with a message`);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("keeps one slot free for chat when a project reserves it", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 2 });
+    const project = store.addProject("p", tmpdir());
+    store.setReserveChatSlot(project.id, true);
+    expect(store.getProject(project.id).reserve_chat_slot).toBe(true);
+    const first = store.create("human:a", { title: "first", status: "todo" });
+    const second = store.create("human:a", { title: "second", status: "todo" });
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
+    expect(mgr.schedule()).toEqual([]);
+    expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for a slot, 1/2 running, one reserved for chat");
+
+    const chat = store.create("human:a", { title: "chat" });
+    const r = mgr.message(chat.id, "hello", "human:a");
+    expect(r.queued).toBe(false);
+    expect(store.activeSessions().map((s) => s.task_id).sort()).toEqual([first.id, chat.id].sort());
+    expect(mgr.message(store.create("human:a", { title: "late" }).id, "hi", "human:a").queued).toBe(true);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
   it("messages resume the same conversation and actor, and queue while a run is live", async () => {
     const { dir, store, mgr } = setup("true");
     const argsFile = join(dir, "args.txt");
@@ -830,26 +880,62 @@ describe("automatic conflict resolution", () => {
     await until(() => !store.activeSessions().length);
   });
 
-  it("retries once per new master commit and gives up after two attempts", async () => {
+  it("retries once per base commit, again after GitHub reports fresh conflicts, on request, and gives up after two attempts per base", async () => {
     const { store, mgr, conflicting } = conflictSetup("true");
     const url = "https://github.com/demo/repo/pull/2";
     const t = conflicting("x", url, "aaa");
     const resolved: string[] = [];
     mgr.onConflictResolved = (id) => resolved.push(id);
-    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
-    await until(() => resolved.length === 1);
+    const status = () => store.prStatuses().get(url)!;
+    const runOnce = async () => { expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]); const n = resolved.length; await until(() => resolved.length === n + 1); };
+    await runOnce();
     expect(mgr.schedule()).toEqual([]);
     expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: waiting for a new master commit (${url})`);
-    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "bbb" });
-    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
-    await until(() => resolved.length === 2);
-    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "ccc" });
+    store.putPrStatus(url, { ...status(), base_oid: "bbb" });
+    await runOnce();
+    expect(mgr.schedule()).toEqual([]);
+    store.putPrStatus(url, { ...status(), mergeability: "clean" });
+    store.putPrStatus(url, { ...status(), mergeability: "conflicts" });
+    expect(store.lastConflictEvent(t.id)?.body).toBe(`conflicts returned (base bbb) ${url}`);
+    await runOnce();
     expect(mgr.schedule()).toEqual([]);
     expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: needs manual conflict resolution (${url})`);
     expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBe("manual");
-    expect(store.autoResolveAttempts(t.id, url)).toEqual({ count: 2, lastBase: "bbb" });
+    expect(store.autoResolveAttempts(t.id, url, "bbb")).toEqual({ count: 2, lastBase: "bbb", triggered: false, retry: false });
+    store.requestResolveRetry("human:a", t.id);
+    expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBeNull();
+    await runOnce();
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBe("manual");
+    store.putPrStatus(url, { ...status(), base_oid: "ccc" });
+    expect(store.autoResolveAttempts(t.id, url, "ccc")).toEqual({ count: 0, lastBase: "bbb", triggered: false, retry: false });
+    await runOnce();
     expect(mgr.launch(t.id, { onResolved: () => {} }).task_id).toBe(t.id);
     await until(() => !store.activeSessions().length);
+  });
+
+  it("regression: four conflicting PRs retry once the remote base moves, even though local master never did", async () => {
+    const { dir, store, mgr, conflicting } = conflictSetup("true", { maxResolvers: 4 });
+    const repo = join(dir, "repo");
+    const localMaster = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim();
+    const url = (n: number) => `https://github.com/demo/repo/pull/${n}`;
+    const prs = [92, 96, 97, 99].map(n => ({ n, task: conflicting(`pr ${n}`, url(n), "f67852f") }));
+    const resolved: string[] = [];
+    mgr.onConflictResolved = (id) => resolved.push(id);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual(prs.map(p => p.task.id));
+    await until(() => resolved.length === 4);
+    for (let i = 0; i < 3; i++) expect(mgr.schedule()).toEqual([]);
+    for (const { n, task } of prs) {
+      expect(store.events(task.id).filter(e => e.kind === "conflict" && e.body.startsWith("auto-resolve")).map(e => e.body)).toEqual([
+        `auto-resolve started (base f67852f) ${url(n)}`, `auto-resolve skipped: waiting for a new master commit (${url(n)})`,
+      ]);
+    }
+    for (const { n } of prs) store.putPrStatus(url(n), { ...store.prStatuses().get(url(n))!, base_oid: "a9f149c" });
+    expect(execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim()).toBe(localMaster);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual(prs.map(p => p.task.id));
+    await until(() => resolved.length === 8);
+    for (const { n, task } of prs) expect(store.autoResolveAttempts(task.id, url(n), "a9f149c")).toMatchObject({ count: 1, lastBase: "a9f149c" });
+    expect(mgr.schedule()).toEqual([]);
   });
 
   it("skips drafts, human assignees, running sessions and projects that opted out, recording each reason once", async () => {

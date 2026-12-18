@@ -134,6 +134,15 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     if (following.current) jump("instant");
   }, [snapshot]);
 
+  // The pane keeps the chat mounted while hidden, where the log has no height to scroll; re-pin once it is laid out.
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => { if (following.current && el.clientHeight) jump("instant"); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     if (!arrival) return;
     if (following.current) jump("smooth");

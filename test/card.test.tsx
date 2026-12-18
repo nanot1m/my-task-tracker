@@ -77,7 +77,7 @@ test("the status row holds Chat and the time; the action row holds Run, the pick
 test("each state shows only its own actions and never a bare Cancel or Unassign", async () => {
   const expected: Record<string, string[]> = {
     backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
-    in_review: ["Merge PR", "Done"], in_review_conflicted: ["Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
+    in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
     parent_waiting: [], done: [], cancelled: [],
   };
   for (const [name, state] of Object.entries(states)) {
@@ -112,4 +112,19 @@ test("stylesheet resets the title button and flattens the launch group into an a
   expect(css).toMatch(/\.card \.launch \{ display: contents; \}/);
   expect(css).toMatch(/\.card \.actions \{[^}]*border-top: 0;/);
   expect(css).toMatch(/\.card-foot \.time \{[^}]*margin-left: auto;/);
+});
+
+test("a conflicting PR in review offers Retry resolve now unless a resolver is running", async () => {
+  const conflicting = { ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } };
+  const task = { ...base, ...states.in_review, artifacts: [conflicting] } as Task;
+  const labels = (host: HTMLElement) => [...host.querySelectorAll(".actions button")].map(b => b.textContent);
+  let r = await render(task);
+  expect(labels(r.host)).toContain("Retry resolve now");
+  r.unmount();
+  r = await render({ ...task, conflict_resolution: "resolving" });
+  expect(labels(r.host)).not.toContain("Retry resolve now");
+  r.unmount();
+  r = await render({ ...base, ...states.in_review } as Task);
+  expect(labels(r.host)).not.toContain("Retry resolve now");
+  r.unmount();
 });
