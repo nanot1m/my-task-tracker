@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Box, render, Text, useApp, useInput, useWindowSize } from "ink";
 import type { Event, Project, Status, Task } from "../store.js";
 import { Api, subscribe, type Mode } from "./client.js";
+import { Mutations } from "./actions.js";
+import { useTaskActions } from "./ActionBar.js";
 import {
   ago, assignees, COLUMNS, cycle, EMPTY_FILTERS, filterTasks, holder, kindGlyph, move, prChip, scrollWindow, usesColor,
   type Cursor, type Filters, type Tone, type UiTask,
@@ -113,7 +115,7 @@ function Detail({ api, task, projects, width, height, focused }:
   );
 }
 
-export function App({ api, initialProject }: { api: Api; initialProject?: string }) {
+export function App({ api, mutations, initialProject }: { api: Api; mutations: Mutations; initialProject?: string }) {
   const { exit } = useApp();
   const { columns: termWidth, rows: termHeight } = useWindowSize();
   const [tasks, setTasks] = useState<UiTask[]>([]);
@@ -150,7 +152,11 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
   const visibleCols = Math.max(1, Math.floor(boardWidth / COL_WIDTH));
   const nextColStart = scrollWindow(COLUMNS.length, visibleCols, safe.col, colStart);
   useEffect(() => { if (nextColStart !== colStart) setColStart(nextColStart); }, [nextColStart, colStart]);
-  const bodyHeight = termHeight - 2;
+  const actions = useTaskActions({
+    api: mutations, selected: selected ?? null, projects, projectId, color: COLOR,
+    column: selected ? { tasks: byStatus[safe.col] ?? [], index: safe.row } : undefined,
+  });
+  const bodyHeight = termHeight - 3 - actions.overlayHeight;
 
   const assigneeOptions = useMemo(() => ["", "unassigned", ...assignees(tasks)], [tasks]);
   const projectOptions = useMemo(() => [null, ...projects.map((p) => p.id)], [projects]);
@@ -163,6 +169,7 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
       else if (input && !key.ctrl && !key.meta) setFilters((f) => ({ ...f, query: f.query + input }));
       return;
     }
+    if (actions.onInput(input, key)) return;
     if (input === "q" || (key.ctrl && input === "c")) { if (detail) setDetailId(null); else exit(); return; }
     if (key.escape) { setDetailId(null); return; }
     if (key.return) { if (detail) setDetailId(null); else if (selected) setDetailId(selected.id); return; }
@@ -190,6 +197,8 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
   const hints = search ? "type to filter · Enter keep · Esc clear"
     : detail ? "j/k timeline · g/G ends · Enter/Esc/q close"
     : "←→↑↓ hjkl move · Enter detail · / search · p project · s status · a assignee · c clear · r refresh · q quit";
+  const actionLine = actions.error ? <Text color={paint("red")} wrap="truncate-end">⚠ {actions.error} <Text dimColor>(Esc to dismiss)</Text></Text>
+    : <Text wrap="truncate-end" color={paint(actions.active ? "cyan" : undefined)} dimColor={!actions.active}>{actions.help}</Text>;
   const cols = COLUMNS.slice(nextColStart, nextColStart + visibleCols);
 
   return (
@@ -210,8 +219,10 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
             {nextColStart + visibleCols < COLUMNS.length && <Text color={paint("cyan")}>›</Text>}
           </Box>
         )}
-        {detail && <Detail api={api} task={detail} projects={projects} width={sideBySide ? DETAIL_WIDTH : termWidth} height={bodyHeight} focused />}
+        {detail && <Detail api={api} task={detail} projects={projects} width={sideBySide ? DETAIL_WIDTH : termWidth} height={bodyHeight} focused={!actions.active} />}
       </Box>
+      {actions.overlay}
+      {actionLine}
       <Text dimColor wrap="truncate-end">{hints}</Text>
     </Box>
   );
@@ -220,6 +231,6 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
 export const runUi = async ({ server, project }: { server: string; project?: string }) => {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("tt ui needs an interactive terminal");
   const api = new Api(server);
-  const app = render(<App api={api} initialProject={project} />, { alternateScreen: true, exitOnCtrlC: false });
+  const app = render(<App api={api} mutations={new Mutations(server)} initialProject={project} />, { alternateScreen: true, exitOnCtrlC: false });
   await app.waitUntilExit();
 };

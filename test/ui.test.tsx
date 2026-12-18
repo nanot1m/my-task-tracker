@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { expect, test, vi } from "vitest";
 import { ago, cycle, filterTasks, holder, move, prChip, scrollWindow, usesColor, type UiTask } from "../src/ui/board.js";
 import { Api, parseSse, subscribe } from "../src/ui/client.js";
+import { Mutations } from "../src/ui/actions.js";
 
 const task = (id: string, fields: Partial<UiTask> = {}): UiTask => ({
   id, title: `Task ${id}`, description: "", status: "todo", project_id: "p", parent_id: null, depth: 0, created_by: "human:a", assignee: null,
@@ -161,6 +162,7 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
     const u = String(url);
     if (u.endsWith("/api/projects")) return Response.json([{ id: "p", name: "Alpha", path: "/a" }, { id: "q", name: "Beta", path: "/b" }]);
     if (u.endsWith("/api/stream")) return sseResponse([JSON.stringify(tasks)], true);
+    if (u.endsWith("/api/codex-models")) return Response.json([]);
     if (u.endsWith("/api/tasks/t1")) return Response.json({ ...tasks[1], events: [
       { id: 1, task_id: "t1", actor: "human:bob", kind: "created", body: "Ship the TUI", created_at: "2026-12-18T10:00:00.000Z" },
       { id: 2, task_id: "t1", actor: "agent:6a6dc1", kind: "update", body: "writing tests", created_at: "2026-12-18T10:05:00.000Z" },
@@ -169,7 +171,7 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
   });
   const stdout = new FakeStdout();
   const stdin = new FakeStdin();
-  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch) }), {
+  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch), mutations: new Mutations("http://x", fetchImpl as never) }), {
     stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false,
   });
   const settle = () => new Promise((r) => setTimeout(r, 30));
