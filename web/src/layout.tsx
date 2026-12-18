@@ -95,18 +95,35 @@ export function Divider({ panel, width, side, onResize, onReset }: {
   panel: Panel; width: number; side: "left" | "right";
   onResize: (p: Panel, w: number) => void; onReset: (p: Panel) => void;
 }) {
-  const drag = useRef<{ x: number; w: number } | null>(null);
+  const drag = useRef<{ x: number; w: number; layout: HTMLElement | null } | null>(null);
+  const frame = useRef(0);
+  const live = useRef(width);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    drag.current = { x: e.clientX, w: width };
+    drag.current = { x: e.clientX, w: width, layout: e.currentTarget.closest<HTMLElement>(".layout") };
+    live.current = width;
     e.currentTarget.setPointerCapture(e.pointerId);
     document.body.classList.add("resizing");
   };
+  // Dragging only moves the CSS variable; React state is committed once on release so the app does not re-render per frame.
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
     const dx = e.clientX - drag.current.x;
-    onResize(panel, drag.current.w + (side === "left" ? dx : -dx));
+    live.current = clamp(panel, drag.current.w + (side === "left" ? dx : -dx));
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      drag.current?.layout?.style.setProperty(`--${panel}-w`, `${live.current}px`);
+    });
   };
-  const onPointerUp = () => { drag.current = null; document.body.classList.remove("resizing"); };
+  const onPointerUp = () => {
+    if (!drag.current) return;
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    drag.current.layout?.style.setProperty(`--${panel}-w`, `${live.current}px`);
+    drag.current = null;
+    document.body.classList.remove("resizing");
+    onResize(panel, live.current);
+  };
   const onKeyDown = (e: React.KeyboardEvent) => {
     const step = e.shiftKey ? 40 : 10;
     const dir = side === "left" ? 1 : -1;

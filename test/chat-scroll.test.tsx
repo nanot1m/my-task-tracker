@@ -16,10 +16,11 @@ class FakeSource {
   emit(e: unknown) { this.onmessage?.({ data: JSON.stringify(e) }); }
 }
 
-let observers: Array<{ el: Element; cb: () => void }> = [];
+let observers: Array<{ el: Element; cb: (entries: ResizeObserverEntry[]) => void }> = [];
 class FakeResizeObserver {
-  constructor(private cb: () => void) {}
+  constructor(private cb: (entries: ResizeObserverEntry[]) => void) {}
   observe(el: Element) { observers.push({ el, cb: this.cb }); }
+  unobserve() {}
   disconnect() {}
 }
 
@@ -62,7 +63,7 @@ test("history and a revealed panel position instantly; only live messages animat
   expect(observers.map((o) => o.el)).toContain(log);
   Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
   const before = behaviors().length;
-  await act(async () => observers.forEach((o) => o.cb()));
+  await act(async () => observers.forEach((o) => o.cb([])));
   expect(behaviors().slice(before)).toEqual(["instant"]);
 
   await act(async () => sources[0]!.emit({ type: "text", text: "new" }));
@@ -74,7 +75,7 @@ test("history and a revealed panel position instantly; only live messages animat
 test("a hidden log does not re-pin on resize", async () => {
   const { host, unmount } = await mount();
   const before = behaviors().length;
-  await act(async () => observers.forEach((o) => o.cb()));
+  await act(async () => observers.forEach((o) => o.cb([])));
   expect(behaviors().length).toBe(before);
   expect(host.querySelector(".chat-log")).toBeTruthy();
   await unmount();

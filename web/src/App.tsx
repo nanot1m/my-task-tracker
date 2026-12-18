@@ -13,6 +13,7 @@ import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
+import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover } from "./popover";
@@ -724,12 +725,24 @@ function FollowUp({ id, live }: { id: string; live: boolean }) {
   );
 }
 
+// Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
+const markdownCache = new Map<string, string>();
+const renderMarkdown = (text: string) => {
+  let html = markdownCache.get(text);
+  if (html === undefined) {
+    html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
+      ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
+      ALLOWED_ATTR: ["href", "title"],
+      ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    });
+    if (markdownCache.size >= 2000) markdownCache.delete(markdownCache.keys().next().value!);
+    markdownCache.set(text, html);
+  }
+  return html;
+};
+
 const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
-    ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
-    ALLOWED_ATTR: ["href", "title"],
-    ALLOWED_URI_REGEXP: /^https?:\/\//i,
-  });
+  const html = renderMarkdown(text);
   return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
 });
 
@@ -790,6 +803,9 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
   const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
+  const body = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const win = useWindow(body, list, tab === "Activity" ? activity?.items.length ?? 0 : 0, 72);
   useEffect(() => {
     let stop = false;
     let timer: number;
@@ -820,7 +836,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
         <span className="detail-id">#{t.id}</span>
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
-      <div className="detail-body">
+      <div className="detail-body" ref={body}>
         <div className="parent">
           {project?.name}{project && parent && " › "}
           {parent && <TaskLink id={parent.id} onOpen={onOpen}>{parent.title}</TaskLink>}
@@ -883,13 +899,15 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
             </li>)}</ol>
           </div>
         )}
-        <ol className="timeline">
-          {activity?.items.map((item, i) => <li key={i}>
+        <ol className="timeline" ref={list}>
+          {win.padTop > 0 && <li className="pad" style={{ height: win.padTop }} aria-hidden />}
+          {activity?.items.slice(win.start, win.end).map((item, k) => <li key={win.start + k} ref={win.measure(win.start + k)}>
             <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
             {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
             {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
             {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}
           </li>)}
+          {win.padBottom > 0 && <li className="pad" style={{ height: win.padBottom }} aria-hidden />}
         </ol>
         {!activity && !error && <SkeletonLines n={3} />}
         </>}

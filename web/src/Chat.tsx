@@ -1,5 +1,6 @@
 import { Paperclip, Wrench, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useWindow } from "./virtual";
 import { AGENT_NAMES, AgentModelPicker, type Agent } from "./AgentModelPicker";
 
 type Planner = { agent: Agent; model: string; access?: string };
@@ -23,6 +24,21 @@ const toolLabel = (e: Extract<ChatEvent, { type: "tool" }>) => {
   const title = typeof i.title === "string" ? `: ${i.title}` : typeof i.question === "string" ? `: ${i.question}` : "";
   return `${e.name}${id}${title}`;
 };
+
+type Message = Extract<ChatEvent, { type: "user" | "text" | "tool" | "error" }>;
+const isMessage = (e: ChatEvent): e is Message => e.type === "user" || e.type === "text" || e.type === "tool" || e.type === "error";
+
+const Row = memo(function Row({ e, measure }: { e: Message; measure: (el: HTMLElement | null) => void }) {
+  return e.type === "user" ? (
+    <div ref={measure} className="msg user">
+      {e.text}
+      {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
+    </div>
+  )
+  : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? label(e.planner) : "Claude Code"}</small>{e.text}</div>
+  : e.type === "tool" ? <div ref={measure} className="msg tool" title={toolLabel(e)}><Wrench />{toolLabel(e)}</div>
+  : <div ref={measure} className="msg error">{e.text}</div>;
+});
 
 interface Pending { name: string; type: string; data: string; preview?: string }
 
@@ -54,6 +70,8 @@ export function Chat({ project }: { project: { id: string; name: string } | null
   const [snapshot, setSnapshot] = useState(0);
   const [arrival, setArrival] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
+  const messages = useMemo(() => events.filter(isMessage), [events]);
+  const win = useWindow(log, log, messages.length, 56);
 
   const addFiles = async (list: FileList | File[] | null) => {
     if (!list) return;
@@ -128,7 +146,15 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     animating.current = behavior === "smooth";
     setUnread(false);
     el.scrollTo({ top: el.scrollHeight, behavior });
+    win.update();
   };
+
+  // Rows measured after a render (or reflowed by a resize) move the bottom; keep it pinned while following.
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || !following.current || !el.clientHeight) return;
+    if (el.scrollHeight - el.clientHeight - el.scrollTop > 1) el.scrollTo({ top: el.scrollHeight, behavior: animating.current ? "smooth" : "instant" });
+  });
 
   useLayoutEffect(() => {
     if (following.current) jump("instant");
@@ -203,18 +229,9 @@ export function Chat({ project }: { project: { id: string; name: string } | null
       <div className="chat-log" ref={log} onScroll={trackScroll}>
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
         {project && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
-        {events.map((e, i) =>
-          e.type === "user" ? (
-            <div key={e.id ?? i} className="msg user">
-              {e.text}
-              {e.files && <div className="files">{e.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
-            </div>
-          )
-          : e.type === "text" ? <div key={i} className="msg bot"><small className="planner-name">{e.planner ? label(e.planner) : "Claude Code"}</small>{e.text}</div>
-          : e.type === "tool" ? <div key={i} className="msg tool" title={toolLabel(e)}><Wrench />{toolLabel(e)}</div>
-          : e.type === "error" ? <div key={i} className="msg error">{e.text}</div>
-          : null,
-        )}
+        {win.padTop > 0 && <div className="pad" style={{ height: win.padTop }} />}
+        {messages.slice(win.start, win.end).map((e, k) => <Row key={win.start + k} e={e} measure={win.measure(win.start + k)} />)}
+        {win.padBottom > 0 && <div className="pad" style={{ height: win.padBottom }} />}
         {busy && <div key="thinking" className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
         {queue.map((q) => (
           <div key={q.id} className="msg user queued">
