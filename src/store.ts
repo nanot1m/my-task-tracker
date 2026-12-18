@@ -45,6 +45,8 @@ export interface Task {
   assignee: string | null;
   last_update: string | null;
   position: number;
+  // null inherits the project toggle; see Store.autoMerge.
+  auto_merge: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -78,6 +80,7 @@ export interface CreateInput {
   project?: string | null;
   parent_id?: string | null;
   assignee?: string | null;
+  auto_merge?: boolean;
 }
 
 export const AGENTS = ["claude", "codex"] as const;
@@ -104,6 +107,7 @@ export interface Session {
   exit_reason: ExitReason | null;
   started_at: string;
   ended_at: string | null;
+  resolving: 0 | 1;
 }
 
 export interface AgentGraph {
@@ -138,11 +142,15 @@ export interface PrStatus {
   review: ReviewState;
   mergeability: Mergeability;
   base_oid?: string | null;
+  created_at?: string | null;
   error: string | null;
 }
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
 
 export interface BoardTask extends Task {
+  depends_on: string[];
+  blocked_by: string[];
+  auto_merge_effective: boolean;
   artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
@@ -152,6 +160,10 @@ export interface BoardTask extends Task {
 }
 
 export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;
+
+export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
+export const LIMIT_KEYS: (keyof Limits)[] = ["max_sessions", "max_per_goal", "max_resolvers"];
+export const LIMIT_RANGE = { min: 1, max: 20 };
 
 export class StoreError extends Error {}
 
@@ -222,7 +234,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   exit_code INTEGER,
   exit_reason TEXT,
   started_at TEXT NOT NULL,
-  ended_at TEXT
+  ended_at TEXT,
+  resolving INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
 CREATE TABLE IF NOT EXISTS polls (
@@ -269,11 +282,14 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(project_id, session_id);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
 type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve" | "reserve_chat_slot"> & { auto_merge: number; auto_resolve: number; reserve_chat_slot: number };
 const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1, reserve_chat_slot: r.reserve_chat_slot === 1 });
+type TaskRow = Omit<Task, "auto_merge"> & { auto_merge: number | null };
+const hydrateTask = (r: TaskRow): Task => ({ ...r, auto_merge: r.auto_merge === null ? null : r.auto_merge === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
 type Artifact = { label: string | null; url: string };
 const parseArtifact = (body: string): Artifact => {
@@ -324,12 +340,14 @@ export class Store {
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    if (!columns("tasks").includes("auto_merge")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
     if (!columns("sessions").includes("model")) this.db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     if (!columns("sessions").includes("exit_reason")) this.db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
+    if (!columns("sessions").includes("resolving")) this.db.exec("ALTER TABLE sessions ADD COLUMN resolving INTEGER NOT NULL DEFAULT 0");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
     if (!columns("tasks").includes("position")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");
@@ -408,6 +426,23 @@ export class Store {
     return this.getProject(id);
   }
 
+  // Persisted caps win over the server's defaults so a change applies without a restart.
+  limits(defaults: Limits): Limits {
+    const rows = this.db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+    const stored = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
+    return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal, max_resolvers: stored.max_resolvers ?? defaults.max_resolvers };
+  }
+
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits {
+    for (const key of LIMIT_KEYS) {
+      if (patch[key] === undefined) continue;
+      const n = Number(patch[key]);
+      if (!Number.isInteger(n) || n < LIMIT_RANGE.min || n > LIMIT_RANGE.max) throw new StoreError(`${key} must be an integer between ${LIMIT_RANGE.min} and ${LIMIT_RANGE.max}`);
+      this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(n));
+    }
+    return this.limits(defaults);
+  }
+
   resolveProject(ref: string): Project {
     const p = this.findProject(ref);
     if (!p) throw new StoreError(`project ${ref} not found; known: ${this.projects().map((x) => x.name).join(", ") || "none"}`);
@@ -458,9 +493,22 @@ export class Store {
   }
 
   get(id: string): Task {
-    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Task | undefined;
+    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined;
     if (!row) throw new StoreError(`task ${id} not found`);
-    return row;
+    return hydrateTask(row);
+  }
+
+  // Task setting first, then the project toggle; tasks without a project never auto-merge.
+  autoMerge(task: Task): boolean {
+    if (task.auto_merge !== null) return task.auto_merge;
+    return task.project_id ? this.getProject(task.project_id).auto_merge : false;
+  }
+
+  setTaskAutoMerge(actor: string, id: string, on: boolean): Task {
+    this.get(id);
+    this.db.prepare("UPDATE tasks SET auto_merge = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, now(), id);
+    this.log(id, actor, "update", `auto-merge ${on ? "on" : "off"}`);
+    return this.get(id);
   }
 
   list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] {
@@ -474,7 +522,7 @@ export class Store {
       else { where.push("parent_id = ?"); args.push(filter.parent_id); }
     }
     const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY position, created_at`;
-    return this.db.prepare(sql).all(...args) as unknown as Task[];
+    return (this.db.prepare(sql).all(...args) as unknown as TaskRow[]).map(hydrateTask);
   }
 
   events(taskId: string): Event[] {
@@ -497,6 +545,52 @@ export class Store {
   unmetDependencies(id: string): string[] {
     return (this.db.prepare(`SELECT t.id FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
       WHERE d.task_id = ? AND t.status != 'done' ORDER BY t.created_at`).all(id) as { id: string }[]).map((r) => r.id);
+  }
+
+  dependencies(id: string): string[] {
+    return (this.db.prepare(`SELECT t.id FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      WHERE d.task_id = ? ORDER BY t.position, t.created_at`).all(id) as { id: string }[]).map((r) => r.id);
+  }
+
+  setDependencies(actor: string, id: string, dependsOn: string[]): Task {
+    const task = this.get(id);
+    if (!Array.isArray(dependsOn) || dependsOn.some((d) => typeof d !== "string")) throw new StoreError("depends_on must be an array of task IDs");
+    const wanted = [...new Set(dependsOn)];
+    for (const dependency of wanted) {
+      if (dependency === id) throw new StoreError("a task cannot depend on itself");
+      this.get(dependency);
+      for (let ancestor = task.parent_id; ancestor; ancestor = this.get(ancestor).parent_id)
+        if (ancestor === dependency) throw new StoreError("cannot depend on an ancestor");
+      if (this.dependsOn(dependency, id)) throw new StoreError(`#${dependency} already runs after #${id}`);
+    }
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM task_dependencies WHERE task_id = ?").run(id);
+      for (const dependency of wanted) this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
+      this.log(id, actor, "update", wanted.length ? `runs after ${wanted.map((d) => "#" + d).join(", ")}` : "runs in any order");
+    });
+    return this.get(id);
+  }
+
+  private dependsOn(id: string, target: string, seen = new Set<string>()): boolean {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return this.dependencies(id).some((d) => d === target || this.dependsOn(d, target, seen));
+  }
+
+  unfinishedChildren(id: string): Task[] {
+    return this.list({ parent_id: id }).filter((c) => c.status !== "done" && c.status !== "cancelled");
+  }
+
+  // A parent is only worked on, by a person or a verification agent, after every subtask has finished.
+  private assertChildrenFinished(id: string) {
+    const pending = this.unfinishedChildren(id);
+    if (pending.length) throw new StoreError(`task ${id} has unfinished subtasks: ${pending.map((c) => `#${c.id} "${c.title}"`).join(", ")}`);
+  }
+
+  // Run on a goal with unfinished children queues it without moving it, so its entry is found here rather than in In progress.
+  queued(): Task[] {
+    return this.db.prepare(`SELECT t.* FROM tasks t JOIN scheduling s ON s.task_id = t.id
+      WHERE s.automatic = 0 AND t.status NOT IN ('done', 'cancelled') ORDER BY t.position, t.created_at`).all() as unknown as Task[];
   }
 
   scheduling(id: string) {
@@ -523,7 +617,7 @@ export class Store {
     return this.transaction(() => {
       const t = this.get(id);
       if (automatic && (t.status !== "todo" || t.assignee || this.sessionsForTask(id).length)) return false;
-      if (t.status !== "in_progress") this.setStatus(actor, id, "in_progress");
+      if (t.status !== "in_progress" && !this.unfinishedChildren(id).length) this.setStatus(actor, id, "in_progress");
       this.db.prepare("INSERT OR IGNORE INTO scheduling(task_id, automatic, options) VALUES (?, ?, ?)")
         .run(id, Number(automatic), JSON.stringify(options));
       return true;
@@ -541,16 +635,17 @@ export class Store {
   pickup(id: string): boolean {
     return this.transaction(() => {
       const t = this.get(id);
-      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id)) return false;
+      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id) || this.unfinishedChildren(id).length) return false;
+      const options = this.scheduling(id)?.options ?? {};
       this.setStatus("system", id, "in_progress");
-      return this.reserveLaunch(id);
+      return this.reserveLaunch(id, options);
     });
   }
 
-  reserveLaunch(id: string): boolean {
+  reserveLaunch(id: string, options: object = {}): boolean {
     return this.db.prepare(`INSERT INTO scheduling(task_id, automatic, options, attempted)
-      SELECT id, 0, '{}', 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
-      ON CONFLICT(task_id) DO UPDATE SET attempted = 1 WHERE attempted = 0`).run(id).changes === 1;
+      SELECT id, 0, ?, 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
+      ON CONFLICT(task_id) DO UPDATE SET attempted = 1 WHERE attempted = 0`).run(JSON.stringify(options), id).changes === 1;
   }
 
   create(actor: string, input: CreateInput): Task {
@@ -580,11 +675,12 @@ export class Store {
     if (status !== "backlog" && status !== "todo") throw new StoreError("a new task starts in backlog or todo");
     const id = newId();
     const ts = now();
+    const autoMerge = input.auto_merge ?? (projectId ? this.getProject(projectId).auto_merge : null);
     this.transaction(() => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
@@ -600,6 +696,7 @@ export class Store {
     if (task.status === "done" || task.status === "cancelled") {
       throw new StoreError(`task ${id} is ${task.status}`);
     }
+    this.assertChildrenFinished(id);
     this.db.prepare("UPDATE tasks SET assignee = ?, status = 'in_progress', updated_at = ? WHERE id = ?").run(actor, now(), id);
     this.log(id, actor, "claimed", "");
     return this.get(id);
@@ -653,32 +750,53 @@ export class Store {
     return (this.db.prepare("SELECT * FROM events WHERE task_id = ? AND kind = 'conflict' ORDER BY id DESC LIMIT 1").get(id) as Event | undefined) ?? null;
   }
 
-  // Automatic conflict-resolution attempts on the given PR and the base commit of the latest one.
-  autoResolveAttempts(id: string, url: string): { count: number; lastBase: string | null } {
-    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'conflict' AND body LIKE 'auto-resolve started%' ORDER BY id").all(id) as unknown as { body: string }[];
+  // Attempts since the base branch last moved; `triggered` = GitHub re-reported conflicts since, `retry` = a human asked to bypass the guard once.
+  autoResolveAttempts(id: string, url: string, base: string | null = null): { count: number; lastBase: string | null; triggered: boolean; retry: boolean } {
+    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'conflict' ORDER BY id").all(id) as unknown as { body: string }[];
     const key = normalizeUrl(url);
     let count = 0;
     let lastBase: string | null = null;
+    let triggered = false;
+    let retry = false;
     for (const r of rows) {
-      const m = /^auto-resolve started \(base (\S+)\) (\S+)$/.exec(r.body);
-      if (!m || normalizeUrl(m[2]!) !== key) continue;
-      count++;
-      lastBase = m[1] === "unknown" ? null : m[1]!;
+      const m = /^(auto-resolve started|conflicts returned) \(base (\S+)\) (\S+)$/.exec(r.body);
+      if (m && normalizeUrl(m[3]!) === key) {
+        if (m[1] === "conflicts returned") { triggered = true; continue; }
+        const at = m[2] === "unknown" ? null : m[2]!;
+        if (at !== lastBase) count = 0;
+        count++;
+        lastBase = at;
+        triggered = false;
+        retry = false;
+        continue;
+      }
+      const rr = /^auto-resolve retry requested (\S+)$/.exec(r.body);
+      if (rr && normalizeUrl(rr[1]!) === key) retry = true;
     }
-    return { count, lastBase };
+    if (base !== null && lastBase !== base) count = 0;
+    return { count, lastBase, triggered, retry };
   }
 
-  // Tasks whose latest merge event is an auto-merge skip that only waited on GitHub.
-  pendingAutoMerges(): string[] {
-    const rows = this.db.prepare(`SELECT task_id, body FROM events m
-      WHERE m.id IN (SELECT MAX(id) FROM events WHERE kind = 'merge' GROUP BY task_id)
-        AND NOT EXISTS (
-          SELECT 1 FROM events s WHERE s.task_id = m.task_id AND s.id > m.id
-            AND s.kind = 'status' AND s.actor LIKE 'human:%' AND s.body LIKE 'done%'
-        )
-      ORDER BY m.id`)
-      .all() as unknown as { task_id: string; body: string }[];
-    return rows.filter((r) => { const d = parseMerge(r.body); return d && d.auto && isWaiting(d) && !this.manuallyDone(r.task_id); }).map((r) => r.task_id);
+  requestResolveRetry(actor: string, id: string): Task {
+    const url = this.pullRequest(id);
+    if (!url) throw new StoreError(`task ${id} has no pull request artifact`);
+    return this.recordConflict(actor, id, `auto-resolve retry requested ${url}`);
+  }
+
+  autoMergeCandidates(): { task: Task; url: string }[] {
+    const out: { task: Task; url: string }[] = [];
+    for (const task of this.list()) {
+      if (!["in_review", "done"].includes(task.status) || !this.autoMerge(task) || this.manuallyDone(task.id)) continue;
+      const url = this.pullRequest(task.id);
+      if (!url || !this.awaitingMerge(task.id)) continue;
+      out.push({ task, url });
+    }
+    return out;
+  }
+
+  lastMerge(id: string): MergeDecision | null {
+    const last = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'merge' ORDER BY id DESC LIMIT 1").get(id);
+    return last ? parseMerge(String(last.body)) : null;
   }
 
   // Reopening clears the override. A late agent "done" must not re-enable auto-merge.
@@ -690,7 +808,8 @@ export class Store {
   }
 
   setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge"): Task {
-    this.get(id);
+    const task = this.get(id);
+    if (status === "in_progress" && task.status !== "in_progress") this.assertChildrenFinished(id);
     if (actor.startsWith("agent:") && status === "in_review" && this.scheduling(id)?.attempted) {
       const pending = this.list({ parent_id: id }).find(child => child.status !== "done" || this.awaitingMerge(child.id));
       if (pending) throw new StoreError(`Child ${pending.id} still needs completion or PR merge before review`);
@@ -700,7 +819,18 @@ export class Store {
     this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
       .run(status, message ?? null, now(), id);
     this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
+    if ((status === "done" || status === "cancelled") && task.parent_id) this.readyForVerification(task.parent_id);
     return this.get(id);
+  }
+
+  // The last finished child makes its parent ready: a Backlog parent moves to Todo, keeping the options Run chose.
+  private readyForVerification(id: string) {
+    const parent = this.get(id);
+    if (this.unfinishedChildren(id).length || (parent.status !== "backlog" && parent.status !== "todo")) return;
+    if (parent.status === "todo") { this.update("system", id, "ready for verification"); return; }
+    const entry = this.scheduling(id);
+    this.setStatus("system", id, "todo", "ready for verification");
+    if (entry && !entry.automatic) this.db.prepare("INSERT INTO scheduling(task_id, automatic, options) VALUES (?, 0, ?)").run(id, JSON.stringify(entry.options));
   }
 
   // Reorders skip the event log and updated_at so dragging cards around does not read as task activity.
@@ -749,6 +879,12 @@ export class Store {
     return this.get(id);
   }
 
+  // When the PR was first attached; the fallback for PR age before GitHub reports created_at.
+  artifactAddedAt(id: string, url: string): string {
+    const rows = this.db.prepare("SELECT body, created_at FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string; created_at: string }[];
+    return rows.find((r) => normalizeUrl(parseArtifact(r.body).url) === normalizeUrl(url))?.created_at ?? now();
+  }
+
   artifacts(id: string): Artifact[] {
     const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string }[];
     return dedupeArtifacts(rows.map((r) => parseArtifact(r.body)));
@@ -756,6 +892,11 @@ export class Store {
 
   putPrStatus(url: string, status: PrStatus): CachedPrStatus {
     const fetched_at = now();
+    const prev = this.prStatuses().get(normalizeUrl(url));
+    if (prev?.mergeability === "clean" && status.mergeability === "conflicts") {
+      for (const p of this.pullRequests().filter((p) => normalizeUrl(p.url) === normalizeUrl(url) && p.task.status === "in_review"))
+        this.recordConflict("system", p.task.id, `conflicts returned (base ${status.base_oid ?? "unknown"}) ${p.url}`);
+    }
     this.db.prepare("INSERT INTO pr_status (url, status, fetched_at) VALUES (?, ?, ?) ON CONFLICT(url) DO UPDATE SET status = excluded.status, fetched_at = excluded.fetched_at")
       .run(normalizeUrl(url), JSON.stringify(status), fetched_at);
     return { ...status, fetched_at };
@@ -912,6 +1053,13 @@ export class Store {
     };
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
     const polls = new Map(this.openPolls().map((p) => [p.task_id, p]));
+    const dependsOn = new Map<string, string[]>();
+    const blockedBy = new Map<string, string[]>();
+    for (const d of this.db.prepare(`SELECT d.task_id, d.prerequisite, t.status FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      ORDER BY t.position, t.created_at`).all() as unknown as { task_id: string; prerequisite: string; status: Status }[]) {
+      dependsOn.set(d.task_id, [...(dependsOn.get(d.task_id) ?? []), d.prerequisite]);
+      if (d.status !== "done") blockedBy.set(d.task_id, [...(blockedBy.get(d.task_id) ?? []), d.prerequisite]);
+    }
     const sessions = new Map<string, Session>();
     for (const s of this.db.prepare("SELECT * FROM sessions ORDER BY started_at").all() as unknown as Session[]) {
       const prev = sessions.get(s.task_id);
@@ -923,10 +1071,10 @@ export class Store {
       const conflicting = arts.find(a => a.conflicts && isPullRequest(a.url));
       const conflict_resolution = !conflicting ? null
         : session && session.status !== "exited" ? "resolving"
-        : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
+        : (({ count, retry }) => count >= MAX_AUTO_RESOLVE_ATTEMPTS && !retry)(this.autoResolveAttempts(t.id, conflicting.url, conflicting.pr?.base_oid ?? null)) ? "manual"
         : null;
       return {
-        ...t, artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
+        ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], auto_merge_effective: this.autoMerge(t), artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
       };
     });
   }
@@ -937,15 +1085,15 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string } = {}): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string; resolving?: boolean } = {}): Session {
     this.get(taskId);
     const parentId = opts.parentId ?? null;
     const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
     if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at, resolving) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now(), opts.resolving ? 1 : 0);
     return this.getSession(id);
   }
 
@@ -1011,6 +1159,49 @@ export class Store {
          AND e.id = (SELECT MAX(id) FROM events WHERE task_id = t.id AND kind = 'needs_human')
        ORDER BY e.id`,
     ).all() as unknown as Event[];
+  }
+
+  // Parent first, so callers can report the root and its subtasks separately.
+  subtree(id: string): Task[] {
+    const root = this.get(id);
+    const out: Task[] = [root];
+    for (let i = 0; i < out.length; i++) out.push(...this.list({ parent_id: out[i]!.id }));
+    return out;
+  }
+
+  assertDeletable(id: string): Task[] {
+    const tasks = this.subtree(id);
+    const ids = new Set(tasks.map((t) => t.id));
+    const live = this.activeSessions().find((s) => ids.has(s.task_id));
+    if (live) {
+      const where = live.task_id === id ? "" : ` on subtask ${live.task_id}`;
+      throw new StoreError(`task ${id} has a running session (${live.id}${where}); stop it first`);
+    }
+    return tasks;
+  }
+
+  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
+  delete(actor: string, id: string, notes: string[] = []): { deleted: string[] } {
+    return this.transaction(() => {
+      const tasks = this.assertDeletable(id);
+      const ids = tasks.map((t) => t.id);
+      const marks = ids.map(() => "?").join(", ");
+      this.db.prepare(`UPDATE sessions SET parent_id = NULL WHERE parent_id IN (SELECT id FROM sessions WHERE task_id IN (${marks}))`).run(...ids);
+      const del = (sql: string, args = ids) => this.db.prepare(`DELETE FROM ${sql.replaceAll("%", marks)}`).run(...args);
+      del("poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (%))");
+      del("polls WHERE task_id IN (%)");
+      del("sessions WHERE task_id IN (%)");
+      del("scheduling WHERE task_id IN (%)");
+      del("task_dependencies WHERE task_id IN (%) OR prerequisite IN (%)", [...ids, ...ids]);
+      del("events WHERE task_id IN (%)");
+      del("tasks WHERE id IN (%)");
+      const [root, ...children] = tasks as [Task, ...Task[]];
+      if (root.project_id) {
+        const body = [`deleted task ${root.id} "${root.title}"`, children.length ? `with ${children.length} subtask${children.length === 1 ? "" : "s"}: ${children.map((c) => c.id).join(", ")}` : "", ...notes].filter(Boolean).join("; ");
+        this.logGitAction(root.project_id, actor, "delete-task", body, true);
+      }
+      return { deleted: ids };
+    });
   }
 
   tree(rootId?: string): (Task & { children: Task[] })[] {

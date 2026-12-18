@@ -1,5 +1,6 @@
 import { Asterisk, ChevronDown, SquareTerminal } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { Popover } from "./popover";
 
 export type Agent = "claude" | "codex";
 export const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
@@ -27,13 +28,14 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const panelId = useId();
   const ids = agent === "claude" ? claudeModels : codexModels;
   const prefix = label.replace(/\s*agent and model$/i, "");
   const name = (field: string) => prefix ? `${prefix} ${field.toLowerCase()}` : field;
   return (
     <span className={`agent-model${className ? " " + className : ""}`}
-      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={e => {
         if (open && e.key === "Escape") {
           e.stopPropagation();
@@ -43,12 +45,12 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
       }}>
       <button ref={trigger} type="button" className="agent-model-trigger" aria-label={label} aria-haspopup="dialog"
         aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
-        title={`${AGENT_NAMES[agent]} · ${model || "default"}`}
+        title={`Choose agent and model · ${AGENT_NAMES[agent]} · ${model || "default"}`}
         onClick={e => { e.currentTarget.focus(); setOpen(!open); }}>
         <AgentIcon agent={agent} /> {shortLabel(agent, model)} <ChevronDown />
       </button>
-      {open && <div id={panelId} role="dialog" aria-label={label} className="agent-model-panel"
-        ref={el => { el?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); el?.querySelector("select")?.focus(); }}>
+      {open && <Popover anchor={trigger} id={panelId} role="dialog" aria-label={label} className="agent-model-panel"
+        ref={el => { panel.current = el; el?.querySelector("select")?.focus(); }}>
         <select className="input" aria-label={name("Agent")} value={agent} onChange={e => onChange(e.target.value as Agent, "")}>
           {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
         </select>
@@ -59,7 +61,7 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
           {agent === "codex" && !codexModels.length && codexStatus &&
             <option disabled>{codexStatus === "loading" ? "Loading models…" : "No models returned by Codex CLI"}</option>}
         </select>
-      </div>}
+      </Popover>}
     </span>
   );
 }

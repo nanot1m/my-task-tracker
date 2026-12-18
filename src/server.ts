@@ -8,13 +8,15 @@ import { homedir } from "node:os";
 import { Store, StoreError, STATUSES, AGENTS, type Agent, type Status } from "./store.js";
 import { SessionManager } from "./sessions.js";
 import { ChatHub, type Attachment, type ChatEvent } from "./chat.js";
-import { defaultActor, defaultDbPath } from "./config.js";
+import { dataDir, defaultActor, defaultDbPath } from "./config.js";
 import { GIT_ACTIONS, LOG_PAGE, taskChanges, gitAction, type GitAction } from "./git.js";
 import { GitCache } from "./gitcache.js";
 import { checkReviews } from "./review.js";
 import { AutoMerger, mergeTaskPr } from "./merge.js";
 import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
+import { Cleaner, planSweep, runSweep } from "./cleanup.js";
+import { deleteTask } from "./delete.js";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -32,12 +34,14 @@ const actor = defaultActor();
 const gitCache = new GitCache(Number(process.env.TT_GIT_CACHE_MS ?? 3000));
 const clients = new Set<ServerResponse>();
 const codexBin = codexBinary();
+const WORKTREE_DIR = join(homedir(), ".my-task-tracker", "worktrees");
 const sessions = new SessionManager(store, {
-  worktreeDir: join(homedir(), ".my-task-tracker", "worktrees"),
+  worktreeDir: WORKTREE_DIR,
   fallbackCwd: WORKDIR,
   dbPath: DB_PATH,
   maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
+  maxResolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1),
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
   codexBin,
@@ -85,7 +89,7 @@ const board = () => {
   const waiting = new Set(sessions.waiting());
   const chat = new Set(sessions.chatWaiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), next_in_line: chat.has(t.id), pickup: waiting.has(t.id) || chat.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), next_in_line: chat.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) || chat.has(t.id) ? null : sessions.pickupReason(t, active) }));
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -114,18 +118,26 @@ sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
 setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
 setTimeout(() => void prStatus.tick(), 2000).unref();
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
-setInterval(() => autoMerger.retry(), Number(process.env.TT_AUTO_MERGE_POLL_MS ?? 60_000)).unref();
+setInterval(() => autoMerger.poll(), Number(process.env.TT_AUTO_MERGE_POLL_MS ?? 60_000)).unref();
 setTimeout(() => checkReviews(store, broadcast), 3000).unref();
+const cleaner = new Cleaner(store, { patchDir: join(dataDir(), "patches") }, broadcast);
+setTimeout(() => cleaner.sweepAll(), 5000).unref();
+setInterval(() => cleaner.sweepAll(), Number(process.env.TT_CLEANUP_MS ?? 24 * 60 * 60 * 1000)).unref();
 
 setInterval(() => {
   sessions.schedule();
   const v = store.dataVersion();
-  if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); broadcast(); }
+  if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); cleaner.tick(); broadcast(); }
 }, 500).unref();
 
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && path === "/api/board") return json(res, 200, board());
+  if (req.method === "GET" && path === "/api/settings") return json(res, 200, sessions.limits());
+  if (req.method === "POST" && path === "/api/settings") {
+    const body = await readBody(req);
+    return json(res, 200, sessions.setLimits({ max_sessions: body.max_sessions, max_per_goal: body.max_per_goal, max_resolvers: body.max_resolvers }));
+  }
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
     const body = await readBody(req);
@@ -151,6 +163,15 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "POST" && cmm) {
     const body = await readBody(req);
     return json(res, 200, store.setCodexModel(store.resolveProject(decodeURIComponent(cmm[1]!)).id, typeof body.model === "string" ? body.model : null));
+  }
+  const clm = /^\/api\/projects\/([^/]+)\/cleanup$/.exec(path);
+  if (clm) {
+    const project = store.resolveProject(decodeURIComponent(clm[1]!));
+    if (req.method === "GET") return json(res, 200, planSweep(store, project));
+    if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
+    const result = runSweep(store, project, { patchDir: join(dataDir(), "patches") }, actor);
+    gitCache.invalidate(project.path);
+    return json(res, 200, result);
   }
   const gm = /^\/api\/projects\/([^/]+)\/git$/.exec(path);
   if (req.method === "GET" && gm) return json(res, 200, await gitCache.info(store.getProject(gm[1]!).path, url.searchParams.has("refresh")));
@@ -184,6 +205,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       depends_on: body.depends_on as string[] | undefined,
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
       status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
+      auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
     }));
   }
   const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary|\/stream)?$/.exec(path);
@@ -272,6 +294,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
+  if (req.method === "DELETE" && !action) return json(res, 200, deleteTask(store, actor, id, WORKTREE_DIR));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -287,6 +310,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
       return json(res, 200, store.move(actor, id, { status, before }));
+    }
+    case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
+    case "auto-merge": {
+      if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
+      return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
     }
     case "answer":
       if (!message) throw new StoreError("message is required");
@@ -310,6 +338,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
     case "merge": { const task = await mergeTaskPr(store, actor, id); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "retry-resolve": { store.requestResolveRetry(actor, id); sessions.schedule(); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id)); }
     case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, store.board().find((t) => t.id === id) ?? store.get(id));
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
@@ -350,7 +379,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
-      if (req.method === "POST") { sessions.schedule(); broadcast(); }
+      if (req.method === "POST" || req.method === "DELETE") { sessions.schedule(); broadcast(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(res, path);
   } catch (e) {
