@@ -277,11 +277,15 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
   const models = useContext(CodexModels);
-  const modelKey = `tt.model.${t.project_id ?? "global"}.${agent}`;
+  const modelKeyFor = (a: Agent) => `tt.model.${t.project_id ?? "global"}.${a}`;
+  const modelKey = modelKeyFor(agent);
   const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(modelKey) ?? "");
-  const pick = (choice: string) => {
-    const [next, id] = choice.split("|") as [Agent, string];
-    localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
+  const pickModel = (id: string) => {
+    localStorage.setItem(modelKey, id);
+    window.dispatchEvent(new Event("agent-change"));
+  };
+  const switchAgent = (next: Agent) => {
+    localStorage.setItem(modelKeyFor(next), "");
     pickAgent(next);
   };
   const launch = async (action = "launch") => {
@@ -305,6 +309,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const toggle = live ? null : readyToggle(t);
+  const ids = agent === "claude" ? claudeModels : models;
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
@@ -318,19 +323,14 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
               <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
                 {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
               </button>
-              <label className="picker">
-                <ChevronDown />
-                <select aria-label="Agent and model" disabled={launching} value={`${agent}|${model}`} onChange={e => pick(e.target.value)}>
-                  {(["claude", "codex"] as const).map(a => {
-                    const ids = a === "claude" ? claudeModels : models;
-                    return <optgroup key={a} label={AGENT_NAMES[a]}>
-                      <option value={a + "|"}>{AGENT_NAMES[a]} default</option>
-                      {a === agent && model && !ids.includes(model) && <option value={a + "|" + model}>{model}</option>}
-                      {ids.map(id => <option key={id} value={a + "|" + id}>{id}</option>)}
-                    </optgroup>;
-                  })}
-                </select>
-              </label>
+              <select className="run-select" aria-label="Agent" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
+                {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
+              </select>
+              <select className="run-select" aria-label="Model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
+                <option value="">Default</option>
+                {model && !ids.includes(model) && <option value={model}>{model}</option>}
+                {ids.map(id => <option key={id} value={id}>{id}</option>)}
+              </select>
             </span>
             <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
