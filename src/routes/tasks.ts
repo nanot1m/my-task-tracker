@@ -87,6 +87,7 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
     case "claim": return json(res, 200, store.claim(actor, id));
     case "release": return json(res, 200, store.release(actor, id));
     case "unassign": return json(res, 200, store.unassign(actor, id));
+    case "resume": return json(res, 200, sessions.message(id, "The server restarted and your previous session was lost. Continue the task from where you left off.", actor));
     case "message": {
       if (!message) throw new StoreError("message is required");
       const from = typeof body.actor === "string" && body.actor ? body.actor : actor;

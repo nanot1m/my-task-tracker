@@ -41,7 +41,7 @@ export class ProcessLauncher implements Launcher {
     mkdirSync(cfg.worktreeDir, { recursive: true });
     this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
     for (const s of store.activeSessions()) {
-      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null, "lost");
+      if (!s.pid || !alive(s.pid)) this.markLost(s);
       else this.adopted.add(s.id);
     }
     if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
@@ -53,13 +53,26 @@ export class ProcessLauncher implements Launcher {
       if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
       this.adopted.delete(id);
       if (s.status !== "exited") {
-        this.store.setSessionStatus(id, "exited", null, this.stopping.delete(id) ? "stopped" : "lost");
-        const t = this.store.get(s.task_id);
-        if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        if (this.stopping.delete(id)) {
+          this.store.setSessionStatus(id, "exited", null, "stopped");
+          const t = this.store.get(s.task_id);
+          if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        } else this.markLost(s);
         releaseWorktree(this.store, this.cfg.worktreeDir, s);
         this.hooks.onExit(s.task_id);
       }
     }
+  }
+
+  // A lost agent cannot come back, so its claim is released; Resume continues in its worktree.
+  private markLost(s: Session): Session {
+    const session = this.store.setSessionStatus(s.id, "exited", null, "lost");
+    const t = this.store.get(s.task_id);
+    if (t.assignee === s.actor && t.status !== "done" && t.status !== "cancelled") {
+      this.store.unassign("system", s.task_id);
+      this.store.update("system", s.task_id, "agent session was lost while the server was down");
+    }
+    return session;
   }
 
   launch(taskId: string, opts: LaunchOptions = {}): Session {
@@ -188,7 +201,7 @@ export class ProcessLauncher implements Launcher {
     if (action === "stop") this.stopping.add(id);
     if (proc) proc.kill(sig);
     else if (s.pid && alive(s.pid)) process.kill(s.pid, sig);
-    else { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
+    else { this.stopping.delete(id); return this.markLost(s); }
     if (action === "stop") {
       setTimeout(() => { if (this.procs.has(id)) this.procs.get(id)?.kill("SIGKILL"); }, 5000).unref();
       return s;

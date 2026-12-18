@@ -92,6 +92,7 @@ export function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0
   if (live && !card && s.status === "running") row.push(<button key="pause" onClick={() => session(s.id, "pause")}>Pause</button>);
   if (live && !card && s.status === "paused") row.push(<button key="resume" onClick={() => session(s.id, "resume")}>Resume</button>);
   if (live) row.push(<button key="stop" className="danger" onClick={() => session(s.id, "stop")}><Square /> Stop</button>);
+  if (showRun && t.status !== "done" && s?.exit_reason === "lost") row.push(<button key="resume-lost" disabled={launching} title="Continue the previous session in its worktree" onClick={() => launch("resume")}>Resume</button>);
   if (showRun) row.push(<LaunchControl key="launch" label={t.status === "done" ? "Resolve conflicts" : "Run"} agent={agent} model={model} models={models} launching={launching}
     onLaunch={() => launch(t.status === "done" ? "resolve" : "launch")} onChange={pick} />);
   if (toggle) row.push(<button key="move" className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
