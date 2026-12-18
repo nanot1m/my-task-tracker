@@ -26,3 +26,18 @@ export function pickupHint(t: Pick<Task, "status" | "assignee" | "pickup">): { t
   if (!t.pickup) return null;
   return { text: t.pickup, tone: t.pickup.startsWith("ready") ? "ready" : "waiting" };
 }
+
+export function nestTasks(items: Task[], all: Map<string, Task>) {
+  const present = new Set(items.map(t => t.id));
+  const children = new Map<string, Task[]>();
+  const roots: Task[] = [];
+  for (const task of items) {
+    let top: string | null = null;
+    for (let id = task.parent_id; id; id = all.get(id)?.parent_id ?? null) {
+      if (present.has(id)) top = id;
+    }
+    if (!top) roots.push(task);
+    else children.set(top, [...(children.get(top) ?? []), task]);
+  }
+  return { roots, children };
+}
