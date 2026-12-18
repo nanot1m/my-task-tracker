@@ -78,10 +78,10 @@ describe("fingerprints", () => {
     writeFileSync(join(dir, "package-lock.json"), '{"v":2}');
     const after = depsFingerprint(dir, detectDeps(dir)!);
     expect(compareFingerprints(before, after)).toEqual(["changed: package-lock.json"]);
-    expect(compareFingerprints({ ...before, node: "v1.0.0", platform: "linux-x64", manager: "yarn" }, after)).toEqual([
+    expect(compareFingerprints({ ...before, node: "v1.0.0", platform: "sunos-ia32", manager: "yarn" }, after)).toEqual([
       "package manager changed from yarn to npm",
       "Node changed from v1.0.0 to " + process.version,
-      `platform changed from linux-x64 to ${process.platform}-${process.arch}`,
+      `platform changed from sunos-ia32 to ${process.platform}-${process.arch}`,
       "changed: package-lock.json",
     ]);
     expect(compareFingerprints({ ...before, version: "10.0.0" }, before)).toEqual(["npm version changed from 10.0.0 to unpinned"]);
