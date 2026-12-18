@@ -248,6 +248,47 @@ describe("Cleaner", () => {
     expect(branches(repo)).toEqual(["master", `task/${reopened.id}`]);
   });
 
+  it("fast-forwards the main checkout after a merged PR, or says why it was skipped", () => {
+    const { dir, repo, remote, store, cfg, worktree } = setup();
+    const cleaner = new Cleaner(store, cfg);
+    const url = "https://github.com/o/r/pull/5";
+    const merged = (title: string) => {
+      const t = store.create("human:a", { title });
+      worktree(`task/${t.id}`);
+      store.addArtifact("agent:1", t.id, url);
+      store.recordMerge("human:a", t.id, { outcome: "merged", auto: false, reason: null, url });
+      store.setStatus("human:a", t.id, "done");
+      return t.id;
+    };
+    const other = join(dir, "other");
+    sh(dir, "clone", "-q", remote, other);
+    sh(other, "commit", "-q", "--allow-empty", "-m", "merged upstream");
+    sh(other, "push", "-q", "origin", "master");
+    const upstream = sh(other, "rev-parse", "HEAD");
+
+    const dirty = merged("dirty");
+    writeFileSync(join(repo, "a.txt"), "local edit");
+    cleaner.tick();
+    expect(store.events(dirty).at(-1)!.body).toBe("master not updated: main checkout has uncommitted changes");
+    expect(sh(repo, "rev-parse", "HEAD")).not.toBe(upstream);
+    writeFileSync(join(repo, "a.txt"), "1");
+
+    const clean = merged("clean");
+    expect(cleaner.tick()).toEqual([clean]);
+    expect(sh(repo, "rev-parse", "HEAD")).toBe(upstream);
+    expect(store.events(clean).at(-1)!.body).toMatch(/^fast-forwarded master [0-9a-f]+\.\.[0-9a-f]+$/);
+
+    const current = merged("current");
+    cleaner.tick();
+    expect(store.events(current).at(-1)!.body).toMatch(/^master already up to date at /);
+
+    const unmerged = store.create("human:a", { title: "no pr" });
+    worktree(`task/${unmerged.id}`);
+    store.setStatus("human:a", unmerged.id, "cancelled");
+    cleaner.tick();
+    expect(store.events(unmerged.id).map((e) => e.body)).not.toContainEqual(expect.stringMatching(/master/));
+  });
+
   it("sweeps every project and logs a summary", () => {
     const { store, cfg, project, worktree } = setup();
     const wt = worktree("task/nobody");

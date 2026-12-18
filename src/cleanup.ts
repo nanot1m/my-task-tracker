@@ -103,16 +103,36 @@ export const cleanupBranch = (repo: string, branch: string, o: { patchDir: strin
   return r;
 };
 
-// The remote branch is only deleted once GitHub no longer needs it: PR merged or closed.
-export const prFinished = (store: Store, taskId: string): boolean => {
+export interface FastForward { updated: boolean; detail: string }
+
+// Brings the main checkout's default branch up to origin; refuses to touch a dirty tree or a different branch.
+export const fastForwardDefault = (repo: string): FastForward => {
+  const base = defaultBranch(repo);
+  const main = listWorktrees(repo).find((w) => w.main);
+  if (!main) return { updated: false, detail: `${base} not updated: no main checkout found` };
+  if (main.branch !== base) return { updated: false, detail: `${base} not updated: main checkout is on ${main.branch ?? "a detached HEAD"}` };
+  if (tryGit(main.path, ["status", "--porcelain"])) return { updated: false, detail: `${base} not updated: main checkout has uncommitted changes` };
+  try { git(main.path, ["fetch", "--quiet", "origin", base]); } catch (e) { return { updated: false, detail: `${base} not updated: fetch failed: ${errText(e)}` }; }
+  const before = git(main.path, ["rev-parse", "--short", "HEAD"]);
+  try { git(main.path, ["merge", "--ff-only", "--quiet", `origin/${base}`]); } catch (e) { return { updated: false, detail: `${base} not updated: ${errText(e)}` }; }
+  const after = git(main.path, ["rev-parse", "--short", "HEAD"]);
+  return before === after ? { updated: false, detail: `${base} already up to date at ${after}` } : { updated: true, detail: `fast-forwarded ${base} ${before}..${after}` };
+};
+
+const prState = (store: Store, taskId: string): "merged" | "closed" | null => {
   const url = store.pullRequest(taskId);
-  if (!url) return false;
+  if (!url) return null;
   const state = store.prStatuses().get(normalizeUrl(url))?.state;
-  if (state === "merged" || state === "closed") return true;
+  if (state === "merged" || state === "closed") return state;
   const last = store.events(taskId).filter((e) => e.kind === "merge").at(-1);
   const decision = last && parseMerge(last.body);
-  return !!decision && decision.outcome === "merged" && normalizeUrl(decision.url) === normalizeUrl(url);
+  return decision && decision.outcome === "merged" && normalizeUrl(decision.url) === normalizeUrl(url) ? "merged" : null;
 };
+
+export const prMerged = (store: Store, taskId: string): boolean => prState(store, taskId) === "merged";
+
+// The remote branch is only deleted once GitHub no longer needs it: PR merged or closed.
+export const prFinished = (store: Store, taskId: string): boolean => prState(store, taskId) !== null;
 
 const findTask = (store: Store, id: string) => { try { return store.get(id); } catch { return null; } };
 
@@ -206,8 +226,11 @@ export class Cleaner {
       const project = this.store.getProject(task.project_id);
       if (!isGitRepo(project.path)) continue;
       try {
-        const r = cleanupTask(this.store, realpathSync(project.path), id, this.cfg);
-        if (r.removed.length || r.errors.length) cleaned.push(id);
+        const repo = realpathSync(project.path);
+        const r = cleanupTask(this.store, repo, id, this.cfg);
+        const ff = prMerged(this.store, id) ? fastForwardDefault(repo) : null;
+        if (ff) this.store.update("system", id, ff.detail);
+        if (r.removed.length || r.errors.length || ff?.updated) cleaned.push(id);
       } catch (e) {
         this.store.update("system", id, `cleanup failed: ${e instanceof StoreError ? e.message : errText(e)}`);
       }
