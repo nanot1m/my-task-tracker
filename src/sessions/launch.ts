@@ -1,0 +1,204 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createWriteStream, mkdirSync, realpathSync } from "node:fs";
+import { dirname } from "node:path";
+import { Store, StoreError, type Agent, type Session, type Task } from "../store.js";
+import { mcpCommand } from "../config.js";
+import { missingToolMessage } from "../tools.js";
+import { sessionLogPath, startupError } from "../log.js";
+import { releaseWorktree } from "./cleanup.js";
+import { assertLaunchable, assertModel } from "./guards.js";
+import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
+import { prepareWorktree } from "./worktree.js";
+import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
+
+export interface LaunchHooks {
+  // Called after a session's process has exited and its worktree was released.
+  onExit(taskId: string): void;
+  onChange(): void;
+}
+
+interface SpawnRequest {
+  cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null;
+  parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void;
+}
+
+const STDIO_GRACE_MS = 1000;
+const EARLY_EXIT_MS = 15_000;
+
+const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
+
+export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+export class ProcessLauncher implements Launcher {
+  private procs = new Map<string, ChildProcess>();
+  private adopted = new Set<string>();
+  private stopping = new Set<string>();
+  readonly cfg: SessionConfig;
+
+  constructor(private store: Store, cfg: SessionConfig, private caps: CapCheck, private hooks: LaunchHooks) {
+    mkdirSync(dirname(sessionLogPath("x")), { recursive: true });
+    mkdirSync(cfg.worktreeDir, { recursive: true });
+    this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
+    for (const s of store.activeSessions()) {
+      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null, "lost");
+      else this.adopted.add(s.id);
+    }
+    if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
+  }
+
+  private pollAdopted() {
+    for (const id of this.adopted) {
+      const s = this.store.getSession(id);
+      if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
+      this.adopted.delete(id);
+      if (s.status !== "exited") {
+        this.store.setSessionStatus(id, "exited", null, this.stopping.delete(id) ? "stopped" : "lost");
+        const t = this.store.get(s.task_id);
+        if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        releaseWorktree(this.store, this.cfg.worktreeDir, s);
+        this.hooks.onExit(s.task_id);
+      }
+    }
+  }
+
+  launch(taskId: string, opts: LaunchOptions = {}): Session {
+    const parentSessionId = opts.parent ?? null;
+    assertModel(opts.model);
+    const agent: Agent = opts.agent ?? "claude";
+    const task = assertLaunchable(this.store, taskId, !!opts.onResolved);
+    this.caps.checkCaps(taskId, !!opts.onResolved);
+    const url = opts.onResolved && this.store.pullRequest(taskId);
+    if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
+      throw new StoreError("expected a project task with a conflicting PR");
+    }
+    const { cwd, branch, resumed } = this.checkout(task);
+    if (url) {
+      if (!branch) throw new StoreError("expected a git worktree");
+      const previous = this.store.sessionsForTask(taskId).at(-1);
+      const text = conflictInstructions(url, branch);
+      return this.spawn(task, { cwd, branch, resumed, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
+    }
+    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
+  }
+
+  resume(task: Task, messages: FollowUp[]): Session {
+    this.caps.checkCaps(task.id, false);
+    const last = this.store.sessionsForTask(task.id).at(-1) ?? null;
+    const { cwd, branch, resumed } = this.checkout(task);
+    return this.spawn(task, { cwd, branch, resumed, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last });
+  }
+
+  private checkout(task: Task) {
+    const project = task.project_id ? this.store.getProject(task.project_id) : null;
+    return prepareWorktree(task, project, this.cfg);
+  }
+
+  private spawn(task: Task, o: SpawnRequest): Session {
+    const previous = o.previous ?? null;
+    const canResume = previous?.agent === "claude" && o.agent === "claude" && !!previous?.conversation_id;
+    const conversationId = canResume ? previous!.conversation_id : o.agent === "claude" ? randomUUID() : null;
+    const project = task.project_id ? this.store.getProject(task.project_id) : null;
+    const model = o.model ?? (o.onResolved ? null : previous?.model) ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
+    const actor = previous?.actor;
+    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, resolving: !!o.onResolved, ...(actor ? { actor } : {}) });
+    const text = o.messages === null
+      ? initialPrompt(this.store, task, session.actor, o.branch, o.resumed)
+      : o.onResolved
+        ? resolvePrompt(task, session.actor, o.messages[0]!.text)
+        : resumePrompt(task, session.actor, o.messages, !canResume);
+    const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
+    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
+    const startedAt = Date.now();
+    const log = createWriteStream(sessionLogPath(session.id), { flags: "a" });
+    const child = spawn(bin, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
+    child.stdout?.pipe(log, { end: false });
+    child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
+    let done = false;
+    // Wait for the log to reach disk so startupError sees the agent's own error, not just raw stderr.
+    const finish = (code: number | null) => {
+      if (done) return;
+      done = true;
+      log.end(() => settle(code));
+    };
+    const settle = (code: number | null) => {
+      this.procs.delete(session.id);
+      const t = this.store.get(task.id);
+      const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
+      const reason = code === 0 ? "completed" : code === null ? (this.stopping.delete(session.id) ? "stopped" : "killed") : early ? "startup_failed" : "failed";
+      this.store.setSessionStatus(session.id, "exited", code, reason);
+      if (early) {
+        const err = startupError(session.id);
+        this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
+      } else if (t.assignee === session.actor && t.status === "in_progress") {
+        this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
+      }
+      if (o.onResolved) {
+        this.store.recordConflict("system", task.id, `Conflict resolution session ${session.id} ${code === 0 ? "completed" : code === null ? "stopped" : "failed (exit " + code + ")"}. Rechecking PR status.`);
+        o.onResolved();
+      }
+      releaseWorktree(this.store, this.cfg.worktreeDir, session);
+      this.hooks.onExit(task.id);
+    };
+    child.on("error", (e) => {
+      const code = (e as NodeJS.ErrnoException).code;
+      log.write(JSON.stringify({ type: "stderr", text: code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}` }) + "\n");
+      if (!child.pid) finish(1);
+    });
+    // Orphaned grandchildren can hold the pipes open after exit, so do not wait on close forever.
+    child.on("exit", (code) => { setTimeout(() => finish(code), STDIO_GRACE_MS).unref(); });
+    child.on("close", finish);
+    if (child.pid) this.store.setSessionPid(session.id, child.pid);
+    this.procs.set(session.id, child);
+    const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
+    const what = o.messages === null ? `launched ${AGENT_NAMES[o.agent]} session ${session.id}${by}` : `resumed ${AGENT_NAMES[o.agent]} as session ${session.id} with a message`;
+    this.store.update("system", task.id, `${what}${o.branch ? ` on branch ${o.branch}` : ""}${o.resumed && o.messages === null ? " (continuing earlier work)" : ""}`);
+    return this.store.getSession(session.id);
+  }
+
+  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, model: string | null): [string, string[]] {
+    const mcp = mcpCommand();
+    if (agent === "codex") {
+      return [this.cfg.codexBin, [
+        "exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
+        "-c", `mcp_servers.tasks.command=${JSON.stringify(mcp.command)}`,
+        "-c", `mcp_servers.tasks.args=${JSON.stringify(mcp.args)}`,
+        "-c", `mcp_servers.tasks.env=${toml(env)}`,
+        ...(model ? ["-m", model] : []),
+        ...this.cfg.codexArgs,
+        task,
+      ]];
+    }
+    return [this.cfg.claudeBin, [
+      "-p", task,
+      ...(model ? ["--model", model] : []),
+      "--output-format", "stream-json", "--verbose",
+      "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env: { ...mcp.env, ...env } } } }), "--strict-mcp-config",
+      "--permission-mode", "auto",
+      ...(conversationId ? [resume ? "--resume" : "--session-id", conversationId] : []),
+      ...this.cfg.extraArgs,
+    ]];
+  }
+
+  signal(id: string, action: "pause" | "resume" | "stop"): Session {
+    const s = this.store.getSession(id);
+    if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
+    const proc = this.procs.get(id);
+    const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
+    if (action === "stop") this.stopping.add(id);
+    if (proc) proc.kill(sig);
+    else if (s.pid && alive(s.pid)) process.kill(s.pid, sig);
+    else { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
+    if (action === "stop") {
+      setTimeout(() => { if (this.procs.has(id)) this.procs.get(id)?.kill("SIGKILL"); }, 5000).unref();
+      return s;
+    }
+    return this.store.setSessionStatus(id, action === "pause" ? "paused" : "running");
+  }
+
+  stopAll(): number {
+    const active = this.store.activeSessions();
+    for (const s of active) this.signal(s.id, "stop");
+    return active.length;
+  }
+}

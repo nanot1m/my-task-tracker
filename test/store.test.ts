@@ -165,7 +165,8 @@ describe("Store", () => {
     expect(s.pullRequest(t.id)).toBeNull();
     expect(s.addArtifact(agent, t.id, "https://github.com/o/r/pull/12", "PR")).toMatchObject({ status: "in_review", last_update: "PR opened: https://github.com/o/r/pull/12" });
     expect(s.pullRequest(t.id)).toBe("https://github.com/o/r/pull/12");
-    expect(s.message(human, t.id, "please rebase").status).toBe("in_review");
+    s.message(human, t.id, "please rebase");
+    expect(s.get(t.id).status).toBe("in_review");
     expect(s.events(t.id).at(-1)).toMatchObject({ kind: "message", actor: human, body: "please rebase" });
     expect(() => s.message(human, t.id, "  ")).toThrow(/required/);
   });

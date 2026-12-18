@@ -61,8 +61,9 @@ jobs:
       - run: npm run build
       - run: npm run build:web
       - run: npm run build --prefix electron
+      - run: node electron/scripts/prepare.mjs
       - name: Package
-        run: npx electron-builder ${{ matrix.target }} --publish never
+        shell: bash
         working-directory: electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,6 +72,26 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          # electron-builder treats a present-but-empty variable as set, so drop the ones GitHub left blank.
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
+            [ -z "${!name}" ] && unset "$name"
+          done
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ -z "${CSC_LINK:-}" ]; then
+              echo "::warning::CSC_LINK / CSC_KEY_PASSWORD secrets are not set; the macOS build is unsigned and cannot auto-update. See docs/packaging.md."
+              export CSC_IDENTITY_AUTO_DISCOVERY=false
+            fi
+            if [ -z "${APPLE_ID:-}" ]; then
+              echo "::warning::APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID secrets are not set; the macOS build is not notarized. See docs/packaging.md."
+            fi
+          fi
+          if [ "$RUNNER_OS" = Windows ] && [ -z "${WIN_CSC_LINK:-}" ]; then
+            echo "::warning::WIN_CSC_LINK is not set; the Windows installer is unsigned."
+          fi
+          npx electron-builder ${{ matrix.target }} --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ runner.os }}

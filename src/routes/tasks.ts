@@ -1,0 +1,97 @@
+import { StoreError, STATUSES, AGENTS, type Agent, type Status } from "../store.js";
+import { taskChanges } from "../git.js";
+import { mergeTaskPr } from "../merge.js";
+import { deleteTask } from "../delete.js";
+import { json, notAllowed, notFound, readBody, type Resource } from "./context.js";
+
+export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
+  const { store, sessions, prStatus, actor } = ctx;
+  if (method === "POST" && path === "/api/tasks") {
+    const body = await readBody(req);
+    return json(res, 200, store.create(actor, {
+      title: String(body.title ?? ""),
+      description: typeof body.description === "string" ? body.description : undefined,
+      project: typeof body.project === "string" ? body.project : undefined,
+      depends_on: body.depends_on as string[] | undefined,
+      parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
+      status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
+      auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
+    }));
+  }
+  const qm = /^\/api\/tasks\/([^/]+)\/queue\/([^/]+)$/.exec(path);
+  if (qm && method === "DELETE") { sessions.removePending(qm[1]!, qm[2]!); return json(res, 200, { ok: true }); }
+  const m = /^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/.exec(path);
+  if (!m) return false;
+  const [, id = "", action] = m;
+  if (method === "GET" && !action) return json(res, 200, { ...store.get(id), events: store.events(id) });
+  if (method === "GET" && action === "changes") {
+    const task = store.get(id);
+    return json(res, 200, task.project_id ? await taskChanges(store.getProject(task.project_id).path, task.id) : null);
+  }
+  if (method === "GET" && action === "activity") {
+    return json(res, 200, {
+      items: sessions.conversation(id, true),
+      runs: store.sessionsForTask(id).map(({ id, agent, status, started_at }) => ({ id, agent, status, started_at })),
+    });
+  }
+  if (method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
+  if (method === "GET" && action === "polls") return json(res, 200, store.polls(id));
+  if (method === "DELETE" && !action) return json(res, 200, deleteTask(store, actor, id, ctx.worktreeDir));
+  if (method !== "POST") return notAllowed(res);
+  const body = await readBody(req);
+  const message = typeof body.message === "string" ? body.message : undefined;
+  const current = () => store.board().find((t) => t.id === id) ?? store.get(id);
+  switch (action) {
+    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id, depends_on: body.depends_on as string[] | undefined, status: body.status === "todo" || body.status === "backlog" ? body.status : undefined }));
+    case "status": {
+      const status = body.status as Status;
+      if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
+      return json(res, 200, store.setStatus(actor, id, status, message, undefined, body.cascade !== false));
+    }
+    case "move": {
+      const status = body.status === undefined ? undefined : body.status as Status;
+      if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
+      const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
+      return json(res, 200, store.move(actor, id, { status, before }, body.cascade !== false));
+    }
+    case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
+    case "auto-merge": {
+      if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
+      return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
+    }
+    case "answer":
+      if (!message) throw new StoreError("message is required");
+      return json(res, 200, store.answer(actor, id, message));
+    case "poll": {
+      const by = typeof body.actor === "string" && body.actor ? body.actor : actor;
+      const options = Array.isArray(body.options) ? body.options.map(String) : [];
+      return json(res, 200, store.createPoll(by, id, String(body.question ?? ""), options, body.multi === true));
+    }
+    case "resolve":
+    case "launch": {
+      const by = typeof body.actor === "string" && body.actor.startsWith("agent:") ? body.actor.slice("agent:".length) : null;
+      const parent = by && store.findSession(by) ? by : null;
+      const agent = (body.agent ?? "claude") as Agent;
+      if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
+      return json(res, 200, sessions.run(actor, id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
+    }
+    case "cancel-queue": return json(res, 200, sessions.cancelQueued(actor, id));
+    case "stop": {
+      const s = store.activeSessions().find((x) => x.task_id === id);
+      if (!s) throw new StoreError(`task ${id} has no running session`);
+      return json(res, 200, sessions.signal(s.id, "stop"));
+    }
+    case "merge": { const task = await mergeTaskPr(store, actor, id, { onMerged: ctx.onMerged }); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "retry-resolve": { store.requestResolveRetry(actor, id); sessions.schedule(); return json(res, 200, current()); }
+    case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, current());
+    case "claim": return json(res, 200, store.claim(actor, id));
+    case "release": return json(res, 200, store.release(actor, id));
+    case "unassign": return json(res, 200, store.unassign(actor, id));
+    case "message": {
+      if (!message) throw new StoreError("message is required");
+      const from = typeof body.actor === "string" && body.actor ? body.actor : actor;
+      return json(res, 200, sessions.message(id, message, from));
+    }
+    default: return notFound(res);
+  }
+};

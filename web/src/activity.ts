@@ -1,5 +1,5 @@
-import type { Task } from "./App";
-import { pickupHint } from "./board";
+import type { Task } from "./types";
+import { pickupHint } from "./board/tasks";
 
 export function activity(t: Task, now: number) {
   const s = t.session;

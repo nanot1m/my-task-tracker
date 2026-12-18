@@ -11,7 +11,7 @@ import { elementsOf, summarizeCanvas } from "./canvas.js";
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
 // Limit the tools registered by the planner's MCP process, including direct calls.
-const access = process.env.TT_BOARD_ACCESS ?? "default";
+const access = process.env.TT_BOARD_ACCESS ?? "manage";
 const manage = access === "default" || access === "manage";
 const plan = manage || access === "plan";
 

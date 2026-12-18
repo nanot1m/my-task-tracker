@@ -1,0 +1,165 @@
+/* tokens */
+:root {
+  color-scheme: light;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --fs-sm: 12px;
+  --semibold: 600;
+  --fs-base: 14px;
+  --fs-lg: 15px;
+  --fs-xl: 17px;
+  --fs-2xl: 18px;
+  --lh-tight: 1.3;
+  --lh-snug: 1.4;
+  --lh-normal: 1.5;
+  --tracking-tight: -.01em;
+  --tracking-caps: .06em;
+  --sp-0-5: 2px;
+  --sp-1: 4px;
+  --sp-1-5: 6px;
+  --sp-2: 8px;
+  --sp-2-5: 10px;
+  --sp-3: 12px;
+  --sp-3-5: 14px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --r-xs: 4px;
+  --r-lg: 8px;
+  --r-pill: 999px;
+  --radius: var(--r-lg);
+  --control-h: 26px;
+  --toolbar-h: 40px;
+  --col-max: 424px;
+  --col-folded: 44px;
+  --input-h: 32px;
+  --header-h: 52px;
+  --panel-head-h: 44px;
+
+  --bg: #f3f4f7;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --text: #1a1d23;
+  --muted: #525c70;
+  --line: #e4e6eb;
+  --line-strong: #c9ced8;
+  --accent: #4338ca;
+  --accent-soft: #eeefff;
+  --on-accent: #ffffff;
+  --ok: #14673e;
+  --ok-soft: #e3f5eb;
+  --warn: #894500;
+  --warn-soft: #fdf1dc;
+  --danger: #ad252d;
+  --danger-soft: #fde8e8;
+  --review: #8b5cf6;
+  --review-text: #6022bb;
+  --review-soft: color-mix(in srgb, var(--review) 12%, transparent);
+  --review-soft-hover: color-mix(in srgb, var(--review) 20%, transparent);
+  --neutral: #9aa3b2;
+  --code-bg: #0f1218;
+  --code-text: #d7dbe2;
+  --code-tool: #8fb4ff;
+  --code-err: #ff8a8a;
+  --code-muted: #8b919c;
+  --dialog-backdrop: rgb(0 0 0 / 40%);
+  --diff-added: #16a34a24;
+  --diff-removed: #ef444424;
+  --scrim: rgba(0, 0, 0, .25);
+  --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 1px 3px rgba(16, 24, 40, .04);
+  --shadow-overlay: 0 0 24px rgba(0, 0, 0, .25);
+  --focus-ring: 0 0 0 3px var(--accent-soft);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121418; --surface: #1b1e24; --surface-2: #22262e; --text: #e6e8ec; --on-accent: #121418; --muted: #b1b8c5; --line: #383f4c; --line-strong: #68758a;
+  --accent: #a5b4fc; --accent-soft: #292958; --ok: #3ccf7c; --ok-soft: #173126; --warn: #f0a63a; --warn-soft: #3a2c13;
+  --danger: #ff8888; --danger-soft: #3d1c1c; --review-text: #c4b5fd; --shadow: 0 3px 12px rgb(0 0 0 / 35%);
+  --review: #b392ff;
+  --scrim: rgb(0 0 0 / 58%);
+  --dialog-backdrop: var(--scrim);
+  --diff-added: color-mix(in srgb, var(--ok) 16%, var(--code-bg));
+  --diff-removed: color-mix(in srgb, var(--danger) 16%, var(--code-bg));
+}
+
+/* base */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+#root { display: flex; flex-direction: column; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+html { font-family: var(--font-sans); font-size: var(--fs-base); }
+body { margin: 0; background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .5; }
+
+/* shared: button */
+button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: var(--fs-sm); font-weight: 500; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); color: var(--text); text-decoration: none; }
+a.btn { display: inline-flex; align-items: center; gap: var(--sp-1); }
+:is(button, .btn):hover:not(:disabled) { background: var(--surface-2); border-color: var(--line-strong); }
+:is(button, .btn).primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+:is(button, .btn).primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, #000); border-color: transparent; }
+:is(button, .btn).danger { color: var(--danger); }
+:is(button, .btn).danger:hover:not(:disabled) { background: var(--danger-soft); border-color: transparent; }
+:is(button, .btn).quiet { border-color: transparent; background: transparent; color: var(--muted); }
+:is(button, .btn).quiet:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+:is(button, .btn).on { background: var(--accent-soft); border-color: transparent; color: var(--accent); }
+.icon-btn { position: relative; width: var(--control-h); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.toggle { width: 28px; padding: 0; font-size: var(--fs-base); }
+.toggle.on { color: var(--text); }
+
+/* shared: badge */
+.badge, .status-pill, .session, .agent-type, .actor, .git .pill { display: inline-flex; align-items: center; gap: var(--sp-1); padding: var(--sp-0-5) var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-sm); background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); white-space: nowrap; }
+.badge.accent { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.badge.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.badge.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+.badge.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+.badge.review { background: var(--review-soft); color: var(--review-text); border-color: transparent; }
+
+/* shared: input */
+.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea { height: var(--input-h); padding: 0 var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font-size: var(--fs-base); }
+:is(.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea):focus { outline: none; border-color: var(--accent); }
+:is(.input, .chat-input textarea):focus { background: var(--surface); box-shadow: var(--focus-ring); }
+:is(.input, .add-proj input, .task-chat-input textarea, .question input, .chat-input textarea)::placeholder { color: var(--muted); }
+
+/* shared: text */
+.hint { color: var(--muted); font-size: var(--fs-base); line-height: var(--lh-normal); padding: var(--sp-2) var(--sp-0-5); }
+.lucide { width: 1em; height: 1em; flex: none; vertical-align: -.15em; }
+button .lucide { width: var(--sp-3-5); height: var(--sp-3-5); }
+#root :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* layout */
+.layout { display: flex; flex: 1; min-height: 0; position: relative; }
+.pane { position: relative; display: flex; flex-shrink: 0; min-height: 0; }
+.sidebar-pane { width: var(--sidebar-w); }
+.right-pane { width: var(--right-w); flex-direction: column; background: var(--surface); }
+.panel-tabs { flex-shrink: 0; display: flex; padding: 6px; gap: 4px; border: 1px solid var(--line); flex-wrap: wrap; }
+.panel-tabs button:last-child { margin-left: auto; }
+.project-chat:not([hidden]) { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.detail > .hint { padding: 12px; }
+.pane > .sidebar, .project-chat > .chat, .pane > .detail { flex: 1; min-width: 0; }
+.board-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
+.divider { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 2; cursor: col-resize; touch-action: none; }
+.divider.left { right: -5px; }
+.divider.right { left: -5px; }
+.divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: transparent; transition: background .12s; }
+.divider:hover::after, .divider:focus-visible::after, body.resizing .divider::after { background: var(--accent); }
+.divider:focus { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing iframe, body.resizing textarea { pointer-events: none; }
+.layout.overlay .pane { position: absolute; top: 0; bottom: 0; z-index: 4; box-shadow: var(--shadow-overlay); }
+.layout.overlay .sidebar-pane { left: 0; }
+.layout.overlay .right-pane { right: 0; }
+.layout.overlay .scrim { position: absolute; inset: 0; z-index: 3; background: var(--scrim); }
+
+/* Keep dark state cues visible without dimming nested text and controls. */
+:root[data-theme="dark"] {
+  ::placeholder { color: var(--muted); opacity: 1; }
+  button:disabled:not(.opt) {
+    background: var(--surface-2);
+    border-color: var(--line);
+    color: var(--muted);
+    cursor: not-allowed;
+    opacity: .85;
+  }
+}

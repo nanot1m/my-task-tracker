@@ -47,12 +47,12 @@ afterEach(() => vi.unstubAllGlobals());
 const behaviors = () => (HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>).mock.calls.map(([o]) => (o as ScrollToOptions).behavior);
 
 async function mount(hidden = false) {
-  const { Chat } = await import("../web/src/Chat");
+  const { ChatPanel } = await import("../web/src/chat/ChatPanel");
   const host = document.createElement("div");
   host.hidden = hidden;
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<Chat project={{ id: "p1", name: "Demo" }} />));
+  await act(async () => root.render(<ChatPanel project={{ id: "p1", name: "Demo" }} />));
   return { host, unmount: () => act(() => root.unmount()) };
 }
 
@@ -112,5 +112,14 @@ test("a chat mounted hidden shows its latest messages once revealed", async () =
   expect(shown.at(-1)).toContain("m49");
   expect(log.scrollHeight - log.clientHeight - log.scrollTop).toBeLessThanOrEqual(1);
   delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+  await unmount();
+});
+
+test("consecutive planner tool events render as one collapsible row with a labelled entry for empty events", async () => {
+  messages = [{ type: "user", text: "go" }, { type: "tool", name: "create_task", input: { title: "T" } }, { type: "tool", name: "", input: {} }];
+  const { host, unmount } = await mount();
+  expect(host.querySelectorAll(".msg.tool").length).toBe(1);
+  await act(async () => host.querySelector<HTMLButtonElement>(".tool-summary")!.click());
+  expect([...host.querySelectorAll(".tool-calls li .tool-name")].map((n) => n.textContent)).toEqual(["create_task", "tool"]);
   await unmount();
 });

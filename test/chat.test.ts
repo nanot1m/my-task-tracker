@@ -99,6 +99,19 @@ describe("ChatManager queue", () => {
     expect(hub.migrateLegacy()).toBeNull();
   });
 
+  it("delivers only the second of two queued messages when the first is removed", async () => {
+    const { chat, events } = setup();
+    chat.send("one");
+    const two = chat.send("two");
+    const three = chat.send("three");
+    chat.remove(two.id!);
+    await until(() => events.filter((e) => e.type === "done").length === 2, 6000);
+    expect(chat.queued()).toEqual([]);
+    expect(events.filter((e) => e.type === "user").map((e) => (e as { text: string }).text)).toEqual(["one", "three"]);
+    expect(events.filter((e) => e.type === "unqueued").map((e) => (e as { id: string }).id)).toEqual([two.id, three.id]);
+    expect(chat.history().some((e) => e.type === "user" && (e as { text: string }).text === "two")).toBe(false);
+  });
+
   it("removes a queued message before delivery", async () => {
     const { chat, events } = setup();
     chat.send("one");
@@ -167,9 +180,10 @@ cat > prompt
 echo '{"type":"thread.started","thread_id":"first"}'
 echo '{"type":"turn.completed"}'
 `, { mode: 0o755 });
+  expect(chat.selection().access).toBe("manage");
   expect(() => chat.select("codex", "model", "invalid")).toThrow("Invalid board access");
   chat.select("codex", "model", "plan");
-  expect(hub.for(b.id).selection().access).toBe("default");
+  expect(hub.for(b.id).selection().access).toBe("manage");
   chat.send("plan");
   await until(() => !chat.selection().busy);
   const args = () => readFileSync(join(dir, "args"), "utf8");
