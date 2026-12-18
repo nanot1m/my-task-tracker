@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { activity, elapsed, needsAttention, outcome, since } from "../web/src/activity";
-import type { Task } from "../web/src/App";
+import { activity, elapsed, needsAttention, outcome, since } from "./activity";
+import type { Task } from "./types";
 
 const now = Date.parse("2026-12-18T12:00Z");
 const task = (fields: object) => ({ status: "in_progress", artifacts: [], ...fields } as Task);

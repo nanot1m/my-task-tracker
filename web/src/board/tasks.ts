@@ -1,4 +1,4 @@
-import type { Task } from "./App";
+import type { Task } from "../types";
 
 export function filterTasks(tasks: Task[], query: string, status: string, assignment: string) {
   const needle = query.trim().replace(/^#/, "").toLowerCase();

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { Task } from "../web/src/App";
-import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "../web/src/selection";
+import type { Task } from "../types";
+import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
 
 const rect = (top: number, left = 0) => ({ left, top, right: left + 100, bottom: top + 50 });
 const cards = ["a", "b", "c"].map((id, i) => ({ id, rect: rect(i * 100) }));
