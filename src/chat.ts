@@ -200,11 +200,20 @@ export class ChatManager {
     return { queued: false };
   }
 
-  private run({ id, text, files, blocks, images }: Turn) {
+  private run(turn: Turn) {
     this.busy = true;
     this.failure = "";
     this.actualModel = "";
     this.receivedThread = false;
+    try {
+      this.launch(turn);
+    } catch (error) {
+      // Setup can fail before a child exists to emit close.
+      this.finish(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private launch({ id, text, files, blocks, images }: Turn) {
     if (!this.started) {
       const history = this.history().filter(e => e.type === "user" || e.type === "text" || e.type === "tool");
       if (history.length) blocks.unshift({ type: "text", text: "Prior conversation for context only. Do not repeat previous actions.\n" + JSON.stringify(history) });

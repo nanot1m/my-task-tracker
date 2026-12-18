@@ -1,7 +1,8 @@
 import { readFileSync, mkdtempSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import * as config from "../src/config.js";
+import { describe, expect, it, vi } from "vitest";
 import { ChatHub, type ChatEvent } from "../src/chat.js";
 import { Store } from "../src/store.js";
 
@@ -28,6 +29,21 @@ const setup = () => {
 };
 
 describe("ChatManager queue", () => {
+  it("releases a stalled queue after synchronous planner setup failure", async () => {
+    const { chat, events } = setup();
+    chat.send("first");
+    const mock = vi.spyOn(config, "mcpCommand").mockImplementationOnce(() => { throw new Error("missing loader"); });
+    try {
+      chat.send("fails");
+      chat.send("retry");
+      await until(() => events.filter(e => e.type === "done").length === 3);
+      expect(events).toContainEqual({ type: "error", text: expect.stringContaining("missing loader") });
+      expect(events.filter(e => e.type === "text")).toHaveLength(2);
+      expect(chat.selection().busy).toBe(false);
+      expect(chat.queued()).toEqual([]);
+    } finally { mock.mockRestore(); }
+  });
+
   it("queues messages while busy and delivers them in order", async () => {
     const { chat, events } = setup();
     expect(chat.send("one")).toEqual({ queued: false });
