@@ -214,6 +214,8 @@ describe("SessionManager", () => {
     store.claim(goalSession.actor, goal.id);
     const leafSession = store.createSession(leaf.id, "/tmp");
     store.claim(leafSession.actor, leaf.id);
+    // Both sessions were already resumed after an earlier restart, so a second loss releases the task.
+    for (const s of [goalSession, leafSession]) store.update("system", s.task_id, `resumed Claude Code as session ${s.id} after a server restart`);
 
     const mgr = new SessionManager(store, cfg, () => {});
     expect(store.getSession(goalSession.id)).toMatchObject({ status: "exited", exit_reason: "lost" });

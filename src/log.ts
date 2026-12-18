@@ -13,6 +13,14 @@ export const readSessionLog = (id: string, after = 0): { lines: LogLine[]; next:
   return { lines: raw.slice(after).map(parseLine).filter((l): l is LogLine => l !== null), next: raw.length };
 };
 
+// How a session that ended while no server was watching it finished, judged from its final log line.
+export const loggedOutcome = (id: string): "completed" | "failed" | null => {
+  const path = sessionLogPath(id);
+  if (!existsSync(path)) return null;
+  const last = readFileSync(path, "utf8").split("\n").filter(Boolean).map(parseLine).findLast((l) => l?.kind === "result");
+  return last ? (last.text === "finished: success" ? "completed" : "failed") : null;
+};
+
 // stdout and stderr pipes race, so an agent's own error message beats trailing raw stderr noise.
 export const startupError = (id: string): string | undefined => {
   const path = sessionLogPath(id);
