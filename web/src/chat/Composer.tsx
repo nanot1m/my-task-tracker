@@ -1,5 +1,6 @@
 import { Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { useDraft } from "../persist";
 import type { Attachment } from "./useChatStream";
 import "./attachments.css";
 import "./Composer.css";
@@ -24,7 +25,7 @@ interface Props {
 }
 
 export function Composer({ project, busy, saving, onSend }: Props) {
-  const [input, setInput] = useState("");
+  const [input, setInput, clearDraft] = useDraft(`chat:${project?.id ?? ""}`);
   const [files, setFiles] = useState<Pending[]>([]);
   const [drag, setDrag] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
@@ -38,7 +39,7 @@ export function Composer({ project, busy, saving, onSend }: Props) {
   const send = () => {
     const text = input.trim();
     if (!project || saving || (!text && files.length === 0)) return;
-    setInput("");
+    clearDraft();
     const payload = files.map(({ name, type, data }) => ({ name, type, data }));
     setFiles([]);
     void onSend(text, payload);

@@ -71,7 +71,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   exit_reason TEXT,
   started_at TEXT NOT NULL,
   ended_at TEXT,
-  resolving INTEGER NOT NULL DEFAULT 0
+  resolving INTEGER NOT NULL DEFAULT 0,
+  log_path TEXT
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
 CREATE TABLE IF NOT EXISTS polls (
@@ -150,6 +151,7 @@ export function openDatabase(path: string): DatabaseSync {
   if (!columns("sessions").includes("actor")) db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
   if (!columns("sessions").includes("exit_reason")) db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
   if (!columns("sessions").includes("resolving")) db.exec("ALTER TABLE sessions ADD COLUMN resolving INTEGER NOT NULL DEFAULT 0");
+  if (!columns("sessions").includes("log_path")) db.exec("ALTER TABLE sessions ADD COLUMN log_path TEXT");
   db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
   if (!columns("tasks").includes("position")) {
     db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");

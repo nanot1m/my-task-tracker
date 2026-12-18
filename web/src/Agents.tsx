@@ -1,5 +1,6 @@
 import { Log, useSessionLog } from "./board/Log";
 import { fetchProjects } from "./api/projects";
+import { openStream } from "./api/stream";
 import { taskLink } from "./routes";
 import type { Task as BoardTask } from "./types";
 import { attentionReason, elapsed, outcome, since, waitingReason } from "./activity";
@@ -196,14 +197,13 @@ export function Agents() {
 
   useEffect(() => {
     fetchProjects().then((ps) => { setProjects(ps); setProjectsLoaded(true); });
-    const es = new EventSource("/api/agents/stream");
-    es.onmessage = (e) => { setGraph(JSON.parse(e.data)); setConnected(true); };
-    es.onerror = () => setConnected(false);
-    const board = new EventSource("/api/stream");
-    board.onopen = () => setBoardLive(true);
-    board.onerror = () => setBoardLive(false);
-    board.onmessage = (e) => setTasks(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t])));
-    return () => { es.close(); board.close(); };
+    const closeGraph = openStream("/api/agents/stream", { message: (data) => { setGraph(JSON.parse(data)); setConnected(true); }, error: () => setConnected(false) });
+    const closeBoard = openStream("/api/stream", {
+      open: () => setBoardLive(true),
+      error: () => setBoardLive(false),
+      message: (data) => setTasks(new Map((JSON.parse(data) as BoardTask[]).map((t) => [t.id, t]))),
+    });
+    return () => { closeGraph(); closeBoard(); };
   }, []);
 
   const nodes = graph?.nodes ?? [];

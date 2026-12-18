@@ -55,8 +55,14 @@ export const UPDATE_ACTION = "update-main";
 export class MainUpdater {
   private running = new Map<string, Promise<void>>();
   private again = new Set<string>();
+  private updated = new Map<string, number>();
 
   constructor(private store: Store, private onDone: (projectId: string, result: UpdateResult) => void) {}
+
+  // Projects fast-forwarded within the window; a source change there is the likely cause of a watcher restart.
+  recentlyUpdated(withinMs: number): string[] {
+    return [...this.updated].filter(([, at]) => Date.now() - at < withinMs).map(([id]) => id);
+  }
 
   afterMerge(taskId: string): Promise<void> {
     const task = this.store.get(taskId);
@@ -73,6 +79,7 @@ export class MainUpdater {
       const project = this.store.getProject(projectId);
       const result = await updateMain(project.path, project.update_command);
       const ok = result.outcome !== "skipped" && result.outcome !== "failed";
+      if (result.outcome === "updated") this.updated.set(projectId, Date.now());
       this.store.logGitAction(projectId, actor, UPDATE_ACTION, [result.message, result.output].filter(Boolean).join("\n"), ok);
       this.onDone(projectId, result);
     })().finally(() => {
