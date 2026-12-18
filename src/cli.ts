@@ -3,6 +3,7 @@ import { Command } from "commander";
 import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
+import { deleteTask } from "./delete.js";
 
 const program = new Command()
   .name("tt")
@@ -117,9 +118,6 @@ program.command("release <id>").description("give a task back")
 program.command("unassign <id>").description("clear the assignee")
   .action((id: string) => withStore((s, actor, opts) => { const t = s.unassign(actor, id); out(opts, t, () => fmt(t)); })());
 
-program.command("delete <id>").description("permanently delete a task with its subtasks and history")
-  .action((id: string) => withStore((s, actor, opts) => { const r = s.delete(actor, id); out(opts, r, () => `deleted ${r.deleted.join(", ")}`); })());
-
 program.command("update <id> <message>").description("post a progress update")
   .action((id: string, message: string) =>
     withStore((s, actor, opts) => { const t = s.update(actor, id, message); out(opts, t, () => fmt(t)); })());
@@ -147,6 +145,13 @@ program.command("done <id>").description("mark a task done")
   .option("-m, --message <text>")
   .action((id: string, o: { message?: string }) =>
     withStore((s, actor, opts) => { const t = s.setStatus(actor, id, "done", o.message); out(opts, t, () => fmt(t)); })());
+
+program.command("delete <id>").description("permanently delete a task and its subtasks; removes the task worktree and local branch, keeps any PR")
+  .action((id: string) =>
+    withStore((s, actor, opts) => {
+      const r = deleteTask(s, actor, id);
+      out(opts, r, () => [`deleted ${r.deleted.join(", ")}`, ...r.cleanup].join("\n"));
+    })());
 
 program.command("auto-merge <id> <on|off>").description("merge the task's PR automatically once checks pass")
   .action((id: string, value: string) => withStore((s, actor, opts) => {

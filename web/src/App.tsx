@@ -347,7 +347,7 @@ function ChatButton({ t, open, toggle }: { t: Task; open: boolean; toggle: () =>
 
 const CodexModels = createContext<string[]>([]);
 
-function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
+function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; onDeleted?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
@@ -379,6 +379,7 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const toggle = live ? null : readyToggle(t);
+  const [deleting, setDeleting] = useState(false);
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
@@ -402,8 +403,43 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
         {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
         {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
+        {!card && <button className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>}
       </div>
+      {deleting && <DeleteDialog t={t} subtasks={subtasks} onClose={() => setDeleting(false)} onDeleted={() => { setDeleting(false); onDeleted?.(); }} />}
     </>
+  );
+}
+
+function DeleteDialog({ t, subtasks, onClose, onDeleted }: { t: Task; subtasks: number; onClose: () => void; onDeleted: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/tasks/${t.id}`, { method: "DELETE" });
+      if (r.ok) return onDeleted();
+      const d = (await r.json().catch(() => ({}))) as { error?: string };
+      setError(d.error ?? `${r.status} ${r.statusText}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <dialog className="composer confirm" ref={dialog} aria-labelledby="delete-heading" onClose={onClose} onCancel={e => { if (busy) e.preventDefault(); }} onKeyDown={e => e.stopPropagation()}>
+      <h2 id="delete-heading">Delete “{t.title}”?</h2>
+      <p>This permanently removes task #{t.id} and its history from the board. Use Cancel instead to keep the card.</p>
+      {subtasks > 0 && <p className="warn"><TriangleAlert /> {subtasks} subtask{subtasks === 1 ? " is" : "s are"} deleted with it.</p>}
+      <p>Its worktree and local branch are removed if present. Any pull request on GitHub is left untouched.</p>
+      {error && <p role="alert">{error}</p>}
+      <div className="composer-options">
+        <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Keep</button>
+        <button type="button" className="danger" disabled={busy} onClick={remove}>{busy ? "Deleting…" : "Delete"}</button>
+      </div>
+    </dialog>
   );
 }
 
@@ -772,7 +808,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
         </div>}
         <Question t={t} />
-        <TaskActions t={t} />
+        <TaskActions t={t} subtasks={children.length} onDeleted={onClose} />
         <div className="task-tabs">
           {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
         </div>

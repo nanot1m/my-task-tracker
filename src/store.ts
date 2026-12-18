@@ -661,24 +661,6 @@ export class Store {
     return this.get(id);
   }
 
-  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
-  delete(actor: string, id: string): { deleted: string[] } {
-    return this.transaction(() => {
-      this.get(id);
-      const ids: string[] = [];
-      const walk = (parent: string) => { ids.push(parent); for (const c of this.list({ parent_id: parent })) walk(c.id); };
-      walk(id);
-      const running = this.activeSessions().find((s) => ids.includes(s.task_id));
-      if (running) throw new StoreError(`task ${running.task_id} has a running session (${running.id}); stop it first`);
-      const marks = ids.map(() => "?").join(", ");
-      this.db.prepare(`DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (${marks}))`).run(...ids);
-      for (const table of ["polls", "sessions", "events", "scheduling"]) this.db.prepare(`DELETE FROM ${table} WHERE task_id IN (${marks})`).run(...ids);
-      this.db.prepare(`DELETE FROM task_dependencies WHERE task_id IN (${marks}) OR prerequisite IN (${marks})`).run(...ids, ...ids);
-      for (const tid of [...ids].reverse()) this.db.prepare("DELETE FROM tasks WHERE id = ?").run(tid);
-      return { deleted: ids };
-    });
-  }
-
   sessionsForTask(taskId: string): Session[] {
     this.get(taskId);
     return this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY started_at").all(taskId) as unknown as Session[];
@@ -1074,6 +1056,49 @@ export class Store {
          AND e.id = (SELECT MAX(id) FROM events WHERE task_id = t.id AND kind = 'needs_human')
        ORDER BY e.id`,
     ).all() as unknown as Event[];
+  }
+
+  // Parent first, so callers can report the root and its subtasks separately.
+  subtree(id: string): Task[] {
+    const root = this.get(id);
+    const out: Task[] = [root];
+    for (let i = 0; i < out.length; i++) out.push(...this.list({ parent_id: out[i]!.id }));
+    return out;
+  }
+
+  assertDeletable(id: string): Task[] {
+    const tasks = this.subtree(id);
+    const ids = new Set(tasks.map((t) => t.id));
+    const live = this.activeSessions().find((s) => ids.has(s.task_id));
+    if (live) {
+      const where = live.task_id === id ? "" : ` on subtask ${live.task_id}`;
+      throw new StoreError(`task ${id} has a running session (${live.id}${where}); stop it first`);
+    }
+    return tasks;
+  }
+
+  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
+  delete(actor: string, id: string, notes: string[] = []): { deleted: string[] } {
+    return this.transaction(() => {
+      const tasks = this.assertDeletable(id);
+      const ids = tasks.map((t) => t.id);
+      const marks = ids.map(() => "?").join(", ");
+      this.db.prepare(`UPDATE sessions SET parent_id = NULL WHERE parent_id IN (SELECT id FROM sessions WHERE task_id IN (${marks}))`).run(...ids);
+      const del = (sql: string, args = ids) => this.db.prepare(`DELETE FROM ${sql.replaceAll("%", marks)}`).run(...args);
+      del("poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (%))");
+      del("polls WHERE task_id IN (%)");
+      del("sessions WHERE task_id IN (%)");
+      del("scheduling WHERE task_id IN (%)");
+      del("task_dependencies WHERE task_id IN (%) OR prerequisite IN (%)", [...ids, ...ids]);
+      del("events WHERE task_id IN (%)");
+      del("tasks WHERE id IN (%)");
+      const [root, ...children] = tasks as [Task, ...Task[]];
+      if (root.project_id) {
+        const body = [`deleted task ${root.id} "${root.title}"`, children.length ? `with ${children.length} subtask${children.length === 1 ? "" : "s"}: ${children.map((c) => c.id).join(", ")}` : "", ...notes].filter(Boolean).join("; ");
+        this.logGitAction(root.project_id, actor, "delete-task", body, true);
+      }
+      return { deleted: ids };
+    });
   }
 
   tree(rootId?: string): (Task & { children: Task[] })[] {
