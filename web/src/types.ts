@@ -1,0 +1,59 @@
+import type { Agent } from "./AgentModelPicker";
+
+export type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  status: Status;
+  project_id: string | null;
+  parent_id: string | null;
+  depth: number;
+  created_by: string;
+  assignee: string | null;
+  last_update: string | null;
+  position: number;
+  auto_merge: boolean | null;
+  auto_merge_effective: boolean;
+  updated_at: string;
+  artifacts: Artifact[];
+  merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
+  question: string | null;
+  poll: Poll | null;
+  session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null; resolving: 0 | 1 } | null;
+  waiting: boolean;
+  next_in_line: boolean;
+  slot: string | null;
+  pickup: string | null;
+  depends_on: string[];
+  blocked_by: string[];
+  conflict_resolution: "resolving" | "manual" | null;
+}
+export interface PrStatus {
+  state: "open" | "draft" | "merged" | "closed";
+  checks: { state: "none" | "pending" | "passing" | "failing"; total: number; pending: number; failed: number };
+  review: "none" | "approved" | "changes_requested" | "review_required";
+  mergeability: "unknown" | "clean" | "conflicts" | "blocked";
+  error: string | null;
+  fetched_at: string;
+}
+export interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
+export interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
+export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+export interface Poll {
+  id: string;
+  task_id: string;
+  question: string;
+  options: string[];
+  multi: boolean;
+  status: "open" | "closed";
+  votes: { voter: string; option: number }[];
+  result: string | null;
+}
+export interface Run { id: string; agent: Agent; status: string; started_at: string }
+export interface Changes { branch: string; url: string | null; base?: string; diff?: string; error?: string }
+export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
+export interface DetailFocus { id: string; tab: "Activity" | "Logs"; run?: string }
+export type PickEvent = Pick<React.MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">;
+export interface CleanupItem { kind: "worktree" | "branch" | "stale"; name: string; path: string | null; size: number | null; task_id: string | null; reason: string }
+export interface SweepResult { removed: string[]; patches: string[]; errors: string[]; summary: string }

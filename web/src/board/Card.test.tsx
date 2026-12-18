@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Task } from "../web/src/App";
+import type { Task } from "../types";
 
 const now = new Date("2026-12-18T12:00:00Z");
 beforeEach(() => {
@@ -42,7 +42,7 @@ const children = new Map<string, Task>([
 ]);
 
 async function render(task: Task) {
-  const { Card } = await import("../web/src/App");
+  const { Card } = await import("./Card");
   const host = document.createElement("div");
   const root = createRoot(host);
   await act(async () => root.render(<Card task={task} parents={children} selected={false} onSelect={() => {}} />));
@@ -131,7 +131,7 @@ const labels = (host: HTMLElement) => [...host.querySelectorAll(".actions button
 });
 
 test("queued chip in a narrow column truncates with the long form in its tooltip", async () => {
-  const { queuedLabel } = await import("../web/src/App");
+  const { queuedLabel } = await import("./StatusChips");
   expect(queuedLabel("waiting for a slot (3/3 running), position 2").short).toBe("Queued · 3/3 running · #2");
   expect(queuedLabel("waiting for a slot (2/3 running, one reserved for chat), position 1").short).toBe("Queued · 2/3 running · #1");
   expect(queuedLabel("waiting for a resolver slot, 1 of 1 resolving, position 1").short).toBe("Queued · 1/1 resolving · #1");

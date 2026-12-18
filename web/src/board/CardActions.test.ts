@@ -4,7 +4,8 @@ import React, { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 vi.hoisted(() => vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {} })));
-import { Card, type Task } from "../web/src/App";
+import { Card } from "./Card";
+import type { Task } from "../types";
 
 const url = "https://github.com/org/repo/pull/42";
 

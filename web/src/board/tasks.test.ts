@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import type { Task } from "../web/src/App";
-import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "../web/src/board";
+import type { Task } from "../types";
+import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./tasks";
 
 const tasks = [
   { id: "ab12", title: "Fix board", status: "todo", assignee: null, project_id: "a" },
