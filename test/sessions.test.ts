@@ -24,11 +24,12 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
   const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
   const store = new Store(join(dir, "t.db"));
   let changes = 0;
-  const mgr = new SessionManager(store, {
+  const cfg = {
     worktreeDir: join(dir, "wt"), fallbackCwd: tmpdir(), dbPath: join(dir, "t.db"), maxSessions: 3, maxPerGoal: 2,
     claudeBin: fakeClaude(dir, body), extraArgs: [], codexBin: fakeClaude(dir, body, "codex"), codexArgs: [], ...opts,
-  }, () => changes++);
-  return { dir, store, mgr, changes: () => changes };
+  };
+  const mgr = new SessionManager(store, cfg, () => changes++);
+  return { dir, store, mgr, cfg, changes: () => changes };
 };
 
 describe("SessionManager", () => {
@@ -148,6 +149,59 @@ describe("SessionManager", () => {
     expect(() => mgr.launch(third.id)).toThrow(/concurrent/);
     expect(mgr.stopAll()).toBe(2);
     await until(() => store.activeSessions().length === 0);
+  });
+
+  it.each(["run", "status"])("schedules ready descendants in parallel via %s", async mode => {
+    const { store, mgr } = setup("sleep 5");
+    const goal = store.create("human:a", { title: "goal" });
+    const child = (title: string, parent_id = goal.id) => store.create("human:a", { title, parent_id });
+    const nested = child("nested");
+    const first = child("first", nested.id);
+    const second = child("second");
+    const third = child("third");
+    const dependent = store.create("human:a", { title: "later", parent_id: goal.id, depends_on: [first.id] });
+    const owned = child("owned");
+    store.claim("human:a", owned.id);
+    const unrelated = store.create("human:a", { title: "unrelated" });
+    const blocked = child("blocked");
+    store.setStatus("human:a", blocked.id, "blocked");
+    if (mode === "run") mgr.run("human:a", goal.id, { agent: "codex" });
+    else store.setStatus("human:a", goal.id, "in_progress");
+    mgr.schedule();
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([first.id, second.id]);
+    expect(mgr.waiting()).toEqual([third.id]);
+    expect(store.get(dependent.id).status).toBe("todo");
+    expect(store.get(unrelated.id).status).toBe("todo");
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    store.setStatus("human:a", first.id, "done");
+    const next = mgr.schedule();
+    expect(next.map(s => s.task_id)).toEqual([third.id, dependent.id]);
+    expect(next.every(s => s.agent === (mode === "run" ? "codex" : "claude"))).toBe(true);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("keeps reservations across retries and restart and skips existing sessions", async () => {
+    const { dir, store, mgr, cfg } = setup("true", { maxSessions: 1 });
+    const goal = store.create("human:a", { title: "goal" });
+    const child = (title: string) => store.create("human:a", { title, parent_id: goal.id });
+    const previous = child("previous");
+    mgr.run("human:a", previous.id);
+    await until(() => !store.activeSessions().length);
+    const first = child("first");
+    const second = child("second");
+    mgr.run("human:a", goal.id);
+    mgr.run("human:a", goal.id);
+    expect(mgr.waiting()).toEqual([second.id]);
+    await until(() => !store.activeSessions().length);
+    const reopened = new Store(join(dir, "t.db"));
+    const restarted = new SessionManager(reopened, cfg, () => {});
+    expect(restarted.schedule().map(s => s.task_id)).toEqual([second.id]);
+    await until(() => !store.activeSessions().length);
+    expect(restarted.schedule()).toEqual([]);
+    for (const t of [previous, first, second]) expect(store.sessionsForTask(t.id)).toHaveLength(1);
+    expect(store.sessionsForTask(goal.id)).toEqual([]);
   });
 
   it("schedules unassigned in_progress tasks and skips todo", async () => {

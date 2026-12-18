@@ -66,6 +66,7 @@ export interface GitEvent {
 }
 
 export interface CreateInput {
+  depends_on?: string[];
   title: string;
   description?: string;
   project?: string | null;
@@ -171,6 +172,18 @@ CREATE TABLE IF NOT EXISTS events (
   body TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS task_dependencies (
+  task_id TEXT REFERENCES tasks(id), prerequisite TEXT REFERENCES tasks(id),
+  PRIMARY KEY(task_id, prerequisite)
+);
+CREATE TABLE IF NOT EXISTS scheduling (
+  task_id TEXT PRIMARY KEY REFERENCES tasks(id), automatic INTEGER NOT NULL,
+  options TEXT NOT NULL, attempted INTEGER NOT NULL DEFAULT 0
+);
+CREATE TRIGGER IF NOT EXISTS reset_scheduling AFTER UPDATE OF status ON tasks
+WHEN NEW.status != OLD.status BEGIN
+  DELETE FROM scheduling WHERE task_id = NEW.id;
+END;
 CREATE INDEX IF NOT EXISTS events_task ON events(task_id);
 CREATE TABLE IF NOT EXISTS git_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -420,6 +433,48 @@ export class Store {
     return Number((this.db.prepare("SELECT COALESCE(MAX(id), 0) AS id FROM events").get() as { id: number }).id);
   }
 
+  ready(id: string): boolean {
+    return !this.db.prepare(`SELECT 1 FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      WHERE d.task_id = ? AND t.status != 'done' LIMIT 1`).get(id);
+  }
+
+  scheduling(id: string) {
+    const row = this.db.prepare("SELECT * FROM scheduling WHERE task_id = ?").get(id);
+    return row && {
+      automatic: !!row.automatic, attempted: !!row.attempted,
+      options: JSON.parse(String(row.options)) as { agent?: Agent; model?: string; parent?: string | null },
+    };
+  }
+
+  private transaction<T>(write: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      if (this.db.isTransaction) this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  enqueue(actor: string, id: string, automatic: boolean, options: { agent?: Agent; model?: string; parent?: string | null }) {
+    return this.transaction(() => {
+      const t = this.get(id);
+      if (automatic && (t.status !== "todo" || t.assignee || this.sessionsForTask(id).length)) return false;
+      if (t.status !== "in_progress") this.setStatus(actor, id, "in_progress");
+      this.db.prepare("INSERT OR IGNORE INTO scheduling(task_id, automatic, options) VALUES (?, ?, ?)")
+        .run(id, Number(automatic), JSON.stringify(options));
+      return true;
+    });
+  }
+
+  reserveLaunch(id: string): boolean {
+    return this.db.prepare(`INSERT INTO scheduling(task_id, automatic, options, attempted)
+      SELECT id, 0, '{}', 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
+      ON CONFLICT(task_id) DO UPDATE SET attempted = 1 WHERE attempted = 0`).run(id).changes === 1;
+  }
+
   create(actor: string, input: CreateInput): Task {
     const title = input.title.trim();
     if (!title) throw new StoreError("title is required");
@@ -435,13 +490,25 @@ export class Store {
       if (all.length === 1) projectId = all[0]!.id;
       else if (all.length > 1) throw new StoreError(`project is required; known: ${all.map((x) => x.name).join(", ")}`);
     }
+    if (input.depends_on !== undefined && (!Array.isArray(input.depends_on) || input.depends_on.some(id => typeof id !== "string")))
+      throw new StoreError("depends_on must be an array of task IDs");
+    const dependencies = new Set(input.depends_on);
+    for (const dependency of dependencies) {
+      this.get(dependency);
+      for (let ancestor = input.parent_id; ancestor; ancestor = this.get(ancestor).parent_id)
+        if (ancestor === dependency) throw new StoreError("cannot depend on an ancestor");
+    }
     const id = newId();
     const ts = now();
-    this.db.prepare(
-      `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, created_at, updated_at)
-       VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, title, input.description ?? "", projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
-    this.log(id, actor, "created", title);
+    this.transaction(() => {
+      this.db.prepare(
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, created_at, updated_at)
+         VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, ts, ts);
+      for (const dependency of dependencies)
+        this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
+      this.log(id, actor, "created", title);
+    });
     return this.get(id);
   }
 

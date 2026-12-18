@@ -173,31 +173,60 @@ export class SessionManager {
     return active.filter((s) => this.store.rootOf(s.task_id) === root).length < this.cfg.maxPerGoal;
   }
 
-  private tried = new Map<string, number>();
-
-  // Each move into in_progress (identified by its status event) launches at most once, so a session that exits without claiming does not loop.
-  private statusKey(t: Task) {
-    return this.store.events(t.id).findLast((e) => e.kind === "status")?.id ?? 0;
+  // Explicit Run keeps the direct session response for leaves and conflict resolution.
+  run(actor: string, id: string, opts: Parameters<SessionManager["launch"]>[1] = {}) {
+    if (opts.onResolved) return this.launch(id, opts);
+    if (!this.store.list({ parent_id: id }).length) {
+      const session = this.launch(id, opts);
+      // A manual launch also consumes any pending scheduler attempt.
+      this.store.reserveLaunch(id);
+      return session;
+    }
+    const task = this.store.get(id);
+    if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${id} is ${task.status}`);
+    if (task.assignee || this.store.activeSessions().some(s => s.task_id === id))
+      throw new StoreError(`task ${id} is already assigned or running`);
+    if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model)))
+      throw new StoreError("invalid model id");
+    this.store.enqueue(actor, id, false, opts);
+    this.schedule();
+    return this.store.get(id);
   }
 
-  private isTried(t: Task) {
-    const key = this.statusKey(t);
-    if (this.tried.get(t.id) === key) return true;
-    this.tried.set(t.id, key);
-    return false;
+  // Automatic entries are reachable only through their still-running goal.
+  private queue(expand: boolean) {
+    const leaves: Task[] = [];
+    const active = new Set(this.store.activeSessions().map(s => s.task_id));
+    const visit = (task: Task) => {
+      const entry = this.store.scheduling(task.id);
+      if (task.assignee || active.has(task.id) || entry?.attempted || !this.store.ready(task.id)) return;
+      const children = this.store.list({ parent_id: task.id });
+      if (!children.length) {
+        leaves.push(task);
+        return;
+      }
+      for (const child of children) {
+        if (child.assignee || active.has(child.id)) continue;
+        if (expand && child.status === "todo" && this.store.ready(child.id)) {
+          if (this.store.enqueue("system", child.id, true, entry?.options ?? {})) visit(this.store.get(child.id));
+        } else if (child.status === "in_progress" && this.store.scheduling(child.id)?.automatic) {
+          visit(child);
+        }
+      }
+    };
+    for (const task of this.store.list({ status: "in_progress" })) {
+      if (!this.store.scheduling(task.id)?.automatic) visit(task);
+    }
+    return leaves;
   }
 
-  // Unassigned in_progress tasks form the launch queue; leaving that state (claim, drag back to Todo) drops a task from it.
   schedule(): Session[] {
-    const queue = this.store.list({ status: "in_progress" }).filter((t) => !t.assignee);
-    const queued = new Set(queue.map((t) => t.id));
-    for (const id of this.tried.keys()) if (!queued.has(id)) this.tried.delete(id);
     const launched: Session[] = [];
     let active = this.store.activeSessions();
-    for (const t of queue) {
-      if (active.some((s) => s.task_id === t.id) || !this.hasSlot(t.id, active) || this.isTried(t)) continue;
+    for (const t of this.queue(true)) {
+      if (!this.hasSlot(t.id, active) || !this.store.reserveLaunch(t.id)) continue;
       try {
-        launched.push(this.launch(t.id));
+        launched.push(this.launch(t.id, this.store.scheduling(t.id)?.options));
         active = this.store.activeSessions();
       } catch (e) {
         this.store.update("system", t.id, `could not start agent: ${e instanceof Error ? e.message : String(e)}`);
@@ -208,8 +237,7 @@ export class SessionManager {
   }
 
   waiting(): string[] {
-    const active = new Set(this.store.activeSessions().map((s) => s.task_id));
-    return this.store.list({ status: "in_progress" }).filter((t) => !t.assignee && !active.has(t.id) && this.tried.get(t.id) !== this.statusKey(t)).map((t) => t.id);
+    return this.queue(false).map(t => t.id);
   }
 
   private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {
