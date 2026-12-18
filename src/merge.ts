@@ -42,14 +42,18 @@ export const baseHead = async (url: string, ref: string): Promise<string> => {
   return gh(["api", `repos/${m[1]}/${m[2]}/commits/${ref}`, "--jq", ".sha"]);
 };
 
+// GitHub reports an empty rollup until the first workflow run registers, which can take minutes after the PR opens.
+export const CHECKS_GRACE_MS = 10 * 60_000;
+
 // Why a PR cannot be merged automatically, or null when it is ready.
-export const blocker = (pr: PrInfo): string | null => {
+export const blocker = (pr: PrInfo, now = Date.now()): string | null => {
   if (pr.state === "MERGED") return "already merged";
   if (pr.state !== "OPEN") return "PR is closed";
   if (pr.isDraft) return "PR is a draft";
   if (pr.mergeable === "CONFLICTING") return "PR has merge conflicts";
   if (pr.mergeable !== "MERGEABLE") return "GitHub has not computed mergeability yet";
   const checks = pr.statusCheckRollup ?? [];
+  if (!checks.length && pr.createdAt && now - Date.parse(pr.createdAt) < CHECKS_GRACE_MS) return "checks not reported yet";
   const pending = checks.filter((c) => c.status && c.status !== "COMPLETED" || (!c.conclusion && c.state === "PENDING"));
   if (pending.length) return `checks still running: ${pending.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
   const failed = checks.filter((c) => {
