@@ -122,7 +122,7 @@ export class ChatManager {
     this.sessionId = meta.session_id;
     this.started = meta.started;
     this.thread = meta.planner?.thread ?? meta.session_id;
-    this.planner = { agent: meta.planner?.agent ?? "claude", model: meta.planner?.model ?? "", access: meta.planner?.access ?? "default" };
+    this.planner = { agent: meta.planner?.agent ?? "claude", model: meta.planner?.model ?? "", access: meta.planner?.access ?? "manage" };
   }
 
   selection() { return { ...this.planner, busy: this.busy }; }
@@ -220,7 +220,7 @@ export class ChatManager {
       if (history.length) blocks.unshift({ type: "text", text: "Prior conversation for context only. Do not repeat previous actions.\n" + JSON.stringify(history) });
     }
     this.emit({ type: "user", id, text, files });
-    const { agent, model, access = "default" } = this.planner;
+    const { agent, model, access = "manage" } = this.planner;
     const restricted = access === "read" || access === "plan";
     const system = restricted
       ? `You are the planning assistant for the task board. Use only the available tasks tools. You can read the board${access === "plan" ? ", create tasks, post updates and edit canvases" : " only"}. For unavailable actions explain which Board access setting to change. Never work around these restrictions. Reply concisely with task IDs.`

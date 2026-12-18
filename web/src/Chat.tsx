@@ -226,7 +226,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
           <AgentModelPicker label="Planner agent and model" className="planner-picker" agent={planner?.agent ?? "claude"}
             model={planner?.model ?? ""} codexModels={models ?? []} codexStatus={models ? "error" : "loading"}
             disabled={!planner || busy || saving} onChange={(agent, model) => choose(agent, model)} />
-          <BoardAccessPicker value={(planner?.access ?? "default") as Access} disabled={!planner || busy || saving}
+          <BoardAccessPicker value={(planner?.access ?? "manage") as Access} disabled={!planner || busy || saving}
             onChange={access => { if (planner) void choose(planner.agent, planner.model, access); }} />
         </div>}
       </div>
