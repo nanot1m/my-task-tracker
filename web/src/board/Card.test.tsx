@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Task } from "../types";
 
+// Snapshots contain toLocaleString() output, so pin the zone instead of inheriting the machine's.
+process.env.TZ = "UTC";
 const now = new Date("2026-12-18T12:00:00Z");
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));

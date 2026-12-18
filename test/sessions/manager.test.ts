@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { Store, StoreError } from "../../src/store.js";
 import { SessionManager } from "../../src/sessions/index.js";
 
+Object.assign(process.env, { GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" });
+
 const fakeClaude = (dir: string, body: string, name = "claude") => {
   const bin = join(dir, name);
   writeFileSync(bin, `#!/bin/sh\n${body}\n`);
