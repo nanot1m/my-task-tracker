@@ -530,12 +530,17 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
-function QueuedBadge({ t }: { t: Task }) {
+function queuedReason(t: Task, all: Map<string, Task>, onOpen: (id: string) => void): React.ReactNode {
+  if (t.blocked_by.length) return <>waiting for {t.blocked_by.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</>;
+  return t.slot || "waiting for a slot";
+}
+
+function QueuedBadge({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   if (!t.waiting) return null;
   const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
   return <>
-    <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> Queued, {t.slot ?? "waiting for a slot"}</span>
+    <span className="session waiting" title="Agent starts once its dependencies are done and a concurrency slot is free"><Hourglass /> Queued · {queuedReason(t, all, onOpen)}</span>
     <button className="quiet" title="Remove this task from the launch queue" onClick={cancel}>Cancel queue</button>
     {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
   </>;
@@ -679,7 +684,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : <QueuedBadge t={t} />}
+            : <QueuedBadge t={t} all={parents} onOpen={onSelect} />}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -871,7 +876,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : <QueuedBadge t={t} />}
+            : <QueuedBadge t={t} all={parents} onOpen={onOpen} />}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
