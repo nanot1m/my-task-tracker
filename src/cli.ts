@@ -2,7 +2,7 @@
 import { Command } from "commander";
 import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
-import { dataDir, defaultActor, defaultDbPath } from "./config.js";
+import { dataDir, defaultActor, defaultDbPath, serverUrl } from "./config.js";
 import { deleteTask } from "./delete.js";
 import { fmtSize, planSweep, runSweep } from "./cleanup.js";
 import { createInterface } from "node:readline/promises";
@@ -212,7 +212,7 @@ program.command("launch <id>").description("start an agent via the board server"
   .option("--model <model>", "model ID")
   .action(async (id, { agent, model }) => {
     const opts = program.opts<Opts>();
-    const server = process.env.TT_SERVER_URL ?? "http://localhost:4747";
+    const server = serverUrl();
     const response = await fetch(`${server}/api/tasks/${encodeURIComponent(id)}/launch`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ actor: opts.as, agent, model }),
@@ -227,7 +227,7 @@ program.command("ui").description("interactive board in the terminal, live via t
   .action(async (o: { project?: string }) => {
     const { runUi } = await import("./ui/App.js");
     try {
-      await runUi({ server: process.env.TT_SERVER_URL ?? "http://localhost:4747", project: o.project });
+      await runUi({ server: serverUrl(), project: o.project });
     } catch (e) {
       program.error(e instanceof Error ? e.message : String(e));
     }

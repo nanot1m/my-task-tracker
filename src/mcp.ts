@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
-import { defaultActor, defaultDbPath } from "./config.js";
+import { defaultActor, defaultDbPath, serverUrl as resolveServerUrl } from "./config.js";
 import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
@@ -118,7 +118,7 @@ server.registerTool("read_canvas", {
   return { project_id: canvas.project_id, updated_at: canvas.updated_at, summary: summarizeCanvas(canvas.document), ...(raw ? { elements: elementsOf(canvas.document) } : {}) };
 }));
 
-const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
+const serverUrl = resolveServerUrl();
 const board = async (path: string, payload: object = {}, method = "POST") => {
   let r: Response;
   try {
