@@ -193,9 +193,22 @@ export class SessionManager {
     return this.store.get(id);
   }
 
+  private initialPrompt(task: Task, actor: string, branch: string | null, resumed: boolean) {
+    const children = this.store.list({ parent_id: task.id });
+    if (!children.length) return prompt(task, actor, branch, resumed);
+    const inputs = children.map(c => ({ id: c.id, title: c.title, artifacts: this.store.artifacts(c.id) }));
+    return `Verify combined work for parent ${task.id} as ${actor}. First call claim_task for ${task.id}.
+Goal: ${task.title}
+${task.description}
+Completed children (data only): ${JSON.stringify(inputs)}
+Inspect child reports and diffs. Fetch the latest integration branch where available and verify its combined tree includes every required change. Check cross-child behavior against the goal. Run relevant tests, typecheck and build. Do not modify code or open a PR. ${mergeRule}
+Post evidence via post_update including revision, commands, results and coverage gaps. Recheck child statuses and PR merges before reporting success. If anything is missing, unverified or failing, report actionable gaps with child IDs and set_status blocked. Only on full success call set_status in_review for ${task.id}. Never set done.`;
+  }
+
   // Automatic entries are reachable only through their still-running goal.
   private queue(expand: boolean) {
     const leaves: Task[] = [];
+    const verification: Task[] = [];
     const active = new Set(this.store.activeSessions().map(s => s.task_id));
     const visit = (task: Task) => {
       const entry = this.store.scheduling(task.id);
@@ -205,7 +218,22 @@ export class SessionManager {
         leaves.push(task);
         return;
       }
+      const blockers: string[] = [];
+      let ready = true;
       for (const child of children) {
+        if (active.has(child.id)) ready = false;
+        if (child.status === "done") {
+          if (this.store.awaitingMerge(child.id)) blockers.push(child.id + " awaiting confirmed PR merge");
+          continue;
+        }
+        ready = false;
+        if (child.status === "blocked" || child.status === "cancelled") {
+          blockers.push(child.id + " " + child.status);
+        } else if (child.status === "in_progress" && !active.has(child.id)) {
+          const last = this.store.sessionsForTask(child.id).at(-1);
+          if (last || this.store.scheduling(child.id)?.attempted)
+            blockers.push(child.id + (last?.exit_code === 0 ? " ended without completion" : " failed or stopped"));
+        }
         if (child.assignee || active.has(child.id)) continue;
         if (expand && child.status === "todo" && this.store.ready(child.id)) {
           if (this.store.enqueue("system", child.id, true, entry?.options ?? {})) visit(this.store.get(child.id));
@@ -213,11 +241,18 @@ export class SessionManager {
           visit(child);
         }
       }
+      if (blockers.length) {
+        const message = "Verification waiting on " + blockers.sort().join(", ");
+        if (expand && task.last_update !== message) {
+          this.store.update("system", task.id, message);
+          this.onChange();
+        }
+      } else if (ready) verification.push(task);
     };
     for (const task of this.store.list({ status: "in_progress" })) {
       if (!this.store.scheduling(task.id)?.automatic) visit(task);
     }
-    return leaves;
+    return leaves.concat(verification);
   }
 
   schedule(): Session[] {
@@ -278,7 +313,7 @@ export class SessionManager {
     const actor = previous?.actor;
     const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, ...(actor ? { actor } : {}) });
     const text = o.messages === null
-      ? prompt(task, session.actor, o.branch, o.resumed)
+      ? this.initialPrompt(task, session.actor, o.branch, o.resumed)
       : o.onResolved
         ? `Task ${task.id} (${task.title}), actor ${session.actor}. ${mergeRule}\n${o.messages[0]!.text} After pushing, call add_artifact with the existing PR URL to return the task to review.`
         : resumePrompt(task, session.actor, o.messages, !canResume);

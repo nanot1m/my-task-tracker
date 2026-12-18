@@ -182,6 +182,43 @@ describe("SessionManager", () => {
     await until(() => !store.activeSessions().length);
   });
 
+  it("recovers child failures and waits for merge evidence before one verification across restarts", async () => {
+    const { dir, store, mgr, cfg } = setup("exit 1");
+    const goal = store.create("human:a", { title: "goal" });
+    const child = store.create("human:a", { title: "implementation", parent_id: goal.id });
+    mgr.run("human:a", goal.id);
+    await until(() => !store.activeSessions().length);
+    for (const status of ["in_progress", "blocked", "cancelled"] as const) {
+      store.setStatus("human:a", child.id, status);
+      expect(mgr.schedule()).toEqual([]);
+      expect(store.get(goal.id).last_update).toContain(status === "in_progress" ? "failed" : status);
+      const count = store.events(goal.id).length;
+      mgr.schedule();
+      expect(store.events(goal.id)).toHaveLength(count);
+    }
+    const url = "https://github.com/org/repo/pull/42";
+    store.addArtifact("agent:a", child.id, url);
+    expect(mgr.schedule()).toEqual([]);
+    store.setStatus("human:a", child.id, "done");
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.get(goal.id).last_update).toContain("awaiting confirmed PR merge");
+    store.recordMerge("system", child.id, { url, outcome: "merged", auto: false, reason: null });
+    fakeClaude(dir, `echo "$@" > ${dir}/verification`);
+    const restart = () => new SessionManager(new Store(cfg.dbPath), cfg, () => {});
+    expect(restart().schedule().map(s => s.task_id)).toEqual([goal.id]);
+    expect(mgr.schedule()).toEqual([]);
+    await until(() => !store.activeSessions().length);
+    const instructions = readFileSync(join(dir, "verification"), "utf8");
+    for (const part of [url, child.id, "Run relevant tests", "set_status blocked", "set_status in_review"])
+      expect(instructions).toContain(part);
+    expect(restart().schedule()).toEqual([]);
+    expect(store.sessionsForTask(goal.id)).toHaveLength(1);
+    store.setStatus("human:a", child.id, "in_progress");
+    expect(() => store.setStatus("agent:a", goal.id, "in_review")).toThrow(/before review/);
+    store.setStatus("human:a", child.id, "done");
+    expect(store.setStatus("agent:a", goal.id, "in_review").status).toBe("in_review");
+  });
+
   it("keeps reservations across retries and restart and skips existing sessions", async () => {
     const { dir, store, mgr, cfg } = setup("true", { maxSessions: 1 });
     const goal = store.create("human:a", { title: "goal" });
