@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Task } from "../web/src/App";
-import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "../web/src/board";
+import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "../web/src/board";
 
 const tasks = [
   { id: "ab12", title: "Fix board", status: "todo", assignee: null, project_id: "a" },
@@ -24,6 +24,25 @@ test("pickup hints cover queued, held and non-Todo cards", () => {
   expect(pickupHint({ status: "todo", assignee: "human:tim", pickup: null })).toEqual({ text: "tim will do this · no automatic pickup", tone: "human" });
   expect(pickupHint({ status: "todo", assignee: "agent:x", pickup: null })).toBeNull();
   expect(pickupHint({ status: "backlog", assignee: null, pickup: null })).toBeNull();
+  expect(pickupHint({ status: "backlog", assignee: null, pickup: null, blocked_by: ["ab12", "cd34"] })).toEqual({ text: "waiting on #ab12, #cd34", tone: "waiting" });
+});
+
+test("children are ordered by dependencies and siblings share a parent or, for roots, a project", () => {
+  const all = [
+    { id: "p", parent_id: null, project_id: "a" },
+    { id: "q", parent_id: null, project_id: "a" },
+    { id: "r", parent_id: null, project_id: "b" },
+    { id: "c1", parent_id: "p", depends_on: ["c2"] },
+    { id: "c2", parent_id: "p", depends_on: [] },
+    { id: "c3", parent_id: "p", depends_on: ["c1", "zz"] },
+    { id: "x", parent_id: "q" },
+  ] as Task[];
+  const byId = new Map(all.map(t => [t.id, t]));
+  expect(orderChildren(all.filter(t => t.parent_id === "p")).map(t => t.id)).toEqual(["c2", "c1", "c3"]);
+  expect(orderChildren([{ id: "a", depends_on: ["b"] }, { id: "b", depends_on: ["a"] }] as Task[]).map(t => t.id)).toEqual(["a", "b"]);
+  expect(siblingsOf(byId.get("c1")!, byId).map(t => t.id)).toEqual(["c2", "c3"]);
+  expect(siblingsOf(byId.get("p")!, byId).map(t => t.id)).toEqual(["q"]);
+  expect(siblingsOf(byId.get("x")!, byId)).toEqual([]);
 });
 
 test("groups preserve card order and include unassigned tasks", () => {

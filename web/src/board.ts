@@ -20,7 +20,8 @@ export function groupTasks(tasks: Task[], group: string) {
   return [...groups];
 }
 
-export function pickupHint(t: Pick<Task, "status" | "assignee" | "pickup">): { text: string; tone: "ready" | "waiting" | "human" } | null {
+export function pickupHint(t: Pick<Task, "status" | "assignee" | "pickup"> & Partial<Pick<Task, "blocked_by">>): { text: string; tone: "ready" | "waiting" | "human" } | null {
+  if (t.status === "backlog" && t.blocked_by?.length) return { text: `waiting on ${t.blocked_by.map((id) => "#" + id).join(", ")}`, tone: "waiting" };
   if (t.status !== "todo") return null;
   if (t.assignee?.startsWith("human:")) return { text: `${t.assignee.slice("human:".length)} will do this · no automatic pickup`, tone: "human" };
   if (!t.pickup) return null;
@@ -49,4 +50,23 @@ export function readyToggle(t: Pick<Task, "status" | "assignee">): { status: "to
   }
   if (t.status !== "todo" || t.assignee?.startsWith("human:")) return null;
   return { status: "backlog", label: "Back to backlog", title: "Move to Backlog · cancels the pending automatic pickup (M)" };
+}
+
+export function siblingsOf(t: Pick<Task, "id" | "parent_id" | "project_id">, all: Map<string, Task>) {
+  return [...all.values()].filter((s) => s.id !== t.id && s.parent_id === t.parent_id && (t.parent_id || s.project_id === t.project_id));
+}
+
+// Dependencies first, ties in board order; a cycle falls back to board order for what is left.
+export function orderChildren(children: Task[]): Task[] {
+  const ids = new Set(children.map((c) => c.id));
+  const placed = new Set<string>();
+  const out: Task[] = [];
+  let rest = children;
+  while (rest.length) {
+    const ready = rest.filter((c) => (c.depends_on ?? []).every((d) => !ids.has(d) || placed.has(d)));
+    const batch = ready.length ? ready : rest;
+    for (const c of batch) { placed.add(c.id); out.push(c); }
+    rest = rest.filter((c) => !placed.has(c.id));
+  }
+  return out;
 }

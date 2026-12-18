@@ -25,6 +25,7 @@ export const summarizePr = (pr: PrInfo): PrStatus => {
     review,
     mergeability,
     base_oid: pr.baseRefOid ?? null,
+    created_at: pr.createdAt ?? null,
     error: null,
   };
 };
