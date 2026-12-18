@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Box, render, Text, useApp, useInput, useWindowSize } from "ink";
 import type { Event, Project, Status, Task } from "../store.js";
 import { Api, subscribe, type Mode } from "./client.js";
+import { Mutations } from "./actions.js";
+import { useTaskActions } from "./ActionBar.js";
 import { LogPane, PlannerChat, TaskChat } from "./ChatPane.js";
 import {
   ago, assignees, COLUMNS, cycle, EMPTY_FILTERS, filterTasks, holder, kindGlyph, move, prChip, scrollWindow, usesColor,
@@ -117,7 +119,7 @@ function Detail({ api, task, projects, width, height, focused }:
   );
 }
 
-export function App({ api, initialProject }: { api: Api; initialProject?: string }) {
+export function App({ api, mutations, initialProject }: { api: Api; mutations: Mutations; initialProject?: string }) {
   const { exit } = useApp();
   const { columns: termWidth, rows: termHeight } = useWindowSize();
   const [tasks, setTasks] = useState<UiTask[]>([]);
@@ -158,7 +160,11 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
   const visibleCols = Math.max(1, Math.floor(boardWidth / COL_WIDTH));
   const nextColStart = scrollWindow(COLUMNS.length, visibleCols, safe.col, colStart);
   useEffect(() => { if (nextColStart !== colStart) setColStart(nextColStart); }, [nextColStart, colStart]);
-  const bodyHeight = termHeight - 2;
+  const actions = useTaskActions({
+    api: mutations, selected: selected ?? null, projects, projectId, color: COLOR,
+    column: selected ? { tasks: byStatus[safe.col] ?? [], index: safe.row } : undefined,
+  });
+  const bodyHeight = termHeight - 3 - actions.overlayHeight;
 
   const assigneeOptions = useMemo(() => ["", "unassigned", ...assignees(tasks)], [tasks]);
   const projectOptions = useMemo(() => [null, ...projects.map((p) => p.id)], [projects]);
@@ -173,13 +179,14 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
     }
     if (key.ctrl && input === "c") { exit(); return; }
     if (typing) return;
+    if (pane?.kind !== "log" && actions.onInput(input, key)) return;
     if (input === "q") { if (open) setPane(null); else exit(); return; }
     if (key.escape) { setPane(null); return; }
     if (key.return) { if (open) setPane(null); else if (selected) setPane({ kind: "detail", id: selected.id }); return; }
     if (open) return;
-    if (input === "t" && selected) { setPane({ kind: "task", id: selected.id }); return; }
+    if (input === "C" && selected) { setPane({ kind: "task", id: selected.id }); return; }
     if (input === "L" && selected) { setPane({ kind: "log", id: selected.id }); return; }
-    if (input === "o") {
+    if (input === "O") {
       const pid = projectId ?? selected?.project_id ?? projects[0]?.id;
       if (pid) setPane({ kind: "planner", projectId: pid });
       return;
@@ -207,9 +214,11 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
   const hints = search ? "type to filter · Enter keep · Esc clear"
     : detail ? "j/k timeline · g/G ends · Enter/Esc/q close"
     : open ? null
-    : "←→↑↓ hjkl move · Enter detail · t task chat · o planner · L log · / search · p project · s status · a assignee · c clear · r refresh · q quit";
+    : "←→↑↓ hjkl move · Enter detail · C chat · O planner · L log · / search · p project · s status · a assignee · c clear · r refresh · q quit";
   const sideWidth = sideBySide ? paneWidth : termWidth;
   const closePane = () => setPane(null);
+  const actionLine = actions.error ? <Text color={paint("red")} wrap="truncate-end">⚠ {actions.error} <Text dimColor>(Esc to dismiss)</Text></Text>
+    : <Text wrap="truncate-end" color={paint(actions.active ? "cyan" : undefined)} dimColor={!actions.active}>{actions.help}</Text>;
   const cols = COLUMNS.slice(nextColStart, nextColStart + visibleCols);
 
   return (
@@ -230,12 +239,14 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
             {nextColStart + visibleCols < COLUMNS.length && <Text color={paint("cyan")}>›</Text>}
           </Box>
         )}
-        {detail && <Detail api={api} task={detail} projects={projects} width={sideWidth} height={bodyHeight} focused />}
+        {detail && <Detail api={api} task={detail} projects={projects} width={sideWidth} height={bodyHeight} focused={!actions.active} />}
         {pane?.kind === "task" && paneTask && <TaskChat api={api} task={paneTask} width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
         {pane?.kind === "log" && paneTask && <LogPane api={api} task={paneTask} width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
         {pane?.kind === "planner" && <PlannerChat api={api} projectId={pane.projectId} projectName={projects.find((p) => p.id === pane.projectId)?.name ?? pane.projectId}
           width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
       </Box>
+      {actions.overlay}
+      {actionLine}
       {hints !== null && <Text dimColor wrap="truncate-end">{hints}</Text>}
     </Box>
   );
@@ -244,6 +255,6 @@ export function App({ api, initialProject }: { api: Api; initialProject?: string
 export const runUi = async ({ server, project }: { server: string; project?: string }) => {
   if (!process.stdout.isTTY || !process.stdin.isTTY) throw new Error("tt ui needs an interactive terminal");
   const api = new Api(server);
-  const app = render(<App api={api} initialProject={project} />, { alternateScreen: true, exitOnCtrlC: false });
+  const app = render(<App api={api} mutations={new Mutations(server)} initialProject={project} />, { alternateScreen: true, exitOnCtrlC: false });
   await app.waitUntilExit();
 };

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { expect, test, vi } from "vitest";
 import type { UiTask } from "../src/ui/board.js";
+import { Mutations } from "../src/ui/actions.js";
 import { Api } from "../src/ui/client.js";
 import { applyPlannerEvent, clampScroll, conversationLines, EMPTY_PLANNER, inline, markdown, plannerLines, pollLines, toggleVote, wrap } from "../src/ui/chat.js";
 
@@ -141,7 +142,7 @@ test("task chat sends, answers, votes, tails logs and the planner chat streams",
   });
   const stdout = new FakeStdout();
   const stdin = new FakeStdin();
-  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch) }), {
+  const app = render(React.createElement(App, { api: new Api("http://x", fetchImpl as typeof fetch), mutations: new Mutations("http://x", fetchImpl as never) }), {
     stdout: stdout as never, stdin: stdin as never, debug: true, exitOnCtrlC: false, patchConsole: false,
   });
   const settle = () => new Promise((r) => setTimeout(r, 40));
@@ -150,7 +151,7 @@ test("task chat sends, answers, votes, tails logs and the planner chat streams",
   expect(plain()).toContain("In progress (2)");
 
   stdin.type("l"); await settle();
-  stdin.type("t"); await settle();
+  stdin.type("C"); await settle();
   expect(plain()).toContain("#t1 Build thing");
   expect(plain()).toContain("⚙ x: Working on it");
   expect(plain()).toContain("claude running");
@@ -173,7 +174,7 @@ test("task chat sends, answers, votes, tails logs and the planner chat streams",
   stdin.type("q"); await settle();
 
   stdin.type("j"); await settle();
-  stdin.type("t"); await settle();
+  stdin.type("C"); await settle();
   expect(plain()).toContain("⊞ Which?  (open)");
   stdin.type("1"); await settle();
   expect(posts.at(-1)).toEqual({ url: "/api/polls/p1/vote", body: { options: [0] } });
@@ -181,14 +182,14 @@ test("task chat sends, answers, votes, tails logs and the planner chat streams",
   stdin.type("\u001b"); await settle();
 
   stdin.type("l"); await settle(); stdin.type("l"); await settle();
-  stdin.type("t"); await settle();
+  stdin.type("C"); await settle();
   expect(plain()).toContain("answer: Which colour?");
   stdin.type("blue"); await settle(); stdin.type("\r"); await settle();
   expect(posts.at(-1)).toEqual({ url: "/api/tasks/t2/answer", body: { message: "blue" } });
   expect(plain()).toContain("answered");
   stdin.type("\u001b"); await settle();
 
-  stdin.type("o"); await settle();
+  stdin.type("O"); await settle();
   expect(plain()).toContain("planner · Alpha");
   expect(plain()).toContain("you: hi");
   expect(plain()).toContain("claude: Hello there");
