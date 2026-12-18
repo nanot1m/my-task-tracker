@@ -54,6 +54,14 @@ npm run test:desktop   # smoke test: window loads, API answers
 
 The app runs its own server on a free port with the database under Electron's `userData` directory and records `{ pid, port, db }` in `~/.my-task-tracker/desktop.json`; while it runs, `tt` and `tt-mcp` use that server and database unless `TT_SERVER_URL` / `TT_DB` are set. Details in `electron/README.md`.
 
+### Releasing
+
+```sh
+npm run release:patch   # or release:minor / release:major
+```
+
+`npm version` bumps `package.json` and `electron/package.json` together, commits `v<version>`, tags it and pushes the tag. The tag starts [`.github/workflows/release.yml`](.github/workflows/release.yml): it checks that the tag equals both `package.json` versions, builds the server and web UI, packages with electron-builder for macOS (arm64 and x64 dmg + zip), Linux (AppImage, deb) and Windows (nsis), then creates a GitHub Release from the tag with auto-generated notes, the installers and the electron-updater feeds (`latest-mac.yml`, `latest-linux.yml`, `latest.yml`). Builds are unsigned until the `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` secrets exist in the repository. Run from a clean `master` checkout; if a build fails, delete the release and tag, fix, and tag again.
+
 ## Board
 
 ```sh
