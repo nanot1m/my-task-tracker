@@ -72,6 +72,7 @@ export interface AgentGraphView { nodes: AgentNode[]; edges: AgentGraph["edges"]
 
 export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
+const STDIO_GRACE_MS = 1000;
 const EARLY_EXIT_MS = 15_000;
 const resolvers = (active: Session[]) => active.filter((s) => s.resolving);
 const workers = (active: Session[]) => active.filter((s) => !s.resolving);
@@ -514,10 +515,13 @@ Post evidence via post_update including revision, commands, results and coverage
     child.stdout?.pipe(log, { end: false });
     child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
     let done = false;
+    // Wait for the log to reach disk so startupError sees the agent's own error, not just raw stderr.
     const finish = (code: number | null) => {
       if (done) return;
       done = true;
-      log.end();
+      log.end(() => settle(code));
+    };
+    const settle = (code: number | null) => {
       this.procs.delete(session.id);
       const t = this.store.get(task.id);
       const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
@@ -542,7 +546,9 @@ Post evidence via post_update including revision, commands, results and coverage
       log.write(JSON.stringify({ type: "stderr", text: code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}` }) + "\n");
       if (!child.pid) finish(1);
     });
-    child.on("exit", finish);
+    // Orphaned grandchildren can hold the pipes open after exit, so do not wait on close forever.
+    child.on("exit", (code) => { setTimeout(() => finish(code), STDIO_GRACE_MS).unref(); });
+    child.on("close", finish);
     if (child.pid) this.store.setSessionPid(session.id, child.pid);
     this.procs.set(session.id, child);
     const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
