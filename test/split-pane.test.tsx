@@ -51,15 +51,15 @@ test("pinning both puts the task view left of the chat with a draggable divider 
     const divider = host.querySelector<HTMLElement>('[aria-label="Resize task details"]')!;
     expect(divider.getAttribute("aria-valuenow")).toBe("400");
     expect(divider.getAttribute("aria-valuemin")).toBe("280");
-    expect(divider.getAttribute("aria-valuemax")).toBe("520");
+    expect(divider.getAttribute("aria-valuemax")).toBe("519");
     expect(stored().pinned).toBe(true);
 
     await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true })); });
     expect(divider.getAttribute("aria-valuenow")).toBe("440");
-    expect(stored().split).toBeCloseTo(0.55);
-    expect(host.querySelector<HTMLElement>(".layout")!.style.getPropertyValue("--split-w")).toBe("440px");
+    expect(stored().task).toBe(440);
+    expect(host.querySelector<HTMLElement>(".layout")!.style.getPropertyValue("--task-w")).toBe("440px");
     for (let i = 0; i < 20; i++) await act(async () => { divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true })); });
-    expect(divider.getAttribute("aria-valuenow")).toBe("520");
+    expect(divider.getAttribute("aria-valuenow")).toBe("519");
 
     await click(host.querySelector<HTMLElement>('.card[data-task-id="a"] .title')!);
     expect(host.querySelector(".task-pane .detail")?.textContent).toContain("Alpha");
@@ -80,24 +80,51 @@ test("pinning both puts the task view left of the chat with a draggable divider 
   }
 });
 
-test("a pinned pane narrower than both minimums falls back to tabs", async () => {
-  localStorage.setItem("tt.layout", JSON.stringify({ open: true, sidebarOpen: false, right: 400, tab: "chat", pinned: true, split: 0.3 }));
-  const { host, root, button, click, pane } = await mount(1600);
+test("pinning at the default pane width widens the pane to fit both columns and persists it", async () => {
+  localStorage.setItem("tt.layout", JSON.stringify({ open: true, sidebarOpen: true, right: 480, tab: "chat" }));
+  const { host, root, button, click, stored, pane } = await mount(1600);
   try {
-    expect(pane().classList.contains("split")).toBe(false);
+    expect(host.querySelector(".task-pane")).toBeNull();
+    await click(button("Pin both"));
+    expect(pane().classList.contains("split")).toBe(true);
+    expect(host.querySelector(".task-pane")).not.toBeNull();
+    expect(host.querySelector(".project-chat")!.hasAttribute("hidden")).toBe(false);
+    expect(host.querySelector<HTMLElement>(".layout")!.style.getPropertyValue("--right-w")).toBe("561px");
+    expect(stored()).toMatchObject({ pinned: true, right: 561, task: 280 });
     expect(button("Unpin")).toBeDefined();
+    expect(host.querySelector(".toast")).toBeNull();
+
+    const right = host.querySelector<HTMLElement>('[aria-label="Resize right"]')!;
+    expect(right.getAttribute("aria-valuemin")).toBe("561");
+    await act(async () => { right.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true })); });
+    expect(right.getAttribute("aria-valuenow")).toBe("561");
+    expect(pane().classList.contains("split")).toBe(true);
+
+    await click(button("Unpin"));
+    expect(pane().classList.contains("split")).toBe(false);
+    expect(stored().right).toBe(561);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.clear();
+  }
+});
+
+test("pinning in a window that cannot fit both columns keeps tabs and explains why", async () => {
+  localStorage.setItem("tt.layout", JSON.stringify({ open: true, sidebarOpen: false, right: 480, tab: "chat" }));
+  const { host, root, button, click, stored, pane } = await mount(880);
+  try {
+    await click(button("Pin both"));
+    expect(pane().classList.contains("split")).toBe(false);
     expect(host.querySelector(".task-pane")).toBeNull();
     expect(host.querySelector(".project-chat")!.hasAttribute("hidden")).toBe(false);
+    expect(host.querySelector(".toast")?.textContent).toContain("too narrow");
+    expect(button("Unpin")).toBeDefined();
+    expect(stored()).toMatchObject({ pinned: true, right: 480 });
     await click(button("Task"));
     expect(host.querySelector(".task-pane")).not.toBeNull();
     expect(host.querySelector(".project-chat")!.hasAttribute("hidden")).toBe(true);
     expect(button("Pin both")).toBeDefined();
-
-    const right = host.querySelector<HTMLElement>('[aria-label="Resize right"]')!;
-    for (let i = 0; i < 5; i++) await act(async () => { right.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true, bubbles: true })); });
-    await click(button("Pin both"));
-    expect(pane().classList.contains("split")).toBe(true);
-    expect(host.querySelector('[aria-label="Resize task details"]')!.getAttribute("aria-valuenow")).toBe("280");
   } finally {
     await act(async () => root.unmount());
     host.remove();
