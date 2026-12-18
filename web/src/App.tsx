@@ -4,7 +4,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks } from "./board";
+import { filterTasks, groupTasks, pickupHint } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -14,7 +14,7 @@ import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
 import { EmptyState, ErrorBanner, SkeletonCard, SkeletonLines } from "./ui";
 
-type Status = "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
+type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
   id: string;
   title: string;
@@ -33,6 +33,7 @@ export interface Task {
   poll: Poll | null;
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null } | null;
   waiting: boolean;
+  pickup: string | null;
 }
 type Agent = "claude" | "codex";
 interface PrStatus {
@@ -103,9 +104,10 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
   return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip}><GitPullRequest /> {label}{icons}</span>;
 }
 
-const DROPPABLE: Status[] = ["todo", "in_progress", "in_review", "done"];
-const COLUMNS: { status: Status; title: string }[] = [
-  { status: "todo", title: "Todo" },
+const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
+const COLUMNS: { status: Status; title: string; hint?: string }[] = [
+  { status: "backlog", title: "Backlog", hint: "Not ready yet. Nothing here starts on its own; drag a card to Todo when it is ready." },
+  { status: "todo", title: "Todo", hint: "Ready for pickup. Unassigned cards start an agent automatically when a slot is free; cards taken by a person wait for them." },
   { status: "in_progress", title: "In progress" },
   { status: "in_review", title: "In review" },
   { status: "blocked", title: "Needs human" },
@@ -216,7 +218,7 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
 
 function SecondaryActions({ t }: { t: Task }) {
   return <>
-    {t.status === "todo" && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
+    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
     {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
     {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
     {t.status !== "done" && t.status !== "cancelled" && (
@@ -256,11 +258,11 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
         <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {t.session && t.session.status !== "exited" &&
             <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
-          {(t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
+          {(t.status === "backlog" || t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
           {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
-            <button onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
+            <button onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
         </div>
       )}
     </div>
@@ -337,8 +339,8 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {t.status === "in_review" && <button disabled={merging} onClick={() => markDone(t)}>
           {pr && pr.pr?.state !== "merged" ? "Mark done without merging" : "Mark done"}
         </button>}
-        {(!card || (!live && t.status !== "todo")) && <SecondaryActions t={t} />}
-        {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "todo" })}>Reopen</button>}
+        {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
+        {!card && (t.status === "done" || t.status === "cancelled") && <button className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
       </div>
     </>
   );
@@ -407,6 +409,16 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
+function PickupBadge({ t }: { t: Task }) {
+  const hint = pickupHint(t);
+  if (!hint) return null;
+  const icon = hint.tone === "human" ? <User /> : hint.tone === "ready" ? <Bot /> : <Hourglass />;
+  const title = hint.tone === "human" ? "Assigned to a person; agents skip it. Unassign to let an agent pick it up."
+    : hint.tone === "ready" ? "An agent starts on this card as soon as the scheduler runs. Drag it to Backlog to stop that."
+    : "Pickup is queued. Drag the card to Backlog to cancel it.";
+  return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
+}
+
 export function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
@@ -429,12 +441,13 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
         <Avatar id={t.assignee} />
         <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
       </div>
-      {(s || t.waiting || needsAnswer) && (
+      {(s || t.waiting || needsAnswer || pickupHint(t)) && (
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
           {s && !live && s.exit_code !== 0 && <span className="session exited">exited {s.exit_code ?? ""}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
+          <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
       )}
@@ -451,7 +464,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
-        {t.status === "todo" && <TaskActions t={t} card />}
+        {(t.status === "backlog" || t.status === "todo") && <TaskActions t={t} card />}
         <div className="artifacts">
           {chips.map((a) => prNumber(a.url)
             ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>#{prNumber(a.url)}</span></a>
@@ -461,7 +474,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
       </div>
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {t.status !== "todo" && (live || (t.status !== "cancelled" && (t.status !== "done" || t.artifacts.some(a => a.conflicts)))) && <TaskActions t={t} card />}
+      {t.status !== "todo" && t.status !== "backlog" && (live || (t.status !== "cancelled" && (t.status !== "done" || t.artifacts.some(a => a.conflicts)))) && <TaskActions t={t} card />}
     </div>
   );
 }
@@ -582,6 +595,7 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`}>{s.status === "exited" ? `exited ${s.exit_code ?? ""}` : s.status}</span>}
           {t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> waiting for slot</span>}
+          <PickupBadge t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
         </div>
         {t.merge && <div className="merge-history">
@@ -701,7 +715,7 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
   const [agent, pickAgent] = useProjectAgent(project?.id);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
+  const [ready, setReady] = useState(false);
 
   return <>
     <button className="primary" onClick={() => {
@@ -724,7 +738,7 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
         if (!name) return setError("Enter a title.");
         setSaving(true);
         const err = await post("/api/tasks", {
-          project: project?.id, title: name, description: String(data.get("description")).trim(),
+          project: project?.id, title: name, description: String(data.get("description")).trim(), status: ready ? "todo" : "backlog",
         });
         setSaving(false);
         if (err) setError(err);
@@ -738,6 +752,10 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
         </select>}
         <input className="input" ref={title} name="title" placeholder="Task title" aria-label="Task title" required disabled={saving} />
         <textarea className="input" name="description" placeholder="Description (optional)" aria-label="Description" disabled={saving} />
+        <label className="ready-toggle" title="Todo cards without a person assigned start an agent automatically when a slot is free">
+          <input type="checkbox" checked={ready} disabled={saving} onChange={e => setReady(e.target.checked)} /> Ready for pickup
+          <small>{ready ? "Goes to Todo; an agent starts when a slot is free" : "Goes to Backlog; nothing starts until you move it to Todo"}</small>
+        </label>
         <small>{project ? "Project defaults" : "Defaults"} · Changes save immediately</small>
         <div className="composer-options">
           <label>Agent <select disabled={!project && projects.length > 0} className="input" value={agent} onChange={e => pickAgent(e.target.value as Agent)}>
@@ -754,7 +772,7 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, setCodexModel
         </div>
         {error && <div role="alert">{error}</div>}
         <div className="composer-options">
-          <small>⌘/Ctrl + Enter · No agent starts</small>
+          <small>⌘/Ctrl + Enter · {ready ? "Agent picks it up" : "No agent starts"}</small>
           <button type="button" disabled={saving} onClick={() => dialog.current?.close()}>Cancel</button>
           <button className="primary" disabled={saving}>{saving ? "Creating…" : "Create task"}</button>
         </div>
@@ -846,7 +864,7 @@ export function App() {
           {COLUMNS.map((col, i) => (
             <section key={col.status} className={`column ${col.status}`}>
               <h2><span className="col-title">{col.title}</span></h2>
-              <div className="cards">{Array.from({ length: [2, 1, 1, 0, 2][i] }, (_, j) => <SkeletonCard key={j} />)}</div>
+              <div className="cards">{Array.from({ length: [1, 2, 1, 1, 0, 2][i] }, (_, j) => <SkeletonCard key={j} />)}</div>
             </section>
           ))}
         </main>
@@ -979,6 +997,7 @@ export function App() {
                   <ChevronDown />
                 </button>
               </h2>
+              {!folded && col.hint && <p className="col-hint">{col.hint}</p>}
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>

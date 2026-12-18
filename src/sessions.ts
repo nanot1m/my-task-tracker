@@ -167,7 +167,7 @@ export class SessionManager {
     if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
   }
 
-  private hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
+  hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
     if (active.length >= this.cfg.maxSessions) return false;
     const root = this.store.rootOf(taskId);
     return active.filter((s) => this.store.rootOf(s.task_id) === root).length < this.cfg.maxPerGoal;
@@ -273,6 +273,14 @@ Post evidence via post_update including revision, commands, results and coverage
 
   waiting(): string[] {
     return this.queue(false).map(t => t.id);
+  }
+
+  // Why an unassigned Todo task has not started; null outside Todo or when someone holds it.
+  pickup(task: Task, active = this.store.activeSessions()): string | null {
+    if (task.status !== "todo" || task.assignee || active.some((s) => s.task_id === task.id)) return null;
+    const deps = this.store.unmetDependencies(task.id);
+    if (deps.length) return `waiting on ${deps.map((id) => "#" + id).join(", ")}`;
+    return this.hasSlot(task.id, active) ? "ready for automatic pickup" : "waiting for slot";
   }
 
   private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {

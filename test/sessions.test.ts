@@ -33,6 +33,32 @@ const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: nu
 };
 
 describe("SessionManager", () => {
+  it("explains why Todo work has not been picked up and cancels pickup on a move to Backlog", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+    const ready = store.create("human:a", { title: "ready", status: "todo" });
+    const held = store.create("human:a", { title: "held", status: "todo", assignee: "human:tim" });
+    const later = store.create("human:a", { title: "later", status: "todo", depends_on: [ready.id] });
+    const parked = store.create("human:a", { title: "parked" });
+    expect(mgr.pickup(store.get(ready.id))).toBe("ready for automatic pickup");
+    expect(mgr.pickup(store.get(held.id))).toBeNull();
+    expect(mgr.pickup(store.get(later.id))).toBe(`waiting on #${ready.id}`);
+    expect(mgr.pickup(store.get(parked.id))).toBeNull();
+
+    const busy = store.create("human:a", { title: "busy" });
+    mgr.run("human:a", busy.id);
+    expect(mgr.pickup(store.get(ready.id))).toBe("waiting for slot");
+    const queued = store.create("human:a", { title: "queued" });
+    store.setStatus("human:a", queued.id, "in_progress");
+    expect(mgr.waiting()).toEqual([queued.id]);
+    store.setStatus("human:a", queued.id, "backlog");
+    expect(mgr.waiting()).toEqual([]);
+    expect(store.scheduling(queued.id)).toBeUndefined();
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(store.get(queued.id).status).toBe("backlog");
+    expect(mgr.schedule()).toEqual([]);
+  });
+
   it("launches, logs stdout, and marks exit", async () => {
     const { store, mgr, changes } = setup(`echo '{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}'; echo '{"type":"result","subtype":"success"}'; exit 0`);
     const t = store.create("human:a", { title: "x" });
