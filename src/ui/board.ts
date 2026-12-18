@@ -96,7 +96,7 @@ export const move = (c: Cursor, key: "left" | "right" | "up" | "down" | "clamp",
 };
 
 export const kindGlyph = (kind: string): string => ({
-  created: "+", claimed: "▶", released: "◁", status: "→", update: "·", artifact: "⎘", needs_human: "?",
+  created: "+", claimed: "▶", released: "◁", status: "→", update: "·", artifact: "⎘", artifact_removed: "⌫", needs_human: "?",
   poll: "⊞", answer: "✓", message: "✉", merge: "⇅", conflict: "!", manual_done: "✓",
 }[kind] ?? "·");
 

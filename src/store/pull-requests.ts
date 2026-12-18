@@ -5,17 +5,22 @@ import type { CachedPrStatus, Event, MergeDecision, MergeOutcome, PrStatus, Task
 import type { Store } from "../store.js";
 
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
-export type Artifact = { label: string | null; url: string };
-export const parseArtifact = (body: string): Artifact => {
+export type Artifact = { label: string | null; url: string; actor: string; created_at: string };
+export type ArtifactRow = { kind: string; body: string; actor: string; created_at: string };
+export const ARTIFACT_KINDS = "kind IN ('artifact', 'artifact_removed')";
+export const parseArtifact = (body: string): { label: string | null; url: string } => {
   const i = body.lastIndexOf(" ");
   return i === -1 ? { label: null, url: body } : { label: body.slice(0, i), url: body.slice(i + 1) };
 };
-export const dedupeArtifacts = (entries: Artifact[]): Artifact[] => {
+// Replays add/remove events in order: the first add keeps actor and time, the latest add wins the label, a removal drops the entry.
+export const collectArtifacts = (rows: ArtifactRow[]): Artifact[] => {
   const seen = new Map<string, Artifact>();
-  for (const e of entries) {
-    const key = normalizeUrl(e.url);
+  for (const r of rows) {
+    if (r.kind === "artifact_removed") { seen.delete(normalizeUrl(r.body)); continue; }
+    const { label, url } = parseArtifact(r.body);
+    const key = normalizeUrl(url);
     const prev = seen.get(key);
-    seen.set(key, prev ? { url: prev.url, label: e.label ?? prev.label } : e);
+    seen.set(key, prev ? { ...prev, label: label ?? prev.label } : { label, url, actor: r.actor, created_at: r.created_at });
   }
   return [...seen.values()];
 };
@@ -119,6 +124,9 @@ export class PullRequestStore {
 
   addArtifact(actor: string, id: string, url: string, label?: string): Task {
     const task = this.store.get(id);
+    if (!url.trim() || /\s/.test(url.trim())) throw new StoreError("artifact url or path must be a single token without whitespace");
+    url = url.trim();
+    label = label?.trim() || undefined;
     const existing = this.artifacts(id).find((a) => normalizeUrl(a.url) === normalizeUrl(url));
     if (existing && (!label || existing.label === label)) return task;
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
@@ -130,15 +138,23 @@ export class PullRequestStore {
     return this.store.get(id);
   }
 
+  removeArtifact(actor: string, id: string, url: string): Task {
+    this.store.get(id);
+    const existing = this.artifacts(id).find((a) => normalizeUrl(a.url) === normalizeUrl(url));
+    if (!existing) throw new StoreError(`task ${id} has no artifact ${url}`);
+    this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
+    log(this.db, id, actor, "artifact_removed", existing.url);
+    return this.store.get(id);
+  }
+
   // When the PR was first attached; the fallback for PR age before GitHub reports created_at.
   artifactAddedAt(id: string, url: string): string {
-    const rows = this.db.prepare("SELECT body, created_at FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string; created_at: string }[];
-    return rows.find((r) => normalizeUrl(parseArtifact(r.body).url) === normalizeUrl(url))?.created_at ?? now();
+    return this.artifacts(id).find((a) => normalizeUrl(a.url) === normalizeUrl(url))?.created_at ?? now();
   }
 
   artifacts(id: string): Artifact[] {
-    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string }[];
-    return dedupeArtifacts(rows.map((r) => parseArtifact(r.body)));
+    const rows = this.db.prepare(`SELECT kind, body, actor, created_at FROM events WHERE task_id = ? AND ${ARTIFACT_KINDS} ORDER BY id`).all(id) as unknown as ArtifactRow[];
+    return collectArtifacts(rows);
   }
 
   putPrStatus(url: string, status: PrStatus): CachedPrStatus {
@@ -160,13 +176,9 @@ export class PullRequestStore {
 
   // Every PR artifact URL with the task it belongs to, deduplicated across tasks.
   pullRequests(): { url: string; task: Task }[] {
-    const rows = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'artifact' ORDER BY id").all() as unknown as { task_id: string; body: string }[];
-    const tasks = new Map(this.store.list().map((t) => [t.id, t]));
     const seen = new Map<string, { url: string; task: Task }>();
-    for (const r of rows) {
-      const url = parseArtifact(r.body).url;
-      const task = tasks.get(r.task_id);
-      if (task && isPullRequest(url)) seen.set(normalizeUrl(url), { url, task });
+    for (const task of this.store.list()) {
+      for (const a of this.artifacts(task.id)) if (isPullRequest(a.url)) seen.set(normalizeUrl(a.url), { url: a.url, task });
     }
     return [...seen.values()];
   }
@@ -183,11 +195,6 @@ export class PullRequestStore {
   }
 
   pullRequest(id: string): string | null {
-    const rows = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id DESC").all(id) as unknown as { body: string }[];
-    for (const r of rows) {
-      const url = r.body.slice(r.body.lastIndexOf(" ") + 1);
-      if (isPullRequest(url)) return url;
-    }
-    return null;
+    return this.artifacts(id).findLast((a) => isPullRequest(a.url))?.url ?? null;
   }
 }

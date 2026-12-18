@@ -67,14 +67,6 @@
 .detail h3 { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); font-size: var(--fs-sm); font-weight: var(--semibold); text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); }
 .detail h3 .n { font-weight: 500; opacity: .8; font-variant-numeric: tabular-nums; }
 .detail .full { padding: var(--sp-2-5) var(--sp-3); border-left: 2px solid var(--line-strong); font-size: var(--fs-base); line-height: var(--lh-normal); white-space: pre-wrap; word-break: break-word; }
-.detail .artifacts { margin-top: 0; flex-direction: column; align-items: stretch; gap: 0; }
-.detail .artifacts a { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-2-5); border-radius: 0; font-size: var(--fs-base); overflow: hidden; }
-.detail .artifacts a + a { border-top: 1px solid var(--line); }
-.detail .artifacts .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.detail .artifacts .ext { color: var(--muted); }
-.detail .artifacts a.pr-link { background: var(--review-soft); color: var(--review-text); font-family: var(--font-mono); font-size: var(--fs-sm); }
-.detail .artifacts a.pr-link:hover { background: var(--review-soft-hover); }
-.detail .artifacts a.pr-link .ext { color: inherit; }
 .detail .task-chat { margin-top: 0; }
 .detail .log { margin-top: 0; max-height: 360px; }
 .detail .actions { margin-top: var(--sp-5); }
@@ -93,7 +85,6 @@
 .subtasks li.done::before { background: var(--ok); }
 .subtasks li.done, .subtasks li.cancelled { color: var(--muted); text-decoration: line-through; }
 .merge-history { margin-top: var(--sp-2); overflow-wrap: anywhere; color: var(--muted); }
-.detail .artifacts a.pr-link .badge { margin-left: var(--sp-1); }
 .subtasks small { color: var(--muted); font-size: var(--fs-sm); }
 .depends-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); min-width: 0; }
 .depends-on a { color: inherit; }
@@ -106,7 +97,6 @@
 .detail > .task-chat-input, .detail-head { flex-shrink: 0; }
 .task-chat-input button { align-self: flex-end; }
 .detail-body { overflow-wrap: anywhere; overscroll-behavior: contain; scroll-padding-top: var(--panel-head-h); }
-.detail .artifacts:not(:empty) { margin-top: var(--sp-3); }
 .task-tabs {
   position: sticky; top: 0; z-index: 1;
   display: flex; gap: var(--sp-2); margin: var(--sp-4) 0;

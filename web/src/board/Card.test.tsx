@@ -22,7 +22,7 @@ const base: Task = {
   artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], conflict_resolution: null,
 };
 const session = { id: "s1", agent: "claude" as const, model: null, started_at: new Date(now.getTime() - 90_000).toISOString(), ended_at: null, status: "running" as const, exit_code: null, exit_reason: null };
-const pr = { url: "https://github.com/acme/repo/pull/42", label: null, pr: { state: "open" as const, checks: { state: "passing" as const, total: 1, pending: 0, failed: 0 }, review: "approved" as const, mergeability: "clean" as const, error: null, fetched_at: now.toISOString() } };
+const pr = { url: "https://github.com/acme/repo/pull/42", label: null, actor: "agent:bf23c3", created_at: now.toISOString(), pr: { state: "open" as const, checks: { state: "passing" as const, total: 1, pending: 0, failed: 0 }, review: "approved" as const, mergeability: "clean" as const, error: null, fetched_at: now.toISOString() } };
 const states: Record<string, Partial<Task>> = {
   backlog: {},
   todo: { status: "todo", last_update: "Waiting for a free slot" },
