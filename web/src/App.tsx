@@ -25,7 +25,7 @@ import { Sidebar, type Project } from "./Sidebar";
 import { Toasts, setToastHandler, type Toast } from "./toast";
 import { ToolsBanner } from "./ToolsBanner";
 import type { DetailFocus } from "./types";
-import { ErrorBanner, SkeletonLines } from "./ui";
+import { SkeletonLines } from "./ui";
 import "./CanvasPage.css";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 
@@ -33,9 +33,9 @@ export function App() {
   const models = useModels();
   const data = useBoardData();
   const { all, projects, projectsLoaded, connected, limits } = data;
-  const view = useBoardView();
-  const { query, statusFilter, assignment, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
+  const view = useBoardView(filter);
+  const { query, statusFilter, assignment, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
 
   useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -197,13 +197,12 @@ export function App() {
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
         </>}
       />
-      {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       <ToolsBanner />
-      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px`, "--split-w": `${layout.widths.split}px` } as React.CSSProperties}>
+      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px`, "--task-w": `${layout.widths.task}px` } as React.CSSProperties}>
       {layout.sidebarOpen && (
         <div className="pane sidebar-pane">
           <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
-          <Divider panel="sidebar" side="left" width={layout.widths.sidebar} onResize={layout.resize} onReset={layout.reset} />
+          <Divider panel="sidebar" side="left" width={layout.widths.sidebar} limits={layout.limits.sidebar} onResize={layout.resize} onReset={layout.reset} />
         </div>
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
@@ -215,7 +214,7 @@ export function App() {
       </main>}
       {layout.open && (
         <div className={`pane right-pane ${layout.sideBySide ? "split" : ""}`}>
-          <Divider panel="right" side="right" width={layout.widths.right} onResize={layout.resize} onReset={layout.reset} />
+          <Divider panel="right" side="right" width={layout.widths.right} limits={layout.limits.right} onResize={layout.resize} onReset={layout.reset} />
           <div className="panel-tabs" role="group" aria-label="Right panel">
             <button className={taskVisible ? "on" : "quiet"} aria-pressed={taskVisible} onClick={() => layout.selectTab("detail")}>Task</button>
             <button className={chatVisible ? "on" : "quiet"} aria-pressed={chatVisible} onClick={() => layout.selectTab("chat")}>Project chat</button>
@@ -226,7 +225,7 @@ export function App() {
               {selected
                 ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
                 : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>}
-              {layout.sideBySide && <Divider panel="split" side="left" width={layout.widths.split} total={layout.widths.right} onResize={layout.resize} onReset={layout.reset} />}
+              {layout.sideBySide && <Divider panel="task" side="left" width={layout.widths.task} limits={layout.limits.task} onResize={layout.resize} onReset={layout.reset} />}
             </div>}
             <div className="project-chat" hidden={!chatVisible}>
               <ChatPanel key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />

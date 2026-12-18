@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { StoreError, type Project, type Task } from "../store.js";
 
@@ -53,7 +53,10 @@ export const prepareWorktree = (task: Task, project: Project | null, o: { worktr
       throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
     }
   }
-  const mods = join(repo, "node_modules");
-  if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
+  // npm ci clears the contents of a linked directory. Detach only the absolute
+  // link created by older tracker versions, including when its target is missing.
+  const mods = join(cwd, "node_modules");
+  if (lstatSync(mods, { throwIfNoEntry: false })?.isSymbolicLink() &&
+      readlinkSync(mods) === join(repo, "node_modules")) unlinkSync(mods);
   return { cwd, branch, resumed };
 };

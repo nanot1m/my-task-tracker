@@ -105,6 +105,7 @@ export interface Session {
   started_at: string;
   ended_at: string | null;
   resolving: 0 | 1;
+  log_path: string | null;
 }
 
 export interface AgentGraph {

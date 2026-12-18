@@ -140,6 +140,6 @@ export class Store {
   findSession(id: string): Session | null { return this.sessionStore.findSession(id); }
   activeSessions(): Session[] { return this.sessionStore.activeSessions(); }
   setSessionCwd(id: string, cwd: string) { return this.sessionStore.setSessionCwd(id, cwd); }
-  setSessionPid(id: string, pid: number) { return this.sessionStore.setSessionPid(id, pid); }
+  setSessionPid(id: string, pid: number, logPath: string | null = null) { return this.sessionStore.setSessionPid(id, pid, logPath); }
   setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null, reason?: ExitReason): Session { return this.sessionStore.setSessionStatus(id, status, exitCode, reason); }
 }

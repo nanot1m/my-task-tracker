@@ -1,5 +1,5 @@
 import { Store, StoreError, type Session, type Task } from "../store.js";
-import { assertLaunchable, assertModel } from "./guards.js";
+import { assertFree, assertLaunchable, assertModel } from "./guards.js";
 import type { LaunchOptions, Launcher, SlotPolicy } from "./types.js";
 
 export type QueuedLaunch = Task & { queued: true; slot: string };
@@ -159,8 +159,7 @@ export class Scheduler {
     }
     const task = this.store.get(id);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${id} is ${task.status}`);
-    if (task.assignee || this.store.activeSessions().some(s => s.task_id === id))
-      throw new StoreError(`task ${id} is already assigned or running`);
+    assertFree(this.store, task);
     assertModel(opts.model);
     this.store.enqueue(actor, id, false, opts);
     this.schedule();

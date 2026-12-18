@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { childReason } from "../ChildProgress";
+import { usePersistedState } from "../persist";
 import type { Task } from "../types";
 import { ErrorBanner } from "../ui";
 import { Avatar } from "./CardMeta";
@@ -11,7 +12,7 @@ import { Chip, RunState } from "./StatusChips";
 import { TaskChat } from "./TaskChat";
 
 export function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
-  const [showChat, setShowChat] = useState(false);
+  const [showChat, setShowChat] = usePersistedState(`tt.nest-chat.${t.id}`, false, "session");
   const [dragging, setDragging] = useState(false);
   const { agent, launching, error, setError, launch } = useLaunch(t);
   const el = useRef<HTMLLIElement>(null);

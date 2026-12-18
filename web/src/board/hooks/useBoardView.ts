@@ -1,26 +1,34 @@
-import { useState } from "react";
+import { useState, type SetStateAction } from "react";
+import { usePersistedState } from "../../persist";
 import type { Status } from "../../types";
 
-export function useBoardView() {
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [assignment, setAssignment] = useState("");
-  const [group, setGroup] = useState("");
-  const [attention, setAttention] = useState(false);
-  const [hideEmpty, setHideEmpty] = useState(false);
-  const [collapsed, setCollapsed] = useState<Status[]>([]);
+interface View {
+  query: string;
+  statusFilter: string;
+  assignment: string;
+  group: string;
+  attention: boolean;
+  hideEmpty: boolean;
+  collapsed: Status[];
+}
+const DEFAULTS: View = { query: "", statusFilter: "", assignment: "", group: "", attention: false, hideEmpty: false, collapsed: [] };
+const resolve = <T>(next: SetStateAction<T>, prev: T) => (typeof next === "function" ? (next as (p: T) => T)(prev) : next);
+
+export function useBoardView(project = "") {
+  const [views, setViews] = usePersistedState<Record<string, Partial<View>>>("tt.views", {});
   const [searchOpen, setSearchOpen] = useState(false);
+  const view: View = { ...DEFAULTS, ...views[project] };
+  const patch = (changes: Partial<View>) => setViews((all) => ({ ...all, [project]: { ...DEFAULTS, ...all[project], ...changes } }));
+  const setter = <K extends keyof View>(field: K) => (next: SetStateAction<View[K]>) =>
+    setViews((all) => ({ ...all, [project]: { ...DEFAULTS, ...all[project], [field]: resolve(next, { ...DEFAULTS, ...all[project] }[field]) } }));
+  const { query, statusFilter, assignment, group, attention, hideEmpty, collapsed } = view;
   const filtered = Boolean(query || statusFilter || assignment);
-  function resetFilters() {
-    setQuery("");
-    setStatusFilter("");
-    setAssignment("");
-    setAttention(false);
-  }
-  const resetView = () => { resetFilters(); setGroup(""); setHideEmpty(false); setCollapsed([]); };
+  const resetFilters = () => patch({ query: "", statusFilter: "", assignment: "", attention: false });
+  const resetView = () => patch(DEFAULTS);
   return {
-    query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, group, setGroup, attention, setAttention,
-    hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetFilters, resetView,
+    query, setQuery: setter("query"), statusFilter, setStatusFilter: setter("statusFilter"), assignment, setAssignment: setter("assignment"),
+    group, setGroup: setter("group"), attention, setAttention: setter("attention"), hideEmpty, setHideEmpty: setter("hideEmpty"),
+    collapsed, setCollapsed: setter("collapsed"), searchOpen, setSearchOpen, filtered, resetFilters, resetView,
   };
 }
 

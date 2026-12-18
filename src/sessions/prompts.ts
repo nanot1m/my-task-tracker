@@ -17,7 +17,7 @@ ${task.description || "(no further description)"}
 ${branch
   ? `- You are in a dedicated git worktree on branch ${branch}. Commit there. If a remote exists, push the branch and open a PR with gh, then call add_artifact with the PR URL; that moves the task to review. Without a remote, call add_artifact with the branch name.${resumed ? `
 - A previous session already worked on this branch. Run git log and git status first and continue from where it stopped.` : ""}
-- node_modules is linked from the main checkout; do not run installs unless a dependency is genuinely missing.`
+- Install missing dependencies locally in this worktree using the repository lockfile. Never link node_modules to another checkout or install through a shared symlink.`
   : "- Work on a new git branch. Open a PR or leave the branch and call add_artifact with its link."}
 - ${mergeRule}
 - If you discover follow-up work, create_task with parent_id ${task.id} and leave it unassigned.

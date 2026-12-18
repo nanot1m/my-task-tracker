@@ -48,8 +48,8 @@ export class SessionStore {
     this.db.prepare("UPDATE sessions SET cwd = ? WHERE id = ?").run(cwd, id);
   }
 
-  setSessionPid(id: string, pid: number) {
-    this.db.prepare("UPDATE sessions SET pid = ? WHERE id = ?").run(pid, id);
+  setSessionPid(id: string, pid: number, logPath: string | null = null) {
+    this.db.prepare("UPDATE sessions SET pid = ?, log_path = COALESCE(?, log_path) WHERE id = ?").run(pid, logPath, id);
   }
 
   setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null, reason?: ExitReason): Session {
