@@ -147,7 +147,7 @@ export const cycleModel = (c: LaunchChoice, codexModels: string[], step: 1 | -1 
 
 export const launchLabel = (c: LaunchChoice) => `${c.agent === "claude" ? "Claude Code" : "Codex"} · ${c.model || "default"}`;
 
-// Returns the task id the moved task should be placed before, or null for the end of the column.
+// Returns the id to place the task before, null for the end of the column, undefined when it cannot move.
 export const reorderTarget = (column: Column, dir: "up" | "down"): string | null | undefined => {
   const { tasks, index } = column;
   if (dir === "up") return index > 0 ? tasks[index - 1]!.id : undefined;
