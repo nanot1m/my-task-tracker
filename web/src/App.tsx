@@ -922,6 +922,16 @@ export function App() {
   }
 
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
+  const columns = COLUMNS.flatMap((col) => {
+    const items = tasks.filter((t) => t.status === col.status);
+    const droppable = DROPPABLE.includes(col.status);
+    const hidden = (hideEmpty && !items.length) || Boolean(statusFilter && statusFilter !== col.status);
+    if (hidden && !(draggingCard && droppable)) return [];
+    return [{ col, items, droppable, folded: hidden || collapsed.includes(col.status) }];
+  });
+  const foldedCols = columns.filter(c => c.folded).length;
+  const openCols = columns.length - foldedCols;
+
   return (
     <CodexModels.Provider value={models.ids}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
@@ -948,7 +958,7 @@ export function App() {
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
-      : <main className="board-page">
+      : <main className="board-page" style={{ "--open-cols": openCols, "--folded-cols": foldedCols } as React.CSSProperties}>
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
@@ -990,12 +1000,7 @@ export function App() {
         ) : <div className="board"
           onDragStart={e => { if (e.dataTransfer.types.includes("text/task-id")) setDraggingCard(true); }}
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
-        {COLUMNS.map((col) => {
-          const items = tasks.filter((t) => t.status === col.status);
-          const droppable = DROPPABLE.includes(col.status);
-          const hidden = (hideEmpty && !items.length) || Boolean(statusFilter && statusFilter !== col.status);
-          if (hidden && !(draggingCard && droppable)) return null;
-          const folded = hidden || collapsed.includes(col.status);
+        {columns.map(({ col, items, droppable, folded }) => {
           const action = folded ? "Expand" : "Collapse";
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
