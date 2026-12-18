@@ -515,6 +515,11 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .auto-merge .auto-merge-state { padding: 0 var(--sp-1-5); font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.04em; }
 .merge-history { margin-top: var(--sp-2); overflow-wrap: anywhere; color: var(--muted); }
 .card .session { font-variant-numeric: tabular-nums; }
+.card .badges > .chip { max-width: 100%; min-width: 0; }
+.chip .chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip .chip-text > svg { vertical-align: -2px; }
+.chip .chip-action { flex: none; display: inline-flex; align-items: center; height: auto; margin: 0 calc(-1 * var(--sp-1)) 0 0; padding: 0; border: 0; border-radius: var(--r-pill); background: transparent; color: inherit; opacity: 0.7; }
+.chip .chip-action:hover:not(:disabled) { background: transparent; color: inherit; opacity: 1; }
 .card .badges a { display: inline-flex; align-items: center; color: var(--accent); }
 .badge.pr-status { cursor: help; font-variant-numeric: tabular-nums; }
 .badge.pr-status.stale { opacity: 0.6; }
