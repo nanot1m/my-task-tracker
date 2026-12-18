@@ -18,7 +18,10 @@ test("board columns start at the left edge with a 424px cap and 16px gaps", () =
 });
 
 test("toolbar shares the board's horizontal padding so it lines up with the first column", () => {
-  expect(rule(".toolbar")).toContain("padding: var(--sp-2-5) var(--sp-4)");
+  expect(rule(".toolbar")).toContain("padding: 0 var(--sp-4)");
+  expect(rule(".toolbar-row")).toContain("height: var(--toolbar-h)");
+  expect(rule(":root")).toContain("--toolbar-h: 40px");
+  expect(rule(".board-search")).toContain("flex: 0 1 320px");
   expect(rule(".board")).toContain("padding: var(--sp-4)");
   expect(css).not.toMatch(/\.board-page \.toolbar \{[^}]*padding-inline/);
 });
