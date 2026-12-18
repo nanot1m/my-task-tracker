@@ -1,5 +1,5 @@
 import { ModelPicker, useModels } from "./ModelPicker";
-import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
+import { AgentModelPicker, type Agent, AGENT_NAMES, shortLabel } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -7,14 +7,14 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Chec
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
-import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip } from "./ui";
 import { Popover } from "./popover";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
@@ -647,7 +647,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <button className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} title="Open details"><TaskTitle title={t.title} /></button>
+        <Tooltip text="Open details"><button className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }}><TaskTitle title={t.title} /></button></Tooltip>
         <Avatar id={t.assignee} />
         <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
@@ -1130,8 +1130,20 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   </>;
 }
 
-function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
-  tasks: Task[]; project: Project | null; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
+const union = (rects: DOMRect[]) => {
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map(r => r.left)), top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right)), bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+};
+
+const selectionBox = (board: HTMLElement | null) =>
+  union([...(board?.querySelectorAll<HTMLElement>(".card.picked") ?? [])].map(el => el.getBoundingClientRect()));
+
+type BulkItem = { key: string; bar: ReactNode; menu: ReactNode };
+
+function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
+  tasks: Task[]; project: Project | null; board: RefObject<HTMLDivElement | null>; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
   onCancel: () => void; onDelete: () => void; onRun: (steps: { id: string; action: string; body: object }[]) => void; onClear: () => void;
 }) {
   const [agent, pickAgent] = useProjectAgent(project?.id);
@@ -1141,25 +1153,77 @@ function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, 
   const pickModel = (next: Agent, id: string) => { localStorage.setItem(`tt.model.${scope}.${next}`, id); pickAgent(next); };
   const ready = readyCandidates(tasks), backlog = backlogCandidates(tasks), take = takeCandidates(tasks), run = runCandidates(tasks), cancel = cancelCandidates(tasks), remove = deleteCandidates(tasks);
   const n = (items: Task[]) => items.length < tasks.length ? ` (${items.length})` : "";
-  return (
-    <div className="bulk-bar" role="toolbar" aria-label="Selected tasks">
-      <span className="badge accent selection-count">{tasks.length} selected</span>
-      <select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
-        <option value="">Move to…</option>
-        {COLUMNS.filter(c => DROPPABLE.includes(c.status)).map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
-      </select>
-      {ready.length > 0 && <button onClick={() => onStatus(ready, "todo")}><ArrowRight /> Ready{n(ready)}</button>}
-      {backlog.length > 0 && <button onClick={() => onStatus(backlog, "backlog")}><ArrowLeft /> Back to backlog{n(backlog)}</button>}
-      {take.length > 0 && <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>}
-      {run.length > 0 && <span className="launch">
-        <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`}
-          onClick={() => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })))}>Run{n(run)}</button>
+  const ids = tasks.map(t => t.id).join(",");
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const el = board.current;
+    if (!el || typeof MutationObserver === "undefined") return;
+    const mo = new MutationObserver(() => setLayoutTick(t => t + 1));
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+    return () => mo.disconnect();
+  }, [board]);
+  const [collapsed, setCollapsed] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const launch = () => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })));
+  const moveSelect = (<select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
+    <option value="">Move to…</option>
+    {COLUMNS.filter(c => DROPPABLE.includes(c.status)).map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+  </select>);
+  const items: BulkItem[] = [
+    { key: "move", bar: moveSelect, menu: <div className="row">{moveSelect}</div> },
+    ...ready.length ? [{ key: "ready", bar: <button onClick={() => onStatus(ready, "todo")}><ArrowRight /> Ready{n(ready)}</button>,
+      menu: <button onClick={() => onStatus(ready, "todo")}><span className="icon"><ArrowRight /></span><span className="label">Ready{n(ready)}</span></button> }] : [],
+    ...backlog.length ? [{ key: "backlog", bar: <button onClick={() => onStatus(backlog, "backlog")}><ArrowLeft /> Back to backlog{n(backlog)}</button>,
+      menu: <button onClick={() => onStatus(backlog, "backlog")}><span className="icon"><ArrowLeft /></span><span className="label">Back to backlog{n(backlog)}</span></button> }] : [],
+    ...take.length ? [{ key: "take", bar: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>,
+      menu: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}><span className="icon"><UserPlus /></span><span className="label">Take{n(take)}</span></button> }] : [],
+    ...run.length ? [{ key: "run", bar: <span className="launch">
+        <Tooltip text={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`}><button className="primary" onClick={launch}>Run{n(run)}</button></Tooltip>
         <AgentModelPicker label="Agent and model for selection" agent={agent} model={model} codexModels={models} onChange={pickModel} />
-      </span>}
-      {cancel.length > 0 && <button className="danger" onClick={onCancel}>Cancel{n(cancel)}</button>}
-      {remove.length > 0 && <button className="danger" title="Permanently delete the selected tasks with their subtasks" onClick={onDelete}><Trash2 /> Delete{n(remove)}</button>}
-      <button className="quiet" onClick={onClear} aria-label="Clear selection"><X /> Clear</button>
-    </div>
+      </span>,
+      menu: <button onClick={launch}><span className="icon"><Zap /></span><span className="label">Run{n(run)}</span><span className="hint">{shortLabel(agent, model)}</span></button> }] : [],
+  ];
+  const shown = items.slice(0, Math.max(0, items.length - collapsed));
+  const overflow = items.slice(shown.length);
+  // Shrink one item at a time until the row fits the board; a resize or a new selection starts over from the full row.
+  useEffect(() => { setCollapsed(0); }, [ids]);
+  useEffect(() => {
+    const reset = () => setCollapsed(0);
+    window.addEventListener("resize", reset);
+    return () => window.removeEventListener("resize", reset);
+  }, []);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const limit = (board.current?.getBoundingClientRect().width || window.innerWidth) - 16;
+    if (el.scrollWidth > limit && collapsed < items.length) setCollapsed(collapsed + 1);
+  });
+  const closeMenu = () => { setMenuOpen(false); more.current?.focus(); };
+  return (
+    <Popover anchor={() => selectionBox(board.current)} align="center" prefer="top" bounds={board} deps={[ids, tasks, layoutTick]}
+      className="bulk-bar" role="toolbar" aria-label="Selected tasks" ref={bar}>
+      <span className="badge accent selection-count">{tasks.length} selected</span>
+      {shown.map(i => <Fragment key={i.key}>{i.bar}</Fragment>)}
+      <span className="bulk-more"
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !menu.current?.contains(e.relatedTarget)) setMenuOpen(false); }}
+        onKeyDown={e => { if (menuOpen && e.key === "Escape") { e.stopPropagation(); closeMenu(); } }}>
+        <button ref={more} className="quiet" aria-label="More actions for selection" aria-haspopup="menu" aria-expanded={menuOpen}
+          onClick={e => { e.currentTarget.focus(); setMenuOpen(!menuOpen); }}><Ellipsis /></button>
+        {menuOpen && <Popover anchor={more} align="end" className="card-options bulk-menu" role="menu" ref={menu}
+          onMouseDown={e => { if ((e.target as Element).tagName !== "SELECT") e.preventDefault(); }}
+          onClick={e => { if ((e.target as Element).closest("button")) closeMenu(); }}>
+          {overflow.length > 0 && <div className="group">{overflow.map(i => <Fragment key={i.key}>{i.menu}</Fragment>)}</div>}
+          {(cancel.length > 0 || remove.length > 0) && <div className="group">
+            {cancel.length > 0 && <button className="danger" onClick={onCancel}><span className="icon"><Ban /></span><span className="label">Cancel{n(cancel)}</span></button>}
+            {remove.length > 0 && <button className="danger" onClick={onDelete}><span className="icon"><Trash2 /></span><span className="label">Delete{n(remove)}</span><span className="hint">with subtasks</span></button>}
+          </div>}
+          <div className="group"><button onClick={onClear}><span className="icon"><X /></span><span className="label">Clear selection</span><span className="hint">Esc</span></button></div>
+        </Popover>}
+      </span>
+    </Popover>
   );
 }
 
@@ -1484,9 +1548,9 @@ export function App() {
               setHideEmpty(false);
               setCollapsed([]);
             }}>Reset view</button>}
-          {pickedTasks.length > 0 && <BulkBar tasks={pickedTasks} project={active ?? null} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
-            onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
         </div>
+        {pickedTasks.length > 1 && <BulkBar tasks={pickedTasks} project={active ?? null} board={boardEl} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
+          onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />

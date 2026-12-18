@@ -1,5 +1,5 @@
 import { CircleAlert, Info, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { cloneElement, useId, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 import { Popover } from "./popover";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
@@ -54,7 +54,25 @@ export function InfoTip({ id, label, text }: { id: string; label: string; text: 
     <span className="info-tip" onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)}
       onFocus={() => setShown(true)} onBlur={() => setShown(false)}>
       <button ref={button} type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
-      {shown && <Popover anchor={button} align="center" role="tooltip" id={id} className="tooltip">{text}</Popover>}
+      {shown && <Popover anchor={button} align="center" prefer="top" role="tooltip" id={id} className="tooltip">{text}</Popover>}
     </span>
   );
+}
+
+type TipProps = Record<string, unknown> & { ref?: Ref<HTMLElement> };
+
+// Portal tooltip replacing a native `title`, so it never gets hidden under or overlaps sibling floating UI.
+export function Tooltip({ text, children }: { text: string; children: ReactElement<TipProps> }) {
+  const [shown, setShown] = useState(false);
+  const anchor = useRef<HTMLElement>(null);
+  const id = useId();
+  const chain = (name: string, next: () => void) => (e: unknown) => { (children.props[name] as ((e: unknown) => void) | undefined)?.(e); next(); };
+  return <>
+    {cloneElement(children, {
+      ref: anchor, "aria-describedby": shown ? id : children.props["aria-describedby"],
+      onMouseEnter: chain("onMouseEnter", () => setShown(true)), onMouseLeave: chain("onMouseLeave", () => setShown(false)),
+      onFocus: chain("onFocus", () => setShown(true)), onBlur: chain("onBlur", () => setShown(false)),
+    })}
+    {shown && <Popover anchor={anchor} align="center" prefer="top" role="tooltip" id={id} className="tooltip">{text}</Popover>}
+  </>;
 }

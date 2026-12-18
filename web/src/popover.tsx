@@ -1,25 +1,45 @@
-import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
 export type Align = "start" | "end" | "center";
+export type Side = "top" | "bottom";
+export interface Box { left: number; top: number; right: number; bottom: number; width: number; height: number }
 const GAP = 4;
 const PAD = 8;
 
-export function place(anchor: DOMRect, panel: { width: number; height: number }, align: Align,
-  viewport = { width: window.innerWidth, height: window.innerHeight }) {
-  const below = anchor.bottom + GAP;
-  const fits = below + panel.height <= viewport.height - PAD;
-  const roomAbove = anchor.top - GAP - panel.height >= PAD;
-  const flip = !fits && roomAbove;
-  const top = flip ? anchor.top - GAP - panel.height : below;
-  const wanted = align === "start" ? anchor.left : align === "end" ? anchor.right - panel.width : anchor.left + (anchor.width - panel.width) / 2;
-  const left = Math.max(PAD, Math.min(wanted, viewport.width - PAD - panel.width));
-  return { top: Math.round(top), left: Math.round(left), placement: flip ? "top" : "bottom" } as const;
+export interface PlaceOptions {
+  viewport?: { width: number; height: number };
+  prefer?: Side;
+  // Extra rectangle the panel must also stay inside (e.g. the board), on top of the viewport.
+  bounds?: Box | null;
 }
 
-export function Popover({ anchor, align = "start", className, style, children, ref, ...rest }: {
-  anchor: RefObject<HTMLElement | null>;
+export function place(anchor: Box, panel: { width: number; height: number }, align: Align, options: PlaceOptions = {}) {
+  const { viewport = { width: window.innerWidth, height: window.innerHeight }, prefer = "bottom", bounds = null } = options;
+  const minTop = Math.max(PAD, bounds ? bounds.top + PAD : PAD);
+  const maxTop = Math.min(viewport.height - PAD, bounds ? bounds.bottom - PAD : Infinity) - panel.height;
+  const minLeft = Math.max(PAD, bounds ? bounds.left + PAD : PAD);
+  const maxLeft = Math.min(viewport.width - PAD, bounds ? bounds.right - PAD : Infinity) - panel.width;
+  const below = anchor.bottom + GAP;
+  const above = anchor.top - GAP - panel.height;
+  const fitsBelow = below <= maxTop;
+  const fitsAbove = above >= minTop;
+  const side: Side = prefer === "bottom" ? (fitsBelow || !fitsAbove ? "bottom" : "top") : (fitsAbove || !fitsBelow ? "top" : "bottom");
+  const wantedTop = side === "bottom" ? below : above;
+  const wantedLeft = align === "start" ? anchor.left : align === "end" ? anchor.right - panel.width : anchor.left + (anchor.width - panel.width) / 2;
+  const top = Math.max(minTop, Math.min(wantedTop, maxTop));
+  const left = Math.max(minLeft, Math.min(wantedLeft, maxLeft));
+  return { top: Math.round(top), left: Math.round(left), placement: side } as const;
+}
+
+export type Anchor = RefObject<HTMLElement | null> | (() => Box | null);
+
+export function Popover({ anchor, align = "start", prefer, bounds, deps = [], className, style, children, ref, ...rest }: {
+  anchor: Anchor;
   align?: Align;
+  prefer?: Side;
+  bounds?: RefObject<HTMLElement | null>;
+  deps?: unknown[];
   className?: string;
   style?: CSSProperties;
   children: ReactNode;
@@ -27,12 +47,17 @@ export function Popover({ anchor, align = "start", className, style, children, r
 } & Omit<React.HTMLAttributes<HTMLDivElement>, "style" | "className" | "children">) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<ReturnType<typeof place> | null>(null);
+  // Anchor getters are usually inline closures; reading them through a ref keeps a new identity from re-running the effect every render.
+  const getAnchor = useRef(anchor);
+  getAnchor.current = anchor;
   useLayoutEffect(() => {
     if (!el) return;
     const update = () => {
-      const a = anchor.current;
+      const anchor = getAnchor.current;
+      const a = typeof anchor === "function" ? anchor() : anchor.current?.getBoundingClientRect();
       if (!a) return;
-      setPos(place(a.getBoundingClientRect(), { width: el.offsetWidth, height: el.offsetHeight }, align));
+      const limit = bounds?.current?.getBoundingClientRect() ?? null;
+      setPos(place(a, { width: el.offsetWidth, height: el.offsetHeight }, align, { prefer, bounds: limit }));
     };
     update();
     window.addEventListener("scroll", update, true);
@@ -44,7 +69,7 @@ export function Popover({ anchor, align = "start", className, style, children, r
       window.removeEventListener("resize", update);
       ro?.disconnect();
     };
-  }, [el, anchor, align]);
+  }, [el, align, prefer, bounds, ...deps]);
   return createPortal(
     <div {...rest} className={`popover${className ? " " + className : ""}`} data-placement={pos?.placement}
       ref={node => {
