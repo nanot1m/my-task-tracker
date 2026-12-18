@@ -56,6 +56,7 @@ if (plan) server.registerTool("create_task", {
     description: z.string().optional(),
     project: z.string().optional(),
     parent_id: z.string().optional(),
+    depends_on: z.array(z.string()).optional(),
     assignee: z.string().optional(),
   },
 }, (input) => run(() => store.create(actor, input)));
