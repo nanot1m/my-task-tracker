@@ -614,6 +614,24 @@ export class Store {
     return this.get(id);
   }
 
+  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
+  delete(actor: string, id: string): { deleted: string[] } {
+    return this.transaction(() => {
+      this.get(id);
+      const ids: string[] = [];
+      const walk = (parent: string) => { ids.push(parent); for (const c of this.list({ parent_id: parent })) walk(c.id); };
+      walk(id);
+      const running = this.activeSessions().find((s) => ids.includes(s.task_id));
+      if (running) throw new StoreError(`task ${running.task_id} has a running session (${running.id}); stop it first`);
+      const marks = ids.map(() => "?").join(", ");
+      this.db.prepare(`DELETE FROM poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (${marks}))`).run(...ids);
+      for (const table of ["polls", "sessions", "events", "scheduling"]) this.db.prepare(`DELETE FROM ${table} WHERE task_id IN (${marks})`).run(...ids);
+      this.db.prepare(`DELETE FROM task_dependencies WHERE task_id IN (${marks}) OR prerequisite IN (${marks})`).run(...ids, ...ids);
+      for (const tid of [...ids].reverse()) this.db.prepare("DELETE FROM tasks WHERE id = ?").run(tid);
+      return { deleted: ids };
+    });
+  }
+
   sessionsForTask(taskId: string): Session[] {
     this.get(taskId);
     return this.db.prepare("SELECT * FROM sessions WHERE task_id = ? ORDER BY started_at").all(taskId) as unknown as Session[];

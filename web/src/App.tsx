@@ -148,6 +148,13 @@ function markDone(t: Task) {
 
 const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`).then((err) => { if (err) alert(err); });
 
+async function deleteTask(t: Task) {
+  if (!confirm(`Delete "${t.title}"? Its subtasks, history and session records are removed too. This cannot be undone.`)) return;
+  const r = await fetch(`/api/tasks/${t.id}`, { method: "DELETE" });
+  if (!r.ok) { alert(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`); return; }
+  if (taskIdFromPath(location.pathname) === t.id) { history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate")); }
+}
+
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (s < 60) return "just now";
@@ -284,6 +291,7 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
           {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
           {(t.status === "done" || t.status === "cancelled") &&
             <button onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
+          {(!t.session || t.session.status === "exited") && <button className="danger" onClick={() => deleteTask(t)}>Delete</button>}
         </div>
       )}
     </div>
