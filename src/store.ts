@@ -6,7 +6,7 @@ import { dirname } from "node:path";
 export const STATUSES = ["todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge"] as const;
+export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "needs_human", "poll", "answer", "message", "merge"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -499,14 +499,24 @@ export class Store {
   pendingAutoMerges(): string[] {
     const rows = this.db.prepare("SELECT task_id, body FROM events WHERE kind = 'merge' AND id IN (SELECT MAX(id) FROM events WHERE kind = 'merge' GROUP BY task_id) ORDER BY id")
       .all() as unknown as { task_id: string; body: string }[];
-    return rows.filter((r) => { const d = parseMerge(r.body); return d && d.auto && isWaiting(d); }).map((r) => r.task_id);
+    return rows.filter((r) => { const d = parseMerge(r.body); return d && d.auto && isWaiting(d) && !this.manuallyDone(r.task_id); }).map((r) => r.task_id);
   }
 
-  setStatus(actor: string, id: string, status: Status, message?: string): Task {
+  // Reopening clears the override. A late agent "done" must not re-enable auto-merge.
+  manuallyDone(id: string): boolean {
+    const event = this.db.prepare(`SELECT kind FROM events WHERE task_id = ? AND
+      (kind = 'manual_done' OR (kind = 'status' AND body != 'done' AND body NOT LIKE 'done:%'))
+      ORDER BY id DESC LIMIT 1`).get(id);
+    return this.get(id).status === "done" && event?.kind === "manual_done";
+  }
+
+  setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge"): Task {
     this.get(id);
+    const manual = status === "done" && actor.startsWith("human:") && !source && !!this.pullRequest(id);
+    if (manual) message ??= "Completed manually without changing the PR";
     this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
       .run(status, message ?? null, now(), id);
-    this.log(id, actor, "status", message ? `${status}: ${message}` : status);
+    this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
     return this.get(id);
   }
 
