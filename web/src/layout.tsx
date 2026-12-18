@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { showToast } from "./toast";
 
 export type Panel = "sidebar" | "right";
-export type Handle = Panel | "split";
+export type Handle = Panel | "task";
+export interface Limits { min: number; max: number }
 type Tab = "chat" | "detail";
 interface Layout {
   sidebar: number;
   right: number;
-  split: number;
+  task: number;
   sidebarOpen: boolean;
   open: boolean;
   tab: Tab;
@@ -20,21 +22,24 @@ const LIMITS = {
   sidebar: { min: 160, max: 480, def: 200 },
   right: { min: 320, max: 1200, def: 480 },
 };
-export const SPLIT_MIN = 280;
-const SPLIT_DEF = 0.5;
+export const TASK_MIN = 280;
+// Task column + chat column + the 1px border between them.
+export const PAIR_MIN = 2 * TASK_MIN + 1;
 const isOverlay = (width: number) => width < BOARD_MIN + LIMITS.sidebar.min + LIMITS.right.min;
-const clamp = (p: Panel, w: number) => Math.round(Math.min(LIMITS[p].max, Math.max(LIMITS[p].min, w)));
-const splitLimits = (right: number) => ({ min: SPLIT_MIN, max: right - SPLIT_MIN });
-const clampSplit = (right: number, w: number) => Math.round(Math.min(right - SPLIT_MIN, Math.max(SPLIT_MIN, w)));
+const fit = ({ min, max }: Limits, w: number) => Math.round(Math.min(max, Math.max(min, w)));
+const clamp = (p: Panel, w: number) => fit(LIMITS[p], w);
+const taskLimits = (right: number): Limits => ({ min: TASK_MIN, max: right - PAIR_MIN + TASK_MIN });
 
 function load(): Layout {
-  let s: Partial<Layout> & { chat?: number; hidden?: { sidebar?: boolean; chat?: boolean } } = {};
+  let s: Partial<Layout> & { chat?: number; split?: number; hidden?: { sidebar?: boolean; chat?: boolean } } = {};
   try { s = JSON.parse(localStorage.getItem(KEY) ?? "null") ?? {}; } catch { /* use defaults */ }
   const wide = !isOverlay(window.innerWidth);
+  const right = clamp("right", Number(s.right ?? s.chat) || LIMITS.right.def);
+  const legacySplit = Number(s.split) > 0 && Number(s.split) < 1 ? Math.round(right * Number(s.split)) : 0;
   return {
     sidebar: clamp("sidebar", Number(s.sidebar) || LIMITS.sidebar.def),
-    right: clamp("right", Number(s.right ?? s.chat) || LIMITS.right.def),
-    split: Number(s.split) > 0 && Number(s.split) < 1 ? Number(s.split) : SPLIT_DEF,
+    right,
+    task: Math.max(TASK_MIN, Number(s.task) || legacySplit || Math.round(right / 2)),
     sidebarOpen: s.sidebarOpen ?? (s.hidden ? !s.hidden.sidebar : wide),
     open: s.open ?? (s.hidden ? !s.hidden.chat : wide),
     tab: s.tab === "detail" ? "detail" : "chat",
@@ -74,18 +79,24 @@ export function useLayout() {
     ...l, selectedId: null, tab: "chat", pinned: false, open: l.pinned || !overlay,
   })), [overlay]);
   const selectTab = (tab: Tab) => setLayout(l => ({ ...l, tab, pinned: false }));
-  const pin = () => setLayout(l => ({ ...l, pinned: !l.pinned }));
   // A desktop layout restored on mobile can have both drawers open.
   const sidebarOpen = layout.sidebarOpen && !(overlay && layout.open);
   const available = overlay ? winW - 48 : winW - BOARD_MIN;
   const sidebar = Math.min(layout.sidebar, available - (!overlay && layout.open ? LIMITS.right.min : 0));
-  const right = Math.min(layout.right, available - (sidebarOpen && !overlay ? sidebar : 0));
-  const sideBySide = layout.pinned && !overlay && right >= 2 * SPLIT_MIN;
-  const split = clampSplit(right, Math.round(right * layout.split));
-  const resize = useCallback((p: Handle, w: number) => setLayout((l) => p === "split"
-    ? { ...l, split: clampSplit(right, w) / right }
-    : { ...l, [p]: clamp(p, w) }), [right]);
-  const reset = useCallback((p: Handle) => setLayout((l) => p === "split" ? { ...l, split: SPLIT_DEF } : { ...l, [p]: LIMITS[p].def }), []);
+  const rightMax = Math.min(LIMITS.right.max, available - (sidebarOpen && !overlay ? sidebar : 0));
+  const sideBySide = layout.pinned && !overlay && rightMax >= PAIR_MIN;
+  const rightLimits: Limits = { min: sideBySide ? PAIR_MIN : LIMITS.right.min, max: Math.max(rightMax, LIMITS.right.min) };
+  const right = fit(rightLimits, layout.right);
+  const task = fit(taskLimits(right), layout.task);
+  const pairFits = !overlay && rightMax >= PAIR_MIN;
+  const pin = useCallback(() => {
+    if (!layout.pinned && !pairFits) showToast({ text: "Window is too narrow to show the task and chat side by side; using tabs instead." });
+    setLayout(l => l.pinned ? { ...l, pinned: false } : { ...l, pinned: true, right: pairFits ? Math.max(l.right, PAIR_MIN) : l.right });
+  }, [layout.pinned, pairFits]);
+  const resize = useCallback((p: Handle, w: number) => setLayout((l) => p === "task"
+    ? { ...l, task: fit(taskLimits(right), w) }
+    : p === "right" ? { ...l, right: fit(rightLimits, w) } : { ...l, [p]: clamp(p, w) }), [right, rightLimits.min, rightLimits.max]);
+  const reset = useCallback((p: Handle) => setLayout((l) => p === "task" ? { ...l, task: Math.round(right / 2) } : { ...l, [p]: LIMITS[p].def }), [right]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -99,15 +110,14 @@ export function useLayout() {
     return () => window.removeEventListener("keydown", on);
   }, [toggleSidebar, show]);
 
-  return { ...layout, sidebarOpen, sideBySide, widths: { sidebar, right, split }, overlay, show, selectTab, toggleSidebar, dismiss, closeTask, pin, resize, reset };
+  const limits = { sidebar: LIMITS.sidebar, right: rightLimits, task: taskLimits(right) };
+  return { ...layout, sidebarOpen, sideBySide, widths: { sidebar, right, task }, limits, overlay, show, selectTab, toggleSidebar, dismiss, closeTask, pin, resize, reset };
 }
 
-export function Divider({ panel, width, side, onResize, onReset, total }: {
-  panel: Handle; width: number; side: "left" | "right"; total?: number;
+export function Divider({ panel, width, side, limits, onResize, onReset }: {
+  panel: Handle; width: number; side: "left" | "right"; limits: Limits;
   onResize: (p: Handle, w: number) => void; onReset: (p: Handle) => void;
 }) {
-  const limits = panel === "split" ? splitLimits(total ?? 2 * SPLIT_MIN) : LIMITS[panel];
-  const fit = (w: number) => Math.round(Math.min(limits.max, Math.max(limits.min, w)));
   const drag = useRef<{ x: number; w: number; layout: HTMLElement | null } | null>(null);
   const frame = useRef(0);
   const live = useRef(width);
@@ -121,7 +131,7 @@ export function Divider({ panel, width, side, onResize, onReset, total }: {
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
     const dx = e.clientX - drag.current.x;
-    live.current = fit(drag.current.w + (side === "left" ? dx : -dx));
+    live.current = fit(limits, drag.current.w + (side === "left" ? dx : -dx));
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
@@ -148,7 +158,7 @@ export function Divider({ panel, width, side, onResize, onReset, total }: {
       className={`divider ${side}`}
       role="separator"
       aria-orientation="vertical"
-      aria-label={panel === "split" ? "Resize task details" : `Resize ${panel}`}
+      aria-label={panel === "task" ? "Resize task details" : `Resize ${panel}`}
       aria-valuenow={width}
       aria-valuemin={limits.min}
       aria-valuemax={limits.max}
