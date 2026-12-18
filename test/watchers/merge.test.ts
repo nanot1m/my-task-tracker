@@ -1,11 +1,12 @@
-import { summarizePr } from "../src/prstatus.js";
-import { checkReviews } from "../src/review.js";
+import { summarizePr } from "../../src/watchers/prstatus.js";
+import { checkReviews } from "../../src/watchers/review.js";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AutoMerger, blocker, type PrInfo } from "../src/merge.js";
-import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
+import { blocker, type PrInfo } from "../../src/merge.js";
+import { AutoMerger } from "../../src/watchers/automerge.js";
+import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../../src/store.js";
 
 const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefName: "task/abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
 

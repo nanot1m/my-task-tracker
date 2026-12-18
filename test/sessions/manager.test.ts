@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Store, StoreError } from "../src/store.js";
-import { SessionManager } from "../src/sessions.js";
+import { Store, StoreError } from "../../src/store.js";
+import { SessionManager } from "../../src/sessions/index.js";
 
 const fakeClaude = (dir: string, body: string, name = "claude") => {
   const bin = join(dir, name);

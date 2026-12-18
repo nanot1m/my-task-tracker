@@ -1,6 +1,6 @@
 import type { ChatEvent, QueuedMessage } from "../chat.js";
 import type { LogLine } from "../log.js";
-import type { ConversationItem } from "../sessions.js";
+import type { ConversationItem } from "../sessions/index.js";
 import type { Agent, Event, Poll, Project, Task } from "../store.js";
 import type { UiTask } from "./board.js";
 

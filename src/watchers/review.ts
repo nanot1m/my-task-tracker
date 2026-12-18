@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { Store } from "./store.js";
+import { Store } from "../store.js";
 
 export const checkReviews = (store: Store, onChange: () => void) => {
   for (const t of store.list({ status: "in_review" })) {

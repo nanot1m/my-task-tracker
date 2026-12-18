@@ -1,0 +1,59 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, realpathSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { StoreError, type Project, type Task } from "../store.js";
+
+export interface Checkout { cwd: string; branch: string | null; resumed: boolean }
+
+const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
+
+const branchExists = (repo: string, branch: string) => {
+  try { git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]); return true; } catch { return false; }
+};
+
+const defaultBranch = (repo: string) => {
+  try { return git(repo, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).replace(/^origin\//, ""); } catch { /* no remote */ }
+  return branchExists(repo, "main") ? "main" : "master";
+};
+
+const worktreeFor = (repo: string, branch: string): string | null => {
+  const out = git(repo, ["worktree", "list", "--porcelain"]);
+  let path: string | null = null;
+  for (const line of out.split("\n")) {
+    if (line.startsWith("worktree ")) path = line.slice(9);
+    else if (line === `branch refs/heads/${branch}` && path && path !== repo) return path;
+  }
+  return null;
+};
+
+const isGitRepo = (dir: string) => {
+  try { execFileSync("git", ["rev-parse", "--git-dir"], { cwd: dir, stdio: "pipe" }); return true; } catch { return false; }
+};
+
+export const prepareWorktree = (task: Task, project: Project | null, o: { worktreeDir: string; fallbackCwd: string }): Checkout => {
+  const rawRepo = project?.path ?? o.fallbackCwd;
+  if (!existsSync(rawRepo)) throw new StoreError(`project path ${rawRepo} does not exist`);
+  const repo = realpathSync(rawRepo);
+  const branch = isGitRepo(repo) ? `task/${task.id}` : null;
+  if (!branch || !project) return { cwd: repo, branch, resumed: false };
+  let cwd: string;
+  let resumed = false;
+  const existing = worktreeFor(repo, branch);
+  if (existing && existsSync(existing)) {
+    cwd = existing;
+    resumed = true;
+  } else {
+    cwd = join(o.worktreeDir, `${project.name}-${task.id}`);
+    if (existsSync(cwd) && readdirSync(cwd).length) throw new StoreError(`worktree directory ${cwd} already exists but is not registered with git; move or delete it and relaunch`);
+    try {
+      execFileSync("git", ["worktree", "prune"], { cwd: repo, stdio: "pipe" });
+      execFileSync("git", ["worktree", "add", ...(branchExists(repo, branch) ? [] : ["-b", branch]), cwd, ...(branchExists(repo, branch) ? [branch] : [])], { cwd: repo, stdio: "pipe" });
+      resumed = branchExists(repo, branch) && git(repo, ["rev-list", "--count", `${defaultBranch(repo)}..${branch}`]) !== "0";
+    } catch (e) {
+      throw new StoreError(`could not create worktree: ${(e as { stderr?: Buffer }).stderr?.toString().trim() ?? String(e)}`);
+    }
+  }
+  const mods = join(repo, "node_modules");
+  if (existsSync(mods) && !existsSync(join(cwd, "node_modules"))) symlinkSync(mods, join(cwd, "node_modules"), "dir");
+  return { cwd, branch, resumed };
+};

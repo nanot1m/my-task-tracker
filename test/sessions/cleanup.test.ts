@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { Cleaner, cleanupBranch, cleanupTask, listWorktrees, planSweep, runSweep } from "../src/cleanup.js";
-import { Store } from "../src/store.js";
+import { cleanupBranch, cleanupTask, listWorktrees, planSweep, runSweep } from "../../src/sessions/cleanup.js";
+import { Store } from "../../src/store.js";
+import { Cleaner } from "../../src/watchers/cleaner.js";
 
 const env = { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" };
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env }).toString().trim();

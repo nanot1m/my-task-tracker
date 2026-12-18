@@ -1,5 +1,5 @@
-import { baseHead, prInfo, type PrInfo } from "./merge.js";
-import { Store, normalizeUrl, type PrStatus } from "./store.js";
+import { baseHead, prInfo, type PrInfo } from "../merge.js";
+import { Store, normalizeUrl, type PrStatus } from "../store.js";
 
 const checkResult = (c: NonNullable<PrInfo["statusCheckRollup"]>[number]) => c.conclusion ?? c.state ?? "";
 const isPending = (c: NonNullable<PrInfo["statusCheckRollup"]>[number]) => (c.status && c.status !== "COMPLETED") || (!c.conclusion && c.state === "PENDING");

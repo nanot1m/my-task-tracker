@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { PrInfo } from "../src/merge.js";
-import { summarizePr } from "../src/prstatus.js";
-import { Store } from "../src/store.js";
+import type { PrInfo } from "../../src/merge.js";
+import { summarizePr } from "../../src/watchers/prstatus.js";
+import { Store } from "../../src/store.js";
 
 const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED", headRefName: "task/abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
 

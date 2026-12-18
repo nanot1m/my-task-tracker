@@ -9,8 +9,8 @@ vi.mock("node:child_process", () => ({
   },
 }));
 
-const { AutoMerger } = await import("../src/merge.js");
-const { Store } = await import("../src/store.js");
+const { AutoMerger } = await import("../../src/watchers/automerge.js");
+const { Store } = await import("../../src/store.js");
 
 const url = "https://github.com/o/r/pull/7";
 const settle = async (m: InstanceType<typeof AutoMerger>) => { while (m["busy"].size) await new Promise((r) => setTimeout(r, 5)); };
