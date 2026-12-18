@@ -108,7 +108,7 @@ test("the overflow menu carries Take or Unassign, Cancel task and Delete", async
 });
 
 test("stylesheet resets the title button and flattens the launch group into an action row without a divider", () => {
-  const css = readFileSync("web/src/styles.css", "utf8");
+  const css = readFileSync("web/src/card.css", "utf8");
   expect(css).toMatch(/^button\.title \{[^}]*border: 0;[^}]*text-align: left;/m);
   expect(css).toMatch(/\.card \.launch \{ display: contents; \}/);
   expect(css).toMatch(/\.card \.actions \{[^}]*border-top: 0;/);

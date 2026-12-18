@@ -11,7 +11,7 @@ import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandida
 import { Fragment, type HTMLAttributes, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { CommandPalette } from "./CommandPalette";
 import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
-import { Chat } from "./Chat";
+import { ChatPanel } from "./chat/ChatPanel";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
@@ -21,6 +21,11 @@ import { TopBar, type PageKey } from "./shell";
 import { ToolsBanner } from "./ToolsBanner";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover, type Align } from "./popover";
+import "./CanvasPage.css";
+import "./board.css";
+import "./card.css";
+import "./detail.css";
+import "./dialogs.css";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -1928,7 +1933,7 @@ export function App() {
             ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
-            <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
+            <ChatPanel key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
           </div>
         </div>
       )}

@@ -1,0 +1,15 @@
+.model-picker, .model-picker label, .model-edit {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+}
+.model-picker { flex: 1 1 240px; flex-wrap: wrap; color: var(--muted); }
+.model-picker label, .model-edit { flex: 1 1 240px; max-width: min(100%, 360px); white-space: nowrap; }
+.model-picker .input { flex: 1; min-width: 0; height: var(--control-h); font: inherit; }
+.model-picker select { text-overflow: ellipsis; cursor: pointer; }
+.model-picker select:hover { border-color: var(--line-strong); }
+.model-picker [role="alert"] { color: var(--danger); overflow-wrap: anywhere; }

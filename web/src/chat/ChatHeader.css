@@ -1,0 +1,8 @@
+.chat-head { display: flex; justify-content: space-between; align-items: center; height: var(--panel-head-h); padding: 0 var(--sp-3-5); border-bottom: 1px solid var(--line); font-weight: var(--semibold); font-size: var(--fs-base); }
+.scope { color: var(--muted); font-weight: normal; }
+.chat-head:has(.chat-controls) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
+.chat-head .icon-btn { width: var(--control-h); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.chat-head .icon-btn .lucide { width: var(--sp-4); height: var(--sp-4); }
+.chat-controls { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); flex-basis: 100%; min-width: 0; font-weight: normal; }
+.chat-controls .agent-model-trigger { height: var(--control-h); padding: 0 var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-sm); }
+.chat-controls .agent-model-trigger .lucide:first-child { width: var(--sp-3-5); height: var(--sp-3-5); color: var(--muted); }

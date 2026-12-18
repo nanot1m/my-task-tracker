@@ -47,12 +47,12 @@ afterEach(() => vi.unstubAllGlobals());
 const behaviors = () => (HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>).mock.calls.map(([o]) => (o as ScrollToOptions).behavior);
 
 async function mount(hidden = false) {
-  const { Chat } = await import("../web/src/Chat");
+  const { ChatPanel } = await import("../web/src/chat/ChatPanel");
   const host = document.createElement("div");
   host.hidden = hidden;
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<Chat project={{ id: "p1", name: "Demo" }} />));
+  await act(async () => root.render(<ChatPanel project={{ id: "p1", name: "Demo" }} />));
   return { host, unmount: () => act(() => root.unmount()) };
 }
 

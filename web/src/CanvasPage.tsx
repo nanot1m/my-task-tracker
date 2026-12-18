@@ -6,6 +6,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { Project } from "./Sidebar";
 import { useTheme } from "./theme";
 import { ErrorBanner, SkeletonLines } from "./ui";
+import "./CanvasPage.css";
 
 type Elements = Parameters<typeof getSceneVersion>[0];
 type AppState = Parameters<NonNullable<React.ComponentProps<typeof Excalidraw>["onChange"]>>[1];

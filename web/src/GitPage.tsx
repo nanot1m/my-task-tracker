@@ -2,6 +2,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Check, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
+import "./GitPage.css";
 
 interface GitFile { status: string; path: string }
 interface GitCommit { hash: string; short: string; author: string; date: string; message: string; branches: string[] }

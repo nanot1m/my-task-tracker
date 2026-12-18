@@ -1,0 +1,6 @@
+.chat-input { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3-5); border-top: 1px solid var(--line); background: var(--surface); }
+.chat-input.drag { background: var(--accent-soft); outline: 2px dashed var(--accent); outline-offset: -6px; }
+.chat-input .row { display: flex; gap: var(--sp-2); }
+.attach { align-self: flex-end; width: 32px; height: 32px; padding: 0; font-size: var(--fs-lg); }
+.chat-input textarea { min-width: 0; flex: 1; height: auto; resize: none; padding: var(--sp-2) var(--sp-2-5); border-radius: var(--r-lg); font-size: var(--fs-base); line-height: var(--lh-snug); }
+.chat-input button { align-self: flex-end; height: 32px; padding: 0 var(--sp-3-5); }

@@ -1,6 +1,7 @@
 import { Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { filterCommands, type Command } from "./keys";
+import "./CommandPalette.css";
 
 export function CommandPalette({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);

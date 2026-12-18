@@ -1,0 +1,25 @@
+.msg { position: relative; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-lg); white-space: pre-wrap; word-break: break-word; max-width: 88%; line-height: var(--lh-normal); font-size: var(--fs-base); }
+.msg.tool + .msg.tool { margin-top: calc(-1 * var(--sp-2)); }
+.msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
+.msg.user { transition: opacity .3s ease; }
+.msg.user.queued { opacity: .55; }
+.queue-meta { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-1); margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: var(--semibold); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--on-accent); }
+.queue-meta .clock { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.queue-meta .x { height: 16px; width: 16px; margin-left: var(--sp-0-5); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--on-accent); font-size: var(--fs-base); line-height: 1; }
+.queue-meta .x:hover { background: rgba(255,255,255,.22); color: var(--on-accent); }
+.msg.bot { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: var(--r-xs); }
+.msg.tool { align-self: stretch; max-width: none; display: flex; align-items: baseline; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); font-size: var(--fs-sm); color: var(--muted); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg.error { align-self: stretch; max-width: none; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-base); }
+.msg.bot.thinking { padding: var(--sp-2-5) var(--sp-3-5); }
+.thinking { display: inline-flex; gap: 4px; }
+.thinking i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+.thinking i:nth-child(2) { animation-delay: .2s; }
+.thinking i:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.msg.user .file { background: rgba(255,255,255,.18); border-color: transparent; color: var(--on-accent); }
+.planner-name { display: block; color: var(--muted); margin-bottom: var(--sp-1); }
+:root[data-theme="dark"] {
+  .msg.user.queued { opacity: 1; background: color-mix(in srgb, var(--accent) 80%, var(--surface)); }
+  .msg.user :focus-visible { outline-color: var(--on-accent); }
+}

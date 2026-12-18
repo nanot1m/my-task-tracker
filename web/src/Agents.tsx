@@ -7,6 +7,7 @@ import { ExternalLink, MessageCircle, ScrollText } from "lucide-react";
 import { TopBar } from "./shell";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
+import "./Agents.css";
 
 type SessionStatus = "running" | "paused" | "exited";
 type Agent = "claude" | "codex";

@@ -2,6 +2,7 @@ import { ChevronDown, Shield } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Popover } from "./popover";
 import { Tooltip, useTooltip } from "./ui";
+import "./BoardAccessPicker.css";
 
 export type Access = "default" | "read" | "plan" | "manage";
 
