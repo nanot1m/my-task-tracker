@@ -36,9 +36,9 @@ export function ChildProgress({ parent, tasks }: { parent: Task; tasks: Task[] }
   return <div className="child-progress" aria-live="polite">
     <strong>{done}/{tasks.length} completed</strong>
     {[...counts].map(([label, count]) => <span key={label}> · {count} {label}</span>)}
-    <div>Final verification · {verification}</div>
-    {parent.status !== "cancelled" && parent.status !== "done" &&
-      <div>{pending ? "Run schedules the ready subtasks; the parent waits here until all are done." : "Run starts the verification session."}</div>}
+    <div title={parent.status !== "cancelled" && parent.status !== "done"
+      ? (pending ? "Run schedules the ready subtasks; the parent waits here until all are done." : "Run starts the verification session.") : undefined}>
+      Final verification · {verification}</div>
   </div>;
 }
 

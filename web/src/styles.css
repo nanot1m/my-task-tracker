@@ -254,12 +254,9 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .child-progress { font-size: var(--fs-sm); line-height: 1.5; font-variant-numeric: tabular-nums; }
 .child-progress div:last-child { color: var(--muted); }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); margin-top: var(--sp-2-5); }
-:is(.card.todo, .card.backlog) .card-foot { flex-wrap: wrap; }
-:is(.card.todo, .card.backlog) .actions { flex: 1 1 auto; margin: 0; padding: 0; border: 0; min-width: 0; }
-:is(.card.todo, .card.backlog) .launch { display: contents; }
-:is(.card.todo, .card.backlog) .artifacts { order: -1; flex-basis: 100%; }
-:is(.card.todo, .card.backlog) .artifacts:empty { display: none; }
-:is(.card.todo, .card.backlog) .error-banner { flex-basis: 100%; }
+.card .actions { margin-top: var(--sp-2); padding-top: 0; border-top: 0; }
+.card .launch { display: contents; }
+.card .actions > button, .card .actions .launch > button { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .card-foot .artifacts { flex: 1; min-width: 0; margin-top: 0; }
 .card-foot .time { margin-left: auto; flex-shrink: 0; line-height: var(--control-h); }
 .card.selected { border-color: var(--accent); }

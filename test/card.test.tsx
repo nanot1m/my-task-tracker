@@ -26,16 +26,25 @@ const states: Record<string, Partial<Task>> = {
   todo: { status: "todo", last_update: "Waiting for a free slot" },
   in_progress: { status: "in_progress", assignee: "agent:bf23c3", session, last_update: "Restoring dropped card rules" },
   blocked: { status: "blocked", assignee: "agent:bf23c3", session: { ...session, status: "exited", exit_code: 0, exit_reason: "completed" }, question: "Merge or keep in review?" },
+  in_progress_stopped: { status: "in_progress", assignee: "agent:bf23c3", session: { ...session, status: "exited", exit_code: 1, exit_reason: "crashed" } },
   in_review: { status: "in_review", assignee: "agent:bf23c3", artifacts: [pr], session: { ...session, status: "exited", exit_code: 0, exit_reason: "completed" } },
+  in_review_conflicted: { status: "in_review", assignee: "agent:bf23c3", artifacts: [{ ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } }] },
+  in_review_no_pr: { status: "in_review", assignee: "agent:bf23c3" },
+  parent_waiting: { id: "parent" },
   done: { status: "done", artifacts: [pr] },
   cancelled: { status: "cancelled" },
 };
+
+const children = new Map<string, Task>([
+  ["c1", { ...base, id: "c1", title: "Child one", parent_id: "parent", status: "done" }],
+  ["c2", { ...base, id: "c2", title: "Child two", parent_id: "parent", status: "in_progress" }],
+]);
 
 async function render(task: Task) {
   const { Card } = await import("../web/src/App");
   const host = document.createElement("div");
   const root = createRoot(host);
-  await act(async () => root.render(<Card task={task} parents={new Map()} selected={false} onSelect={() => {}} />));
+  await act(async () => root.render(<Card task={task} parents={children} selected={false} onSelect={() => {}} />));
   return { host, unmount: () => act(() => root.unmount()) };
 }
 
@@ -48,24 +57,60 @@ for (const [name, state] of Object.entries(states)) {
   });
 }
 
-test("the title row and action row keep their structure", async () => {
+const labels = (host: HTMLElement) => [...host.querySelectorAll(".card > .actions > button, .card > .actions > .launch > button")].map(b => b.textContent!.trim());
+
+test("the status row holds Chat and the time; the action row holds Run, the picker and the ready toggle", async () => {
   const { host, unmount } = await render({ ...base, status: "backlog" });
   try {
     const head = host.querySelector(".card > .card-head")!;
     expect([...head.children].map(el => el.className)).toEqual(["title", "card-menu"]);
     const foot = host.querySelector(".card > .card-foot")!;
+    expect(foot.firstElementChild!.className).toContain("chat-toggle");
     expect(foot.lastElementChild!.className).toBe("time");
-    const actions = foot.querySelector(".actions")!;
-    expect(actions.querySelector(".launch > .primary")!.textContent).toBe("Run");
-    expect(actions.querySelector(".launch > .agent-model")).not.toBeNull();
-    expect(actions.querySelector(":scope > .move")!.textContent).toContain("Ready");
+    expect(foot.querySelector(".actions")).toBeNull();
+    expect(host.querySelectorAll(".card > .actions")).toHaveLength(1);
+    expect(host.querySelector(".card > .actions .launch > .agent-model")).not.toBeNull();
+    expect(labels(host)).toEqual(["Run", "Ready"]);
   } finally { unmount(); }
 });
 
-test("stylesheet resets the title button and flattens the launch group into the action row", () => {
+test("each state shows only its own actions and never a bare Cancel or Unassign", async () => {
+  const expected: Record<string, string[]> = {
+    backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
+    in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
+    parent_waiting: [], done: [], cancelled: [],
+  };
+  for (const [name, state] of Object.entries(states)) {
+    const { host, unmount } = await render({ ...base, ...state });
+    try {
+      expect(labels(host), name).toEqual(expected[name]);
+      expect(host.textContent, name).not.toContain("Cancel task");
+      expect(host.textContent, name).not.toContain("Unassign");
+    } finally { unmount(); }
+  }
+});
+
+test("the overflow menu carries Take or Unassign, Cancel task and Delete", async () => {
+  for (const [name, state] of Object.entries(states)) {
+    const { host, unmount } = await render({ ...base, ...state });
+    document.body.append(host);
+    try {
+      await act(async () => host.querySelector<HTMLButtonElement>(".card-menu > button")!.click());
+      const items = [...document.querySelectorAll(".card-options .label")].map(el => el.textContent);
+      const finished = state.status === "done" || state.status === "cancelled";
+      const live = state.session?.status === "running";
+      expect(items.includes("Cancel task"), name).toBe(!finished);
+      expect(items.includes("Take") || items.includes("Unassign"), name).toBe(!finished && !live);
+      expect(items.includes("Delete"), name).toBe(!live);
+    } finally { unmount(); host.remove(); }
+  }
+});
+
+test("stylesheet resets the title button and flattens the launch group into an action row without a divider", () => {
   const css = readFileSync("web/src/styles.css", "utf8");
   expect(css).toMatch(/^button\.title \{[^}]*border: 0;[^}]*text-align: left;/m);
-  expect(css).toMatch(/\.launch \{ display: contents; \}/);
+  expect(css).toMatch(/\.card \.launch \{ display: contents; \}/);
+  expect(css).toMatch(/\.card \.actions \{[^}]*border-top: 0;/);
   expect(css).toMatch(/\.card-foot \.time \{[^}]*margin-left: auto;/);
 });
 
