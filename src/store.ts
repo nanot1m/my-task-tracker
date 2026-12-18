@@ -490,6 +490,23 @@ export class Store {
     });
   }
 
+  // A task that already ran is picked up again only after a human puts it back in Todo.
+  humanReady(id: string): boolean {
+    if (!this.sessionsForTask(id).length) return true;
+    const event = this.db.prepare(`SELECT actor FROM events WHERE task_id = ? AND
+      (kind IN ('released', 'answer') OR (kind = 'status' AND body LIKE 'todo%')) ORDER BY id DESC LIMIT 1`).get(id);
+    return String(event?.actor ?? "").startsWith("human:");
+  }
+
+  pickup(id: string): boolean {
+    return this.transaction(() => {
+      const t = this.get(id);
+      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id)) return false;
+      this.setStatus("system", id, "in_progress");
+      return this.reserveLaunch(id);
+    });
+  }
+
   reserveLaunch(id: string): boolean {
     return this.db.prepare(`INSERT INTO scheduling(task_id, automatic, options, attempted)
       SELECT id, 0, '{}', 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
