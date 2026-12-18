@@ -41,8 +41,12 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
     const titles = [...host.querySelectorAll(".column .col-title")].map(el => el.textContent);
     expect(titles.slice(0, 3)).toEqual(["Backlog", "Todo", "In progress"]);
     const todo = host.querySelector(".column.todo")!;
-    expect(todo.querySelector(".col-hint")?.textContent).toContain("start an agent automatically");
-    expect(host.querySelector(".column.backlog .col-hint")?.textContent).toContain("Nothing here starts on its own");
+    expect(todo.querySelector(".col-hint")).toBeNull();
+    const tipBtn = todo.querySelector("h2 .info-tip-btn")!;
+    const tip = todo.querySelector(`#${tipBtn.getAttribute("aria-describedby")}`)!;
+    expect(tip.getAttribute("role")).toBe("tooltip");
+    expect(tip.textContent).toContain("start an agent automatically");
+    expect(host.querySelector(".column.backlog [role=tooltip]")?.textContent).toContain("Nothing here starts on its own");
     expect(todo.querySelector(".card .pickup.ready")?.textContent).toContain("ready for automatic pickup");
     expect(todo.querySelector(".card .pickup.human")?.textContent).toContain("tim will do this · no automatic pickup");
     expect(host.querySelector(".column.backlog .card .pickup")).toBeNull();
