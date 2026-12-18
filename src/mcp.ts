@@ -59,6 +59,7 @@ if (plan) server.registerTool("create_task", {
     depends_on: z.array(z.string()).optional(),
     assignee: z.string().optional(),
     status: z.enum(["backlog", "todo"]).optional(),
+    auto_merge: z.boolean().optional().describe("Squash-merge the task's PR automatically once checks pass; defaults to the project's auto-merge toggle"),
   },
 }, (input) => run(() => store.create(actor, input)));
 

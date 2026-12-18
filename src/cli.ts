@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
 import { resolve } from "node:path";
-import { Store, StoreError, STATUSES, type Status, type Task } from "./store.js";
+import { Store, StoreError, STATUSES, LIMIT_RANGE, type Status, type Task } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { deleteTask } from "./delete.js";
 
@@ -44,6 +44,20 @@ project.command("list").description("list projects")
   .action(() =>
     withStore((s, _actor, opts) => { const ps = s.projects(); out(opts, ps, () => ps.map((p) => `${p.id}  ${p.name.padEnd(20)} ${p.path}`).join("\n") || "no projects"); })());
 
+const DEFAULT_LIMITS = { max_sessions: Number(process.env.TT_MAX_SESSIONS ?? 3), max_per_goal: Number(process.env.TT_MAX_PER_GOAL ?? 2) };
+const fmtLimits = (l: { max_sessions: number; max_per_goal: number }) => `max parallel agents: ${l.max_sessions}\nmax parallel agents per parent task: ${l.max_per_goal}`;
+const settings = program.command("settings").description("show scheduler settings");
+settings.action(() => withStore((s, _actor, opts) => { const l = s.limits(DEFAULT_LIMITS); out(opts, l, () => fmtLimits(l)); })());
+settings.command("set").description(`change scheduler settings (${LIMIT_RANGE.min}..${LIMIT_RANGE.max}); the running server applies them without a restart`)
+  .option("--max-sessions <n>", "max parallel agents")
+  .option("--max-per-goal <n>", "max parallel agents per parent task")
+  .action((o: { maxSessions?: string; maxPerGoal?: string }) =>
+    withStore((s, _actor, opts) => {
+      if (o.maxSessions === undefined && o.maxPerGoal === undefined) throw new StoreError("pass --max-sessions and/or --max-per-goal");
+      const l = s.setLimits({ max_sessions: o.maxSessions, max_per_goal: o.maxPerGoal }, DEFAULT_LIMITS);
+      out(opts, l, () => fmtLimits(l));
+    })());
+
 program.command("create <title>")
   .description("create a task")
   .option("-d, --description <text>")
@@ -51,9 +65,11 @@ program.command("create <title>")
   .option("-p, --parent <id>")
   .option("-a, --assignee <actor>")
   .option("--ready", "start in todo, ready for pickup, instead of backlog")
-  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean }) =>
+  .option("--auto-merge", "merge the PR automatically once checks pass (default: the project toggle)")
+  .option("--no-auto-merge", "never merge the PR automatically")
+  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean; autoMerge?: boolean }) =>
     withStore((s, actor, opts) => {
-      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog" });
+      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog", auto_merge: o.autoMerge });
       out(opts, t, () => fmt(t));
     })());
 
@@ -88,7 +104,7 @@ program.command("show <id>")
       const t = s.get(id);
       const events = s.events(id);
       out(opts, { ...t, events }, () =>
-        [fmt(t), t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
+        [fmt(t), `auto-merge: ${s.autoMerge(t) ? "on" : "off"}${t.auto_merge === null ? " (project default)" : ""}`, t.description && `\n${t.description}\n`, ...events.map((e) => `  ${e.created_at}  ${e.actor}  ${e.kind}  ${e.body}`)]
           .filter(Boolean).join("\n"));
     })());
 
@@ -136,6 +152,13 @@ program.command("delete <id>").description("permanently delete a task and its su
       out(opts, r, () => [`deleted ${r.deleted.map((t) => t.id).join(", ")}`, ...r.cleanup].join("\n"));
     })());
 
+program.command("auto-merge <id> <on|off>").description("merge the task's PR automatically once checks pass")
+  .action((id: string, value: string) => withStore((s, actor, opts) => {
+    if (value !== "on" && value !== "off") throw new StoreError("expected on or off");
+    const t = s.setTaskAutoMerge(actor, id, value === "on");
+    out(opts, t, () => fmt(t));
+  })());
+
 program.command("artifact <id> <url>").description("attach a PR, branch, or file link")
   .option("-l, --label <text>")
   .action((id: string, url: string, o: { label?: string }) =>
@@ -165,6 +188,17 @@ program.command("launch <id>").description("start an agent via the board server"
     if (!response.ok) program.error(await response.text());
     const session = await response.json();
     out(opts, session, () => `Started ${session.agent} session ${session.id}`);
+  });
+
+program.command("ui").description("interactive board in the terminal, live via the board server")
+  .option("-P, --project <name>", "start with this project selected")
+  .action(async (o: { project?: string }) => {
+    const { runUi } = await import("./ui/App.js");
+    try {
+      await runUi({ server: process.env.TT_SERVER_URL ?? "http://localhost:4747", project: o.project });
+    } catch (e) {
+      program.error(e instanceof Error ? e.message : String(e));
+    }
   });
 
 await program.parseAsync();
