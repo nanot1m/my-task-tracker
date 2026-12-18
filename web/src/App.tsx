@@ -116,7 +116,7 @@ function PrStatusChip({ pr, url, autoMerge }: { pr: PrStatus | null; url: string
 function AutoMergeToggle({ t }: { t: Task }) {
   const inherited = t.auto_merge === null;
   return (
-    <label className="auto-merge" title={`Squash-merge this task's PR once an agent marks it done, checks pass and there are no conflicts${inherited ? "\nCurrently following the project setting" : ""}`}>
+    <label className="auto-merge" title={`Squash-merge this task's PR as soon as checks pass and there are no conflicts, without waiting for a review; only GitHub branch protection can hold it${inherited ? "\nCurrently following the project setting" : ""}`}>
       <input type="checkbox" checked={t.auto_merge_effective} onChange={(e) => task(t.id, "auto-merge", { enabled: e.target.checked })} /> Auto-merge
     </label>
   );
@@ -648,6 +648,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
             : conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
         </div>
       )}
+      {!prChip && ["backlog", "todo", "in_progress"].includes(t.status) && <div className="badges"><AutoMergeToggle t={t} /></div>}
       {t.last_update && t.status !== "blocked" && <div className="update">{t.last_update}</div>}
       <Question t={t} />
       <div className="card-foot">
@@ -1062,7 +1063,7 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
             {Object.entries(AGENT_NAMES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select></label>
           {project && (
-            <label className="auto-merge" title="When an agent marks a task done and its PR has green checks and no conflicts, squash-merge it automatically">
+            <label className="auto-merge" title="Default for new tasks: squash-merge their PR as soon as checks pass and there are no conflicts, without waiting for a review">
               <input type="checkbox" checked={project.auto_merge} onChange={(e) => toggleAutoMerge(project, e.target.checked).catch(() => alert("Could not save auto-merge"))} /> Auto-merge
               <span className={`badge auto-merge-state ${project.auto_merge ? "ok" : ""}`} aria-live="polite">{project.auto_merge ? "On" : "Off"}</span>
             </label>
