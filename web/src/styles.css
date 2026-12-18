@@ -232,6 +232,7 @@ body.marquee-active { user-select: none; cursor: crosshair; }
 @keyframes fade-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .bulk-bar { animation: none; } }
 .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.toast { position: fixed; left: 50%; bottom: var(--sp-4); z-index: 20; transform: translateX(-50%); display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1-5) var(--sp-1-5) var(--sp-1-5) var(--sp-3); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-overlay); font-size: var(--fs-sm); white-space: nowrap; animation: fade-in .12s ease-out; }
 .drop-line { flex-shrink: 0; height: 2px; margin: calc(var(--sp-2) / -2 - 1px) 0; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .card.in_progress::before { background: var(--accent); }
 .card.blocked, .card.needs-answer { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn-soft) 35%, var(--surface)); }
