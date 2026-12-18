@@ -25,11 +25,6 @@ export class Api {
   projects = () => this.get<Project[]>("/api/projects");
   task = (id: string) => this.get<Task & { events: Event[] }>(`/api/tasks/${encodeURIComponent(id)}`);
 
-  async delete(id: string): Promise<void> {
-    const r = await this.fetchImpl(`${this.server}/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`);
-  }
-
   // Resolves when the stream ends; returns whether any board payload arrived.
   async stream(onBoard: (tasks: UiTask[]) => void, signal: AbortSignal): Promise<boolean> {
     const r = await this.fetchImpl(`${this.server}/api/stream`, { signal, headers: { accept: "text/event-stream" } });
