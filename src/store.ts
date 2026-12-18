@@ -579,6 +579,10 @@ export class Store {
 
   setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge"): Task {
     this.get(id);
+    if (actor.startsWith("agent:") && status === "in_review" && this.scheduling(id)?.attempted) {
+      const pending = this.list({ parent_id: id }).find(child => child.status !== "done" || this.awaitingMerge(child.id));
+      if (pending) throw new StoreError(`Child ${pending.id} still needs completion or PR merge before review`);
+    }
     const manual = status === "done" && actor.startsWith("human:") && !source && !!this.pullRequest(id);
     if (manual) message ??= "Completed manually without changing the PR";
     this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
@@ -637,6 +641,17 @@ export class Store {
       if (task && isPullRequest(url)) seen.set(normalizeUrl(url), { url, task });
     }
     return [...seen.values()];
+  }
+
+  awaitingMerge(id: string): boolean {
+    const url = this.pullRequest(id);
+    if (!url) return false;
+    const key = normalizeUrl(url);
+    const cached = this.db.prepare("SELECT status FROM pr_status WHERE url = ?").get(key);
+    if (cached && JSON.parse(String(cached.status)).state === "merged") return false;
+    const last = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'merge' ORDER BY id DESC LIMIT 1").get(id);
+    const decision = last && parseMerge(String(last.body));
+    return !(decision?.outcome === "merged" && normalizeUrl(decision.url) === key);
   }
 
   pullRequest(id: string): string | null {
