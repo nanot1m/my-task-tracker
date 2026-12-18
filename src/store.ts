@@ -44,6 +44,8 @@ export interface Task {
   assignee: string | null;
   last_update: string | null;
   position: number;
+  // null inherits the project toggle; see Store.autoMerge.
+  auto_merge: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -77,6 +79,7 @@ export interface CreateInput {
   project?: string | null;
   parent_id?: string | null;
   assignee?: string | null;
+  auto_merge?: boolean;
 }
 
 export const AGENTS = ["claude", "codex"] as const;
@@ -103,6 +106,7 @@ export interface Session {
   exit_reason: ExitReason | null;
   started_at: string;
   ended_at: string | null;
+  resolving: 0 | 1;
 }
 
 export interface AgentGraph {
@@ -137,6 +141,7 @@ export interface PrStatus {
   review: ReviewState;
   mergeability: Mergeability;
   base_oid?: string | null;
+  created_at?: string | null;
   error: string | null;
 }
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
@@ -144,6 +149,7 @@ export interface CachedPrStatus extends PrStatus { fetched_at: string }
 export interface BoardTask extends Task {
   depends_on: string[];
   blocked_by: string[];
+  auto_merge_effective: boolean;
   artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
@@ -153,6 +159,10 @@ export interface BoardTask extends Task {
 }
 
 export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;
+
+export interface Limits { max_sessions: number; max_per_goal: number; max_resolvers: number }
+export const LIMIT_KEYS: (keyof Limits)[] = ["max_sessions", "max_per_goal", "max_resolvers"];
+export const LIMIT_RANGE = { min: 1, max: 20 };
 
 export class StoreError extends Error {}
 
@@ -223,7 +233,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   exit_code INTEGER,
   exit_reason TEXT,
   started_at TEXT NOT NULL,
-  ended_at TEXT
+  ended_at TEXT,
+  resolving INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS sessions_task ON sessions(task_id);
 CREATE TABLE IF NOT EXISTS polls (
@@ -270,11 +281,14 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(project_id, session_id);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
 type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve"> & { auto_merge: number; auto_resolve: number };
 const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1 });
+type TaskRow = Omit<Task, "auto_merge"> & { auto_merge: number | null };
+const hydrateTask = (r: TaskRow): Task => ({ ...r, auto_merge: r.auto_merge === null ? null : r.auto_merge === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
 type Artifact = { label: string | null; url: string };
 const parseArtifact = (body: string): Artifact => {
@@ -324,12 +338,14 @@ export class Store {
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
+    if (!columns("tasks").includes("auto_merge")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
     if (!columns("sessions").includes("agent")) this.db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
     if (!columns("sessions").includes("model")) this.db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");
     if (!columns("sessions").includes("conversation_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN conversation_id TEXT");
     if (!columns("sessions").includes("actor")) this.db.exec("ALTER TABLE sessions ADD COLUMN actor TEXT NOT NULL DEFAULT ''");
     if (!columns("sessions").includes("exit_reason")) this.db.exec("ALTER TABLE sessions ADD COLUMN exit_reason TEXT");
+    if (!columns("sessions").includes("resolving")) this.db.exec("ALTER TABLE sessions ADD COLUMN resolving INTEGER NOT NULL DEFAULT 0");
     this.db.exec("UPDATE sessions SET actor = 'agent:' || id WHERE actor = ''");
     if (!columns("tasks").includes("position")) {
       this.db.exec("ALTER TABLE tasks ADD COLUMN position REAL NOT NULL DEFAULT 0");
@@ -402,6 +418,23 @@ export class Store {
     return this.getProject(id);
   }
 
+  // Persisted caps win over the server's defaults so a change applies without a restart.
+  limits(defaults: Limits): Limits {
+    const rows = this.db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+    const stored = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
+    return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal, max_resolvers: stored.max_resolvers ?? defaults.max_resolvers };
+  }
+
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits {
+    for (const key of LIMIT_KEYS) {
+      if (patch[key] === undefined) continue;
+      const n = Number(patch[key]);
+      if (!Number.isInteger(n) || n < LIMIT_RANGE.min || n > LIMIT_RANGE.max) throw new StoreError(`${key} must be an integer between ${LIMIT_RANGE.min} and ${LIMIT_RANGE.max}`);
+      this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(n));
+    }
+    return this.limits(defaults);
+  }
+
   resolveProject(ref: string): Project {
     const p = this.findProject(ref);
     if (!p) throw new StoreError(`project ${ref} not found; known: ${this.projects().map((x) => x.name).join(", ") || "none"}`);
@@ -452,9 +485,22 @@ export class Store {
   }
 
   get(id: string): Task {
-    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Task | undefined;
+    const row = this.db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as unknown as TaskRow | undefined;
     if (!row) throw new StoreError(`task ${id} not found`);
-    return row;
+    return hydrateTask(row);
+  }
+
+  // Task setting first, then the project toggle; tasks without a project never auto-merge.
+  autoMerge(task: Task): boolean {
+    if (task.auto_merge !== null) return task.auto_merge;
+    return task.project_id ? this.getProject(task.project_id).auto_merge : false;
+  }
+
+  setTaskAutoMerge(actor: string, id: string, on: boolean): Task {
+    this.get(id);
+    this.db.prepare("UPDATE tasks SET auto_merge = ?, updated_at = ? WHERE id = ?").run(on ? 1 : 0, now(), id);
+    this.log(id, actor, "update", `auto-merge ${on ? "on" : "off"}`);
+    return this.get(id);
   }
 
   list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] {
@@ -468,7 +514,7 @@ export class Store {
       else { where.push("parent_id = ?"); args.push(filter.parent_id); }
     }
     const sql = `SELECT * FROM tasks ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY position, created_at`;
-    return this.db.prepare(sql).all(...args) as unknown as Task[];
+    return (this.db.prepare(sql).all(...args) as unknown as TaskRow[]).map(hydrateTask);
   }
 
   events(taskId: string): Event[] {
@@ -621,11 +667,12 @@ export class Store {
     if (status !== "backlog" && status !== "todo") throw new StoreError("a new task starts in backlog or todo");
     const id = newId();
     const ts = now();
+    const autoMerge = input.auto_merge ?? (projectId ? this.getProject(projectId).auto_merge : null);
     this.transaction(() => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
@@ -801,6 +848,12 @@ export class Store {
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
     this.log(id, actor, "message", body);
     return this.get(id);
+  }
+
+  // When the PR was first attached; the fallback for PR age before GitHub reports created_at.
+  artifactAddedAt(id: string, url: string): string {
+    const rows = this.db.prepare("SELECT body, created_at FROM events WHERE task_id = ? AND kind = 'artifact' ORDER BY id").all(id) as unknown as { body: string; created_at: string }[];
+    return rows.find((r) => normalizeUrl(parseArtifact(r.body).url) === normalizeUrl(url))?.created_at ?? now();
   }
 
   artifacts(id: string): Artifact[] {
@@ -987,7 +1040,7 @@ export class Store {
         : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
         : null;
       return {
-        ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
+        ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], auto_merge_effective: this.autoMerge(t), artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
       };
     });
   }
@@ -998,15 +1051,15 @@ export class Store {
     return t.id;
   }
 
-  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string } = {}): Session {
+  createSession(taskId: string, cwd: string, opts: { parentId?: string | null; agent?: Agent; model?: string | null; conversationId?: string | null; actor?: string; resolving?: boolean } = {}): Session {
     this.get(taskId);
     const parentId = opts.parentId ?? null;
     const agent: Agent = opts.agent ?? "claude";
     if (parentId) this.getSession(parentId);
     if (!AGENTS.includes(agent)) throw new StoreError(`unknown agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
     const id = newId();
-    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)")
-      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now());
+    this.db.prepare("INSERT INTO sessions (id, task_id, parent_id, agent, model, conversation_id, actor, status, cwd, started_at, resolving) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)")
+      .run(id, taskId, parentId, agent, opts.model ?? null, opts.conversationId ?? null, opts.actor ?? `agent:${id}`, cwd, now(), opts.resolving ? 1 : 0);
     return this.getSession(id);
   }
 
@@ -1072,6 +1125,49 @@ export class Store {
          AND e.id = (SELECT MAX(id) FROM events WHERE task_id = t.id AND kind = 'needs_human')
        ORDER BY e.id`,
     ).all() as unknown as Event[];
+  }
+
+  // Parent first, so callers can report the root and its subtasks separately.
+  subtree(id: string): Task[] {
+    const root = this.get(id);
+    const out: Task[] = [root];
+    for (let i = 0; i < out.length; i++) out.push(...this.list({ parent_id: out[i]!.id }));
+    return out;
+  }
+
+  assertDeletable(id: string): Task[] {
+    const tasks = this.subtree(id);
+    const ids = new Set(tasks.map((t) => t.id));
+    const live = this.activeSessions().find((s) => ids.has(s.task_id));
+    if (live) {
+      const where = live.task_id === id ? "" : ` on subtask ${live.task_id}`;
+      throw new StoreError(`task ${id} has a running session (${live.id}${where}); stop it first`);
+    }
+    return tasks;
+  }
+
+  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
+  delete(actor: string, id: string, notes: string[] = []): { deleted: string[] } {
+    return this.transaction(() => {
+      const tasks = this.assertDeletable(id);
+      const ids = tasks.map((t) => t.id);
+      const marks = ids.map(() => "?").join(", ");
+      this.db.prepare(`UPDATE sessions SET parent_id = NULL WHERE parent_id IN (SELECT id FROM sessions WHERE task_id IN (${marks}))`).run(...ids);
+      const del = (sql: string, args = ids) => this.db.prepare(`DELETE FROM ${sql.replaceAll("%", marks)}`).run(...args);
+      del("poll_votes WHERE poll_id IN (SELECT id FROM polls WHERE task_id IN (%))");
+      del("polls WHERE task_id IN (%)");
+      del("sessions WHERE task_id IN (%)");
+      del("scheduling WHERE task_id IN (%)");
+      del("task_dependencies WHERE task_id IN (%) OR prerequisite IN (%)", [...ids, ...ids]);
+      del("events WHERE task_id IN (%)");
+      del("tasks WHERE id IN (%)");
+      const [root, ...children] = tasks as [Task, ...Task[]];
+      if (root.project_id) {
+        const body = [`deleted task ${root.id} "${root.title}"`, children.length ? `with ${children.length} subtask${children.length === 1 ? "" : "s"}: ${children.map((c) => c.id).join(", ")}` : "", ...notes].filter(Boolean).join("; ");
+        this.logGitAction(root.project_id, actor, "delete-task", body, true);
+      }
+      return { deleted: ids };
+    });
   }
 
   tree(rootId?: string): (Task & { children: Task[] })[] {

@@ -2,7 +2,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
+import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, type Limits, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
@@ -12,6 +12,7 @@ export interface SessionConfig {
   dbPath: string;
   maxSessions: number;
   maxPerGoal: number;
+  maxResolvers?: number;
   claudeBin: string;
   extraArgs: string[];
   codexBin: string;
@@ -70,6 +71,8 @@ export interface AgentGraphView { nodes: AgentNode[]; edges: AgentGraph["edges"]
 export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
 const EARLY_EXIT_MS = 15_000;
+const resolvers = (active: Session[]) => active.filter((s) => s.resolving);
+const workers = (active: Session[]) => active.filter((s) => !s.resolving);
 
 const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
@@ -117,7 +120,7 @@ export class SessionManager {
     const task = this.store.get(taskId);
     if ((!opts.onResolved && task.status === "done") || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}`);
     if (task.assignee && !task.assignee.startsWith("agent:")) throw new StoreError(`task ${taskId} is assigned to ${task.assignee}`);
-    this.checkCaps(taskId);
+    this.checkCaps(taskId, !!opts.onResolved);
     const url = opts.onResolved && this.store.pullRequest(taskId);
     if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
       throw new StoreError("expected a project task with a conflicting PR");
@@ -167,25 +170,60 @@ export class SessionManager {
   }
 
   private resume(task: Task, messages: FollowUp[]): Session {
-    this.checkCaps(task.id);
+    this.checkCaps(task.id, false);
     const last = this.store.sessionsForTask(task.id).at(-1) ?? null;
     const { cwd, branch, resumed } = this.prepareWorktree(task);
     return this.spawn(task, { cwd, branch, resumed, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last });
   }
 
-  private checkCaps(taskId: string) {
+  // Conflict resolvers have their own pool: they never count against the normal caps and normal work never takes their slots.
+  private checkCaps(taskId: string, resolving: boolean) {
     const active = this.store.activeSessions();
     if (active.some((s) => s.task_id === taskId)) throw new StoreError(`task ${taskId} already has a running session`);
-    if (active.length >= this.cfg.maxSessions) throw new StoreError(`max ${this.cfg.maxSessions} concurrent sessions reached`);
+    const { max_sessions, max_per_goal, max_resolvers } = this.limits();
+    if (resolving) {
+      if (resolvers(active).length >= max_resolvers) throw new StoreError(`max ${max_resolvers} concurrent conflict resolvers reached`);
+      return;
+    }
+    const normal = workers(active);
+    if (normal.length >= max_sessions) throw new StoreError(`max ${max_sessions} concurrent sessions reached`);
     const root = this.store.rootOf(taskId);
-    const inGoal = active.filter((s) => this.store.rootOf(s.task_id) === root).length;
-    if (inGoal >= this.cfg.maxPerGoal) throw new StoreError(`max ${this.cfg.maxPerGoal} sessions per goal reached`);
+    const inGoal = normal.filter((s) => this.store.rootOf(s.task_id) === root).length;
+    if (inGoal >= max_per_goal) throw new StoreError(`max ${max_per_goal} sessions per goal reached`);
+  }
+
+  private defaults(): Limits {
+    return { max_sessions: this.cfg.maxSessions, max_per_goal: this.cfg.maxPerGoal, max_resolvers: this.cfg.maxResolvers ?? 1 };
+  }
+
+  limits(): Limits {
+    return this.store.limits(this.defaults());
+  }
+
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>): Limits {
+    const limits = this.store.setLimits(patch, this.defaults());
+    this.schedule();
+    this.onChange();
+    return limits;
   }
 
   hasSlot(taskId: string, active = this.store.activeSessions()): boolean {
-    if (active.length >= this.cfg.maxSessions) return false;
+    return this.slotReason(taskId, active) === null;
+  }
+
+  // Why no session can start right now, naming the pool that is full; null when a slot is free.
+  // In Review tasks only reach the scheduler for conflict resolution, so they are measured against the resolver pool.
+  slotReason(taskId: string, active = this.store.activeSessions()): string | null {
+    const { max_sessions, max_per_goal, max_resolvers } = this.limits();
+    if (this.store.get(taskId).status === "in_review") {
+      const busy = resolvers(active).length;
+      return busy >= max_resolvers ? `waiting for a resolver slot, ${busy} of ${max_resolvers} resolving` : null;
+    }
+    const normal = workers(active);
+    if (normal.length >= max_sessions) return `waiting for a slot, ${normal.length}/${max_sessions} running`;
     const root = this.store.rootOf(taskId);
-    return active.filter((s) => this.store.rootOf(s.task_id) === root).length < this.cfg.maxPerGoal;
+    const inGoal = normal.filter((s) => this.store.rootOf(s.task_id) === root).length;
+    return inGoal >= max_per_goal ? `waiting for a slot, ${inGoal}/${max_per_goal} running under this parent task` : null;
   }
 
   // Explicit Run keeps the direct session response for leaves and conflict resolution.
@@ -281,13 +319,13 @@ Post evidence via post_update including revision, commands, results and coverage
     return this.conflictCandidates(expand).concat(leaves, verification, pickups);
   }
 
-  // In Review tasks whose PR conflicts with master; skip reasons are recorded once per change.
+  // In Review tasks whose PR conflicts with master, oldest PR first; skip reasons are recorded once per change.
   private conflictCandidates(record: boolean): Task[] {
     const review = this.store.list({ status: "in_review" });
     if (!review.length) return [];
     const ids = new Set(review.map(t => t.id));
     const active = new Set(this.store.activeSessions().map(s => s.task_id));
-    const out: Task[] = [];
+    const out: { task: Task; opened: string }[] = [];
     for (const t of this.store.board().filter(t => ids.has(t.id))) {
       const art = t.artifacts.find(a => a.conflicts && a.url === this.store.pullRequest(t.id));
       if (!art || !t.project_id || !this.store.getProject(t.project_id).auto_resolve) continue;
@@ -300,11 +338,11 @@ Post evidence via post_update including revision, commands, results and coverage
         : attempts.count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "needs manual conflict resolution"
         : attempts.count && attempts.lastBase === base ? "waiting for a new master commit"
         : null;
-      if (!skip) { out.push(t); continue; }
+      if (!skip) { out.push({ task: t, opened: art.pr?.created_at ?? this.store.artifactAddedAt(t.id, art.url) }); continue; }
       const body = `auto-resolve skipped: ${skip} (${art.url})`;
       if (record && this.store.lastConflictEvent(t.id)?.body !== body) this.store.recordConflict("system", t.id, body);
     }
-    return out;
+    return out.sort((a, b) => a.opened.localeCompare(b.opened)).map(o => o.task);
   }
 
   schedule(): Session[] {
@@ -349,7 +387,7 @@ Post evidence via post_update including revision, commands, results and coverage
     const pending = children.filter((c) => c.status !== "done" && c.status !== "cancelled").length;
     if (pending) return `waiting on ${pending} of ${children.length} subtasks`;
     if (!this.store.humanReady(task.id)) return "ran before · move to Todo again to retry";
-    return this.hasSlot(task.id, active) ? "ready for automatic pickup" : "waiting for slot";
+    return this.slotReason(task.id, active) ?? "ready for automatic pickup";
   }
 
   private prepareWorktree(task: Task): { cwd: string; branch: string | null; resumed: boolean } {
@@ -388,7 +426,7 @@ Post evidence via post_update including revision, commands, results and coverage
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
     const model = o.model ?? (o.onResolved ? null : previous?.model) ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
     const actor = previous?.actor;
-    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, ...(actor ? { actor } : {}) });
+    const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, resolving: !!o.onResolved, ...(actor ? { actor } : {}) });
     const text = o.messages === null
       ? this.initialPrompt(task, session.actor, o.branch, o.resumed)
       : o.onResolved
