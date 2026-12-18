@@ -18,6 +18,9 @@ interface Props {
 
 export function TopBar({ page, projects, projectsLoaded, active, onSelect, connected, left, right }: Props) {
   const project = projects.find((p) => p.id === active);
+  // Agents has its own entry point. The other views share App and its live stream.
+  const route = page === "agents" ? "/#/" : "#/";
+  const board = page === "agents" ? "/" : route;
   const link = (k: PageKey, href: string, label: string, needsProject = false) => {
     const disabled = needsProject && !project;
     return (
@@ -29,7 +32,7 @@ export function TopBar({ page, projects, projectsLoaded, active, onSelect, conne
   return (
     <header className="topbar">
       {left}
-      <a className="brand" href="/">Tasks</a>
+      <a className="brand" href={board}>Tasks</a>
       <label className="project-switcher" title={project?.path}>
         <span className="sr-only">Project</span>
         <select value={project ? active : ""} onChange={(e) => onSelect(e.target.value)} disabled={!projectsLoaded}>
@@ -38,10 +41,10 @@ export function TopBar({ page, projects, projectsLoaded, active, onSelect, conne
         </select>
       </label>
       <nav className="nav" aria-label="Pages">
-        {link("board", "/", "Board")}
+        {link("board", board, "Board")}
         {link("agents", "/agents", "Agents")}
-        {link("git", `/#/git/${active}`, "Git", true)}
-        {link("canvas", `/#/canvas/${active}`, "Canvas", true)}
+        {link("git", `${route}git/${active}`, "Git", true)}
+        {link("canvas", `${route}canvas/${active}`, "Canvas", true)}
       </nav>
       <div className="topbar-right">
         {right}

@@ -58,7 +58,6 @@ interface PrStatus {
   fetched_at: string;
 }
 interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
-const AGENT_NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex" };
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
 interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 interface Poll {
@@ -1404,6 +1403,23 @@ export function App() {
   const anchor = useRef<string | null>(null);
   const [marquee, setMarquee] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const boardEl = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const mountBoard = useCallback((node: HTMLDivElement | null) => {
+    boardEl.current = node;
+    if (!node) return;
+    const positions = scrollPositions.current;
+    node.scrollLeft = positions.get(filter) ?? 0;
+    for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) {
+      list.scrollTop = positions.get(filter + ":" + list.dataset.column) ?? 0;
+    }
+    return () => {
+      positions.set(filter, node.scrollLeft);
+      for (const list of node.querySelectorAll<HTMLElement>("[data-column]")) {
+        positions.set(filter + ":" + list.dataset.column, list.scrollTop);
+      }
+      boardEl.current = null;
+    };
+  }, [filter]);
   const composer = useRef<ComposerHandle>(null);
   const search = useRef<HTMLInputElement>(null);
   const focusSearch = () => {
@@ -1752,7 +1768,7 @@ export function App() {
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
-        ) : <div className="board" ref={boardEl} onPointerDown={startMarquee}
+        ) : <div className="board" ref={mountBoard} onPointerDown={startMarquee}
           onDragStart={e => { if (e.dataTransfer.types.includes("text/task-id")) setDraggingCard(true); }}
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {marquee && <div className="marquee" aria-hidden style={{ left: marquee.left, top: marquee.top, width: marquee.right - marquee.left, height: marquee.bottom - marquee.top }} />}
@@ -1789,7 +1805,7 @@ export function App() {
             if (ids && ids.length > 1) bulkMove(ids, col.status, before);
             else move(e.dataTransfer.getData("text/task-id"), before);
           };
-          const onDragOver = (e: React.DragEvent) => {
+          const onDragOver = (e: React.DragEvent<HTMLElement>) => {
             e.preventDefault();
             e.dataTransfer.dropEffect = "move";
             const before = dropSlot(e.currentTarget, e.clientY);
@@ -1802,7 +1818,7 @@ export function App() {
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
               <ColumnHead col={col} folded={folded} count={items.length} dropping={dropTarget?.status === col.status} onToggle={toggle} />
-              {!folded && <div className="cards">
+              {!folded && <div className="cards" data-column={col.status}>
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>
                     {group && <h3 className="task-group">
