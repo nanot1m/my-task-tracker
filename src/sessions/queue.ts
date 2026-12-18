@@ -1,12 +1,12 @@
 import { Store, StoreError, type Limits, type Session } from "../store.js";
-import type { CapCheck, FollowUp, SlotPolicy } from "./types.js";
+import type { CapCheck, FollowUp, PendingMessage, SlotPolicy } from "./types.js";
 
 const resolvers = (active: Session[]) => active.filter((s) => s.resolving);
 const workers = (active: Session[]) => active.filter((s) => !s.resolving);
 
 // Conflict resolvers have their own pool: they never count against the normal caps and normal work never takes their slots.
 export class LaunchQueue implements CapCheck, SlotPolicy {
-  private pending = new Map<string, FollowUp[]>();
+  private pending = new Map<string, PendingMessage[]>();
   // Tasks whose queued messages have no running session and wait for a slot; they start before any scheduled work.
   private chatQueue: string[] = [];
 
@@ -56,12 +56,29 @@ export class LaunchQueue implements CapCheck, SlotPolicy {
     return inGoal >= max_per_goal ? `waiting for a slot (${inGoal}/${max_per_goal} running under this parent task)` : null;
   }
 
-  addPending(taskId: string, message: FollowUp) {
+  addPending(taskId: string, message: PendingMessage) {
     this.pending.set(taskId, [...(this.pending.get(taskId) ?? []), message]);
   }
 
   pendingMessages(taskId: string): string[] {
     return this.pending.get(taskId)?.map(m => m.text) ?? [];
+  }
+
+  pendingQueue(taskId: string): { id: string; text: string }[] {
+    return this.pending.get(taskId)?.map(({ id, text }) => ({ id, text })) ?? [];
+  }
+
+  removePending(taskId: string, id: string): PendingMessage {
+    const msgs = this.pending.get(taskId) ?? [];
+    const msg = msgs.find(m => m.id === id);
+    if (!msg) throw new StoreError(`no queued message ${id}`);
+    const rest = msgs.filter(m => m !== msg);
+    if (rest.length) this.pending.set(taskId, rest);
+    else {
+      this.pending.delete(taskId);
+      this.leaveChatQueue(taskId);
+    }
+    return msg;
   }
 
   hasPending(taskId: string): boolean {
@@ -72,7 +89,7 @@ export class LaunchQueue implements CapCheck, SlotPolicy {
     const msgs = this.pending.get(taskId) ?? [];
     this.pending.delete(taskId);
     this.leaveChatQueue(taskId);
-    return msgs;
+    return msgs.map(({ text, human }) => ({ text, human }));
   }
 
   waitForSlot(taskId: string): boolean {

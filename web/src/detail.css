@@ -33,7 +33,7 @@
 .tc.tool { align-self: stretch; max-width: none; padding: 0; white-space: normal; }
 .tc.system { align-self: stretch; max-width: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
 .tc.system::before, .tc.system::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.tc.queued { align-self: flex-end; background: var(--accent-soft); color: var(--text); border: 1px dashed var(--accent); }
+.tc.queued { position: relative; align-self: flex-end; background: var(--accent-soft); color: var(--text); border: 1px dashed var(--accent); }
 .tc.queued .who { color: var(--accent); }
 .tc.has-poll { padding: 0; border: 0; background: transparent; max-width: 100%; align-self: stretch; }
 .tc.has-poll .poll { margin-top: 0; }
@@ -122,6 +122,8 @@
 .timeline > li::before { content: ""; position: absolute; top: 4px; left: -4px; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
 .timeline time, .timeline > li > span { color: var(--muted); }
 .timeline time { display: inline-block; margin-left: var(--sp-2); }
+.timeline > li > .x { height: 18px; width: 18px; margin-left: var(--sp-1); padding: 0; border: 0; background: transparent; color: var(--muted); vertical-align: middle; }
+.timeline > li > .x:hover { color: var(--danger); background: transparent; }
 .task-md { font-size: var(--fs-base); line-height: 1.55; overflow-x: auto; }
 .task-md > * { margin-block: var(--sp-2); }
 .task-md a { color: var(--accent); text-decoration: underline; }

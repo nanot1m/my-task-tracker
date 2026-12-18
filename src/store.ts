@@ -918,13 +918,17 @@ export class Store {
     return this.get(id);
   }
 
-  message(actor: string, id: string, text: string): Task {
+  // Returns the id of the message event so a queued message can be withdrawn with it.
+  message(actor: string, id: string, text: string): number {
     this.get(id);
     const body = text.trim();
     if (!body) throw new StoreError("message is required");
     this.db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(now(), id);
-    this.log(id, actor, "message", body);
-    return this.get(id);
+    return this.log(id, actor, "message", body);
+  }
+
+  deleteMessage(taskId: string, eventId: number): void {
+    this.db.prepare("DELETE FROM events WHERE id = ? AND task_id = ? AND kind = 'message'").run(eventId, taskId);
   }
 
   // When the PR was first attached; the fallback for PR age before GitHub reports created_at.
@@ -1270,8 +1274,8 @@ export class Store {
     return rootId ? [{ ...this.get(rootId), children: build(rootId) }] : build(null);
   }
 
-  private log(taskId: string, actor: string, kind: EventKind, body: string) {
-    this.db.prepare("INSERT INTO events (task_id, actor, kind, body, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(taskId, actor, kind, body, now());
+  private log(taskId: string, actor: string, kind: EventKind, body: string): number {
+    return Number(this.db.prepare("INSERT INTO events (task_id, actor, kind, body, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(taskId, actor, kind, body, now()).lastInsertRowid);
   }
 }

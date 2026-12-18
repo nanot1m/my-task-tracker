@@ -18,6 +18,8 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
       auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
     }));
   }
+  const qm = /^\/api\/tasks\/([^/]+)\/queue\/([^/]+)$/.exec(path);
+  if (qm && method === "DELETE") { sessions.removePending(qm[1]!, qm[2]!); return json(res, 200, { ok: true }); }
   const m = /^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/.exec(path);
   if (!m) return false;
   const [, id = "", action] = m;

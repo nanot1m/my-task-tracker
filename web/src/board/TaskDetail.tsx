@@ -5,7 +5,7 @@ import { ArrowUpRight, GitPullRequest, Hourglass, X } from "lucide-react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { outcome } from "../activity";
 import { fetchTaskChanges } from "../api/git";
-import { fetchActivity, task, type Activity } from "../api/tasks";
+import { fetchActivity, removeQueued, task, type Activity } from "../api/tasks";
 import { ChildProgress, childReason, waitingOn } from "../ChildProgress";
 import { actorName, ago } from "../format";
 import type { Project } from "../Sidebar";
@@ -209,6 +209,8 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
           {win.padTop > 0 && <li className="pad" style={{ height: win.padTop }} aria-hidden />}
           {activity?.items.slice(win.start, win.end).map((item, k) => <li key={win.start + k} ref={win.measure(win.start + k)}>
             <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
+            {item.role === "queued" && item.id && <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue"
+              onClick={() => { setActivity((a) => a && { ...a, items: a.items.filter((it) => it.id !== item.id) }); void removeQueued(t.id, item.id!); }}><X /></button>}
             {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
             {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
             {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}

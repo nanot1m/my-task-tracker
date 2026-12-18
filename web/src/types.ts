@@ -39,7 +39,7 @@ export interface PrStatus {
 }
 export interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
 export interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
-export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+export interface ConversationItem { id?: string; kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 export interface Poll {
   id: string;
   task_id: string;

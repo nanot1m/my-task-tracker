@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Store, StoreError, type Limits, type Session, type Task } from "../store.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "../log.js";
 import { AutoResolver } from "../watchers/autoresolve.js";
@@ -59,6 +60,14 @@ export class SessionManager {
   slotReason(taskId: string, active?: Session[], chat?: boolean): string | null { return this.queue.slotReason(taskId, active, chat); }
   chatWaiting(): string[] { return this.queue.chatWaiting(); }
   pendingMessages(taskId: string): string[] { return this.queue.pendingMessages(taskId); }
+  pendingQueue(taskId: string): { id: string; text: string }[] { return this.queue.pendingQueue(taskId); }
+
+  // Also deletes the message event, so the conversation keeps no trace of the withdrawn message.
+  removePending(taskId: string, id: string): void {
+    const msg = this.queue.removePending(taskId, id);
+    if (msg.eventId !== null) this.store.deleteMessage(taskId, msg.eventId);
+    this.onChange();
+  }
 
   signal(id: string, action: "pause" | "resume" | "stop"): Session { return this.launcher.signal(id, action); }
   stopAll(): number { return this.launcher.stopAll(); }
@@ -66,17 +75,17 @@ export class SessionManager {
   message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
     const task = this.store.get(taskId);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}; reopen it first`);
-    this.store.message(from, taskId, text);
-    return this.deliver(taskId, text, from.startsWith("human:"));
+    const eventId = this.store.message(from, taskId, text);
+    return this.deliver(taskId, text, from.startsWith("human:"), eventId);
   }
 
   // Hands text to the task's agent without logging it; the caller has already recorded the event.
-  deliver(taskId: string, text: string, human = false): { session: Session | null; queued: boolean } {
+  deliver(taskId: string, text: string, human = false, eventId: number | null = null): { session: Session | null; queued: boolean } {
     const task = this.store.get(taskId);
     const last = this.store.sessionsForTask(taskId).at(-1);
     const live = !!last && last.status !== "exited";
     if (live || !this.queue.hasSlot(taskId, undefined, true)) {
-      this.queue.addPending(taskId, { text, human });
+      this.queue.addPending(taskId, { id: randomUUID(), eventId, text, human });
       if (!live) this.waitForSlot(taskId);
       this.onChange();
       return { session: live ? last : null, queued: true };
@@ -113,7 +122,7 @@ export class SessionManager {
   }
 
   conversation(taskId: string, activity = false): ConversationItem[] {
-    return conversation(this.store, taskId, activity, { messages: this.queue.pendingMessages(taskId), nextInLine: this.queue.isNextInLine(taskId) });
+    return conversation(this.store, taskId, activity, { messages: this.queue.pendingQueue(taskId), nextInLine: this.queue.isNextInLine(taskId) });
   }
 
   graph(): AgentGraphView { return agentGraph(this.store); }

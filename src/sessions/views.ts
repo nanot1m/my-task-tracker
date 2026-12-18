@@ -16,9 +16,9 @@ export interface AgentNode extends Session {
 }
 export interface AgentGraphView { nodes: AgentNode[]; edges: AgentGraph["edges"] }
 
-export interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+export interface ConversationItem { id?: string; kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 
-export interface QueuedChat { messages: string[]; nextInLine: boolean }
+export interface QueuedChat { messages: { id: string; text: string }[]; nextInLine: boolean }
 
 export const conversation = (store: Store, taskId: string, activity: boolean, queued: QueuedChat): ConversationItem[] => {
   const events = store.events(taskId).filter((e): e is Event => activity || e.kind === "message" || e.kind === "answer" || e.kind === "needs_human" || e.kind === "poll" || e.kind === "merge");
@@ -56,7 +56,7 @@ export const conversation = (store: Store, taskId: string, activity: boolean, qu
   }
   flush(null);
   if (activity) items.sort((a, b) => a.at.localeCompare(b.at));
-  for (const m of queued.messages) items.push({ role: "queued", ...(queued.nextInLine ? { kind: "next_in_line" } : {}), text: m, at: "", actor: "" });
+  for (const m of queued.messages) items.push({ id: m.id, role: "queued", ...(queued.nextInLine ? { kind: "next_in_line" } : {}), text: m.text, at: "", actor: "" });
   return items;
 };
 

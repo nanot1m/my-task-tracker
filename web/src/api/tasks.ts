@@ -34,6 +34,8 @@ export const removeTask = (id: string) => fetch(`/api/tasks/${id}`, { method: "D
 
 export const fetchConversation = (id: string) => fetch(`/api/tasks/${id}/conversation`);
 
+export const removeQueued = (id: string, messageId: string) => fetch(`/api/tasks/${id}/queue/${messageId}`, { method: "DELETE" });
+
 export const fetchActivity = (id: string) => fetch("/api/tasks/" + id + "/activity");
 export type Activity = { items: ConversationItem[]; runs: Run[] };
 

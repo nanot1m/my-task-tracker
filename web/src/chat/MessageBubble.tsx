@@ -1,4 +1,5 @@
-import { Paperclip, X } from "lucide-react";
+import { Paperclip } from "lucide-react";
+import { QueuedMessage } from "../QueuedMessage";
 import { memo } from "react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { ToolActivity, type ToolCall } from "../ToolActivity";
@@ -47,15 +48,11 @@ export const MessageBubble = memo(function MessageBubble({ e, live, measure }: {
 
 export function QueuedBubble({ q, onRemove }: { q: Queued; onRemove: (id: string) => void }) {
   return (
-    <div className="msg user queued">
+    <QueuedMessage className="msg user" onRemove={() => onRemove(q.id)}>
       {q.text}
       <Files files={q.files} />
-      <span className="queue-meta">
-        <i className="clock" aria-hidden />
-        Queued
-        <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue" onClick={() => onRemove(q.id)}><X /></button>
-      </span>
-    </div>
+      <span className="queue-meta"><i className="clock" aria-hidden />Queued</span>
+    </QueuedMessage>
   );
 }
 

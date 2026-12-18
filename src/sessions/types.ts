@@ -15,6 +15,7 @@ export interface SessionConfig {
 }
 
 export type FollowUp = { text: string; human: boolean };
+export type PendingMessage = FollowUp & { id: string; eventId: number | null };
 
 export interface LaunchOptions { onResolved?: () => void; parent?: string | null; agent?: Agent; model?: string }
 
