@@ -8,7 +8,8 @@ import { pathToFileURL } from "node:url";
 const DEV = process.env.TT_DEV === "1";
 const SMOKE = process.env.TT_SMOKE === "1";
 const repoRoot = join(__dirname, "..", "..");
-const serverRoot = app.isPackaged ? join(process.resourcesPath, "app-server") : repoRoot;
+// server/dist is asarUnpack'ed so agents can spawn dist/mcp.js as a plain file.
+const serverRoot = app.isPackaged ? join(__dirname, "..", "server").replace("app.asar", "app.asar.unpacked") : repoRoot;
 const dataDir = join(homedir(), ".my-task-tracker");
 const stateFile = process.env.TT_DESKTOP_STATE ?? join(dataDir, "desktop.json");
 const windowFile = () => join(app.getPath("userData"), "window.json");
@@ -35,7 +36,7 @@ const startServer = async () => {
   // utilityProcess ignores execArgv loaders, but honors NODE_OPTIONS.
   const loader = DEV ? `--import ${pathToFileURL(join(repoRoot, "node_modules", "tsx", "dist", "loader.mjs")).href}` : "";
   const env = { ...process.env, PORT: String(port), TT_DB: db, TT_DEV: DEV ? "1" : "", NODE_OPTIONS: [process.env.NODE_OPTIONS, loader].filter(Boolean).join(" ") };
-  server = utilityProcess.fork(entry, [], { env, cwd: repoRoot, stdio: "pipe", serviceName: "tt-server" });
+  server = utilityProcess.fork(entry, [], { env, cwd: serverRoot, stdio: "pipe", serviceName: "tt-server" });
   server.stdout?.on("data", (d: Buffer) => process.stdout.write(d));
   server.stderr?.on("data", (d: Buffer) => process.stderr.write(d));
   server.on("exit", (code) => { server = null; if (code !== 0 && !quitting) { console.error(`server exited with ${code}`); app.exit(1); } });
@@ -146,6 +147,34 @@ const smoke = async () => {
   const tasks = await board.json();
   if (!Array.isArray(tasks)) throw new Error("api did not return a task list");
   console.log(`smoke ok: window loaded "${mounted}", /api/board answered with ${tasks.length} tasks on port ${port}`);
+  const tools = await (await fetch(`http://127.0.0.1:${port}/api/tools`)).json() as { tools: { name: string; path: string | null }[]; path: string };
+  console.log(`smoke tools: ${tools.tools.map((t) => `${t.name}=${t.path ?? "missing"}`).join(" ")}\nsmoke PATH: ${tools.path}`);
+  if (process.env.TT_SMOKE_LAUNCH) await smokeLaunch(process.env.TT_SMOKE_LAUNCH);
+};
+
+// Launches a real agent on a throwaway task in the given repo and fails if the session log reports a missing tool.
+const smokeLaunch = async (repo: string) => {
+  const base = `http://127.0.0.1:${port}`;
+  const post = async (path: string, body: unknown) => {
+    const r = await fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error(`${path} returned ${r.status}: ${await r.text()}`);
+    return r.json() as Promise<Record<string, unknown>>;
+  };
+  const project = await post("/api/projects", { name: `smoke-${Date.now()}`, path: repo });
+  const task = await post("/api/tasks", { title: "Smoke test", description: "Reply with one line, call post_update, then set_status done. Do not edit files.", project: project.id, status: "backlog" });
+  await post(`/api/tasks/${task.id}/launch`, { agent: "claude" });
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 3000));
+    const activity = await (await fetch(`${base}/api/tasks/${task.id}/activity`)).json() as { runs: { id: string; status: string }[] };
+    const run = activity.runs[0];
+    if (!run) continue;
+    const log = await (await fetch(`${base}/api/sessions/${run.id}/log`)).json() as { lines: { kind: string; text: string }[] };
+    const text = log.lines.map((l) => l.text).join("\n");
+    if (/not found/i.test(text)) throw new Error(`smoke launch: tool missing:\n${text}`);
+    if (run.status !== "running") { console.log(`smoke launch: session ${run.id} ${run.status}, ${log.lines.length} log lines`); return; }
+  }
+  throw new Error("smoke launch: session still running after 120s");
 };
 
 app.whenReady().then(async () => {
