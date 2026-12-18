@@ -1,3 +1,7 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { MAX_DEPTH, Store, StoreError } from "../src/store.js";
 
@@ -5,6 +9,68 @@ const human = "human:alice";
 const agent = "agent:s1";
 
 describe("Store", () => {
+  it("starts new tasks in backlog unless created ready", () => {
+    const s = new Store(":memory:");
+    expect(s.create(human, { title: "later" }).status).toBe("backlog");
+    expect(s.create(human, { title: "now", status: "todo" }).status).toBe("todo");
+    expect(() => s.create(human, { title: "bad", status: "done" as never })).toThrow(/backlog or todo/);
+    expect(s.list({ status: "backlog" }).map((t) => t.title)).toEqual(["later"]);
+    expect(s.list({ status: "todo" }).map((t) => t.title)).toEqual(["now"]);
+  });
+
+  it("answers and poll results return unassigned tasks to backlog", () => {
+    const s = new Store(":memory:");
+    const t = s.create(human, { title: "x", status: "todo" });
+    s.needsHuman(agent, t.id, "which?");
+    expect(s.answer(human, t.id, "this").status).toBe("backlog");
+    const owned = s.create(human, { title: "y" });
+    s.claim(agent, owned.id);
+    s.needsHuman(agent, owned.id, "which?");
+    expect(s.answer(human, owned.id, "this").status).toBe("in_progress");
+    const pr = s.create(human, { title: "z" });
+    expect(s.addArtifact(agent, pr.id, "https://github.com/o/r/pull/1").status).toBe("in_review");
+  });
+
+  it("moves unassigned todo tasks to backlog once when upgrading", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "tt-store-")), "t.db");
+    const seed = new Store(path);
+    const idle = seed.create(human, { title: "idle", status: "todo" });
+    const owned = seed.create(human, { title: "owned", status: "todo", assignee: human });
+    const running = seed.create(human, { title: "running", status: "todo" });
+    seed.claim(agent, running.id);
+    const done = seed.create(human, { title: "done", status: "todo" });
+    seed.setStatus(human, done.id, "done");
+    seed.close();
+    const db = new DatabaseSync(path);
+    db.exec("DELETE FROM migrations WHERE name = 'backlog'");
+    db.close();
+
+    const upgraded = new Store(path);
+    expect(upgraded.get(idle.id).status).toBe("backlog");
+    expect(upgraded.events(idle.id).map((e) => e.kind)).toEqual(["created", "status"]);
+    expect(upgraded.get(owned.id)).toMatchObject({ status: "todo", assignee: human });
+    expect(upgraded.get(running.id)).toMatchObject({ status: "in_progress", assignee: agent });
+    expect(upgraded.get(done.id).status).toBe("done");
+    upgraded.setStatus(human, idle.id, "todo");
+    upgraded.close();
+
+    const again = new Store(path);
+    expect(again.get(idle.id).status).toBe("todo");
+    again.close();
+  });
+
+  it("records the backlog migration on a fresh install", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "tt-store-")), "t.db");
+    new Store(path).close();
+    const db = new DatabaseSync(path);
+    expect(db.prepare("SELECT name FROM migrations").all()).toEqual([{ name: "backlog" }]);
+    db.close();
+    const s = new Store(path);
+    const t = s.create(human, { title: "x", status: "todo" });
+    s.close();
+    expect(new Store(path).get(t.id).status).toBe("todo");
+  });
+
   it("creates tasks with creator and parent", () => {
     const s = new Store(":memory:");
     const goal = s.create(human, { title: "Ship board" });
@@ -39,14 +105,14 @@ describe("Store", () => {
     const t = s.create(human, { title: "x" });
     s.claim(agent, t.id);
     expect(() => s.release(human, t.id)).toThrow(/not assigned/);
-    expect(s.release(agent, t.id)).toMatchObject({ assignee: null, status: "todo" });
+    expect(s.release(agent, t.id)).toMatchObject({ assignee: null, status: "backlog" });
   });
 
   it("unassign clears the holder and reopens in-progress work", () => {
     const s = new Store(":memory:");
     const t = s.create(human, { title: "x" });
     s.claim(agent, t.id);
-    expect(s.unassign(human, t.id)).toMatchObject({ assignee: null, status: "todo" });
+    expect(s.unassign(human, t.id)).toMatchObject({ assignee: null, status: "backlog" });
     expect(s.events(t.id).at(-1)).toMatchObject({ kind: "released", body: `unassigned ${agent}` });
     expect(s.unassign(human, t.id).assignee).toBeNull();
   });

@@ -49,9 +49,10 @@ program.command("create <title>")
   .option("-P, --project <name>")
   .option("-p, --parent <id>")
   .option("-a, --assignee <actor>")
-  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string }) =>
+  .option("--ready", "start in todo, ready for pickup, instead of backlog")
+  .action((title: string, o: { description?: string; project?: string; parent?: string; assignee?: string; ready?: boolean }) =>
     withStore((s, actor, opts) => {
-      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee });
+      const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog" });
       out(opts, t, () => fmt(t));
     })());
 

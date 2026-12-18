@@ -50,7 +50,7 @@ server.registerTool("task_tree", {
 }, ({ root_id }) => run(() => store.tree(root_id)));
 
 if (plan) server.registerTool("create_task", {
-  description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself.",
+  description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself. New tasks start in backlog; pass status todo only when the work is ready for an agent to pick up automatically.",
   inputSchema: {
     title: z.string(),
     description: z.string().optional(),
@@ -58,6 +58,7 @@ if (plan) server.registerTool("create_task", {
     parent_id: z.string().optional(),
     depends_on: z.array(z.string()).optional(),
     assignee: z.string().optional(),
+    status: z.enum(["backlog", "todo"]).optional(),
   },
 }, (input) => run(() => store.create(actor, input)));
 
