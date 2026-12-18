@@ -29,6 +29,8 @@
   --r-pill: 999px;
   --radius: var(--r-lg);
   --control-h: 26px;
+  --col-max: 424px;
+  --col-folded: 44px;
   --input-h: 32px;
   --header-h: 52px;
   --panel-head-h: 44px;
@@ -140,6 +142,9 @@ button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: va
 .pane > .sidebar, .project-chat > .chat, .pane > .detail { flex: 1; min-width: 0; }
 .board-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .toolbar { display: flex; align-items: center; gap: var(--sp-3-5); flex-wrap: wrap; padding: var(--sp-2-5) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--surface); }
+/* Match the inset of the centered columns so controls line up with the board edge. */
+.board-page { --cols-w: calc(var(--open-cols, 6) * var(--col-max) + var(--folded-cols, 0) * var(--col-folded) + (var(--open-cols, 6) + var(--folded-cols, 0) - 1) * var(--sp-4)); }
+.board-page .toolbar { padding-inline: max(var(--sp-4), (100% - var(--cols-w)) / 2); }
 .board { flex: 1; min-width: 0; min-height: 0; }
 .divider { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 2; cursor: col-resize; touch-action: none; }
 .divider.left { right: -5px; }
@@ -275,7 +280,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .empty-state.compact .empty-title { font-size: var(--fs-base); color: var(--muted); }
 .empty-state.compact .empty-hint { font-size: var(--fs-sm); }
 .column .column-toggle:hover:not(:disabled) { background: var(--surface); color: var(--text); }
-.column.folded { flex: 0 0 44px; min-width: 0; }
+.column.folded { flex: 0 0 var(--col-folded); min-width: 0; }
 .folded h2 { height: 100%; }
 .folded .column-toggle { writing-mode: vertical-rl; height: 100%; padding: var(--sp-3) 0; border-bottom: 0; justify-content: flex-start; }
 .folded .count { margin: 0; width: 22px; height: auto; padding: var(--sp-2) 0; }
@@ -593,7 +598,7 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 
 .toolbar { gap: var(--sp-2); max-height: 45%; overflow: auto; }
 .toolbar > .input { height: var(--control-h); min-width: 0; max-width: 100%; }
-#board-search { flex: 1 1 180px; }
+#board-search { flex: 1 1 180px; max-width: 480px; }
 .task-group { margin: var(--sp-1) 0; font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }
 
 .agent-tabs { display: flex; gap: 6px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
