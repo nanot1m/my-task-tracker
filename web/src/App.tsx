@@ -1,10 +1,11 @@
 import { ModelPicker, useModels } from "./ModelPicker";
+import { AgentIcon, AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
+import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -26,6 +27,7 @@ export interface Task {
   created_by: string;
   assignee: string | null;
   last_update: string | null;
+  position: number;
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;
@@ -36,7 +38,6 @@ export interface Task {
   pickup: string | null;
   conflict_resolution: "resolving" | "manual" | null;
 }
-type Agent = "claude" | "codex";
 interface PrStatus {
   state: "open" | "draft" | "merged" | "closed";
   checks: { state: "none" | "pending" | "passing" | "failing"; total: number; pending: number; failed: number };
@@ -106,6 +107,14 @@ function PrStatusChip({ pr, url }: { pr: PrStatus | null; url: string }) {
 }
 
 const DROPPABLE: Status[] = ["backlog", "todo", "in_progress", "in_review", "done"];
+// Cards disable pointer events while a drag is over the column, so the slot comes from geometry rather than the event target.
+const dropSlot = (column: HTMLElement, y: number): string | null => {
+  for (const card of column.querySelectorAll<HTMLElement>("[data-task-id]")) {
+    const rect = card.getBoundingClientRect();
+    if (y < rect.top + rect.height / 2) return card.dataset.taskId!;
+  }
+  return null;
+};
 const COLUMNS: { status: Status; title: string; hint?: string }[] = [
   { status: "backlog", title: "Backlog", hint: "Not ready yet. Nothing here starts on its own; drag a card to Todo when it is ready." },
   { status: "todo", title: "Todo", hint: "Ready for pickup. Unassigned cards start an agent automatically when a slot is free; cards taken by a person wait for them." },
@@ -282,22 +291,16 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
 }
 
 const CodexModels = createContext<string[]>([]);
-const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
 function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
   const models = useContext(CodexModels);
-  const modelKeyFor = (a: Agent) => `tt.model.${t.project_id ?? "global"}.${a}`;
-  const modelKey = modelKeyFor(agent);
+  const modelKey = `tt.model.${t.project_id ?? "global"}.${agent}`;
   const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(modelKey) ?? "");
-  const pickModel = (id: string) => {
-    localStorage.setItem(modelKey, id);
-    window.dispatchEvent(new Event("agent-change"));
-  };
-  const switchAgent = (next: Agent) => {
-    localStorage.setItem(modelKeyFor(next), "");
+  const pick = (next: Agent, id: string) => {
+    localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
     pickAgent(next);
   };
   const launch = async (action = "launch") => {
@@ -321,7 +324,6 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const toggle = live ? null : readyToggle(t);
-  const ids = agent === "claude" ? claudeModels : models;
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
@@ -333,18 +335,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
           <div className="launch">
             <span className="split">
               <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+                <AgentIcon agent={agent} /> {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
               </button>
-              <select className="run-select" aria-label="Agent" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
-                {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
-              </select>
-              <select className="run-select" aria-label="Model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
-                <option value="">Default</option>
-                {model && !ids.includes(model) && <option value={model}>{model}</option>}
-                {ids.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
+              <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
             </span>
-            <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
         )}
         {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
@@ -435,7 +429,67 @@ function PickupBadge({ t }: { t: Task }) {
   return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
 }
 
-export function Card({ task: t, parents, project, selected, onSelect }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void }) {
+function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; onSelect: (id: string) => void }) {
+  const [showChat, setShowChat] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [agent] = useProjectAgent(t.project_id);
+  const el = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
+  const s = t.session;
+  const live = s !== null && s.status !== "exited";
+  const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const run = async () => {
+    setError(null);
+    setLaunching(true);
+    const model = localStorage.getItem(`tt.model.${t.project_id ?? "global"}.${agent}`) || undefined;
+    const err = await post(`/api/tasks/${t.id}/launch`, { agent, model });
+    setLaunching(false);
+    if (err) setError(`Launch failed: ${err}`);
+  };
+  const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
+  return (
+    <li className={cls} ref={el} draggable
+      onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}>
+      <div className="nested-row">
+        <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
+        {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
+        <Avatar id={t.assignee} />
+        {!live && t.status !== "done" && t.status !== "cancelled" &&
+          <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
+        {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
+      </div>
+      {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+      {showChat && <TaskChat id={t.id} live={live} />}
+    </li>
+  );
+}
+
+function NestedChildren({ parent, children, selectedId, onSelect }: { parent: Task; children: Task[]; selectedId: string | null; onSelect: (id: string) => void }) {
+  const key = `tt.nest.${parent.id}`;
+  const [stored, setStored] = useState(() => localStorage.getItem(key));
+  const collapsed = stored === null ? children.length > 5 : stored === "1";
+  const toggle = () => {
+    const next = collapsed ? "0" : "1";
+    localStorage.setItem(key, next);
+    setStored(next);
+  };
+  const done = children.filter(c => c.status === "done").length;
+  return (
+    <div className="nested">
+      <button className="quiet nested-toggle" aria-expanded={!collapsed} onClick={toggle}>
+        <ChevronDown /> {children.length} subtask{children.length === 1 ? "" : "s"} here{done ? ` · ${done} done` : ""}
+      </button>
+      {!collapsed && <ul className="nested-list">
+        {children.map(c => <NestedChild key={c.id} t={c} selected={c.id === selectedId} onSelect={onSelect} />)}
+      </ul>}
+    </div>
+  );
+}
+
+export function Card({ task: t, parents, project, selected, onSelect, onReorder, nested = [], selectedId = null }: { task: Task; parents: Map<string, Task>; project?: Project; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void; nested?: Task[]; selectedId?: string | null }) {
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -450,13 +504,19 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} ref={el} draggable tabIndex={0}
+    <div className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
+      onDragEnd={() => setDragging(false)}
       onKeyDown={(e) => {
+        if (onReorder && e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          e.preventDefault();
+          onReorder(t.id, e.key === "ArrowUp" ? -1 : 1);
+          requestAnimationFrame(() => e.currentTarget.focus());
+          return;
+        }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
         if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
-      }}
-      onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
-      onDragEnd={() => setDragging(false)}>
+      }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
@@ -474,6 +534,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
+      {nested.length > 0 && <NestedChildren parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} />}
       {prChip && (
         <div className="badges">
           <a href={prChip.url} target="_blank" rel="noreferrer" title={prChip.url}>
@@ -867,7 +928,7 @@ export function App() {
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [draggingCard, setDraggingCard] = useState(false);
-  const [dropTarget, setDropTarget] = useState<Status | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
@@ -1041,19 +1102,42 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {columns.map(({ col, items, droppable, folded }) => {
           const action = folded ? "Expand" : "Collapse";
+          const move = (id: string, before: string | null) => {
+            const from = parents.get(id);
+            if (!from) return;
+            if (from.status === col.status) {
+              const i = items.findIndex((t) => t.id === id);
+              if (before === id || items[i + 1]?.id === before || (before === null && i === items.length - 1)) return;
+              return task(id, "move", { before });
+            }
+            if (col.status === "done") return markDone(from);
+            task(id, "move", { status: col.status, before });
+          };
+          const reorder = (id: string, direction: -1 | 1) => {
+            const { roots } = nestTasks(items, parents);
+            const i = roots.findIndex((t) => t.id === id);
+            const target = direction === -1 ? roots[i - 1] : roots[i + 2];
+            if (direction === -1 && i <= 0) return;
+            if (direction === 1 && i >= roots.length - 1) return;
+            move(id, target?.id ?? null);
+          };
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
+            const before = dropTarget?.status === col.status ? dropTarget.before : null;
             setDraggingCard(false);
             setDropTarget(null);
-            const id = e.dataTransfer.getData("text/task-id");
-            const from = parents.get(id);
-            if (!from || from.status === col.status) return;
-            if (col.status === "done") markDone(from);
-            else task(id, "status", { status: col.status });
+            move(e.dataTransfer.getData("text/task-id"), before);
           };
+          const onDragOver = (e: React.DragEvent) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            const before = dropSlot(e.currentTarget, e.clientY);
+            if (dropTarget?.status !== col.status || dropTarget.before !== before) setDropTarget({ status: col.status, before });
+          };
+          const line = dropTarget?.status === col.status ? dropTarget.before : undefined;
           return (
-            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget === col.status ? "drop" : ""}`}
-              onDragOver={droppable ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dropTarget !== col.status) setDropTarget(col.status); } : undefined}
+            <section key={col.status} className={`column ${col.status} ${folded ? "folded" : ""} ${dropTarget?.status === col.status ? "drop" : ""}`}
+              onDragOver={droppable ? onDragOver : undefined}
               onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget(null); }}
               onDrop={droppable ? onDrop : undefined}>
               <h2>
@@ -1062,7 +1146,7 @@ export function App() {
                   onClick={() => setCollapsed(prev => prev.includes(col.status)
                     ? prev.filter(status => status !== col.status) : [...prev, col.status])}>
                   <span className="col-title">{col.title}</span>
-                  <span className="count">{items.length || (dropTarget === col.status ? "Drop here" : "Empty")}</span>
+                  <span className="count">{items.length || (dropTarget?.status === col.status ? "Drop here" : "Empty")}</span>
                   <ChevronDown />
                 </button>
               </h2>
@@ -1073,9 +1157,13 @@ export function App() {
                     {group && <h3 className="task-group">
                       {group === "project" ? byId.get(key)?.name ?? (key || "No project") : key || "Unassigned"} ({members.length})
                     </h3>}
-                    {members.map((t) => <Card key={t.id} task={t} parents={parents} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} />)}
+                    {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
+                      {line === t.id && <div className="drop-line" aria-hidden />}
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} />
+                    </Fragment>); })()}
                   </Fragment>
                 ))}
+                {line === null && <div className="drop-line" aria-hidden />}
               </div>}
             </section>
           );
