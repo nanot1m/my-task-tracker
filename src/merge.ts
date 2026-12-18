@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { Store, StoreError, isPullRequest, isWaiting, type Task } from "./store.js";
+import { cleanupBranch, isGitRepo, listWorktrees } from "./cleanup.js";
+import { dataDir } from "./config.js";
 
 const run = promisify(execFile);
 
@@ -80,8 +83,16 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     return repeat ? task : store.recordMerge(actor, taskId, decision);
   }
   const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
+  const branch = `task/${taskId}`;
+  // gh's --delete-branch fails on a branch still checked out in the task's worktree; an idle one is removed up front.
+  if (repo && isGitRepo(repo) && listWorktrees(repo).some((w) => !w.main && w.branch === branch) && !store.activeSessions().some((s) => s.task_id === taskId)) {
+    const r = cleanupBranch(repo, branch, { patchDir: join(dataDir(), "patches"), remote: false });
+    if (r.patch) store.update(actor, taskId, `saved uncommitted changes to ${r.patch}`);
+    if (r.removed.length) store.update(actor, taskId, `cleaned up ${r.removed.join(", ")}`);
+  }
+  const checkedOut = !!repo && isGitRepo(repo) && listWorktrees(repo).some((w) => w.branch === branch);
   try {
-    await gh(["pr", "merge", url, "--squash", "--delete-branch"], repo && existsSync(repo) ? repo : undefined);
+    await gh(["pr", "merge", url, "--squash", ...(checkedOut ? [] : ["--delete-branch"])], repo && existsSync(repo) ? repo : undefined);
   } catch (e) {
     return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
