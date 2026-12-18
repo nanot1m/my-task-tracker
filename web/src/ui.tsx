@@ -1,5 +1,5 @@
 import { CircleAlert, Info, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Popover } from "./popover";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
@@ -47,14 +47,36 @@ export function ErrorBanner({ children, onRetry, onDismiss }: { children: ReactN
   );
 }
 
-export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+export const TOOLTIP_DELAY = 300;
+
+export function useTooltip() {
   const [shown, setShown] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hide = () => { clearTimeout(timer.current); setShown(false); };
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return {
+    shown,
+    hide,
+    handlers: {
+      onMouseEnter: () => { clearTimeout(timer.current); timer.current = setTimeout(() => setShown(true), TOOLTIP_DELAY); },
+      onMouseLeave: hide,
+      onFocus: () => { clearTimeout(timer.current); setShown(true); },
+      onBlur: hide,
+    },
+  };
+}
+
+export function Tooltip({ anchor, id, children }: { anchor: RefObject<HTMLElement | null>; id?: string; children: ReactNode }) {
+  return <Popover anchor={anchor} align="center" side="top" role="tooltip" id={id} className="tooltip">{children}</Popover>;
+}
+
+export function InfoTip({ id, label, text }: { id: string; label: string; text: string }) {
+  const { shown, handlers } = useTooltip();
   const button = useRef<HTMLButtonElement>(null);
   return (
-    <span className="info-tip" onMouseEnter={() => setShown(true)} onMouseLeave={() => setShown(false)}
-      onFocus={() => setShown(true)} onBlur={() => setShown(false)}>
+    <span className="info-tip" {...handlers}>
       <button ref={button} type="button" className="info-tip-btn" aria-label={label} aria-describedby={id}><Info /></button>
-      {shown && <Popover anchor={button} align="center" role="tooltip" id={id} className="tooltip">{text}</Popover>}
+      {shown && <Tooltip anchor={button} id={id}>{text}</Tooltip>}
     </span>
   );
 }
