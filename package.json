@@ -12,7 +12,7 @@
     "build": "tsc",
     "dev:cli": "tsx src/cli.ts",
     "dev:mcp": "tsx src/mcp.ts",
-    "dev": "TT_DEV=1 tsx watch --clear-screen=false --ignore 'web/**' src/server.ts",
+    "dev": "node scripts/dev.mjs",
     "build:web": "vite build web",
     "serve": "node dist/server.js",
     "test": "vitest run",

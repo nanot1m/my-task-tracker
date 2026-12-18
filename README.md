@@ -32,6 +32,8 @@ Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`TT_CODEX
 npm run dev     # API + board with hot reload on http://localhost:4747
 ```
 
+The dev watcher runs on Node alone. It runs `npm install` on first start, after dependency changes in `package.json`, `package-lock.json` or `.npmrc`, and when a direct dependency or the tsx loader disappears. npm may update the lockfile. Backend edits restart the server, while Vite handles frontend hot reload. If installation fails, fix the problem and save a backend file or restart the watcher to retry. Agent worktrees with symlinked dependencies use the main checkout’s installation.
+
 Environment: `PORT`, `TT_DB`, `TT_MAX_SESSIONS` (3), `TT_MAX_PER_GOAL` (2), `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS`, `TT_WORKDIR` (fallback for tasks without a project).
 
 ## Board
