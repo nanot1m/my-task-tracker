@@ -12,12 +12,13 @@ export interface PrInfo {
   mergeStateStatus: string;
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
   headRefName: string;
+  baseRefName?: string;
   baseRefOid?: string;
   createdAt?: string;
   statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
 }
 
-const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,createdAt,statusCheckRollup";
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefName,baseRefOid,createdAt,statusCheckRollup";
 
 const gh = async (args: string[], cwd?: string) => {
   try {
@@ -30,6 +31,13 @@ const gh = async (args: string[], cwd?: string) => {
 };
 
 export const prInfo = async (url: string): Promise<PrInfo> => JSON.parse(await gh(["pr", "view", url, "--json", PR_FIELDS])) as PrInfo;
+
+// Current head of the PR's base branch on GitHub; baseRefOid is pinned at the PR's last sync and does not follow the branch.
+export const baseHead = async (url: string, ref: string): Promise<string> => {
+  const m = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(url);
+  if (!m) throw new StoreError(`not a GitHub pull request URL: ${url}`);
+  return gh(["api", `repos/${m[1]}/${m[2]}/commits/${ref}`, "--jq", ".sha"]);
+};
 
 // Why a PR cannot be merged automatically, or null when it is ready.
 export const blocker = (pr: PrInfo): string | null => {

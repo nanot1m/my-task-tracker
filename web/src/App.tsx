@@ -403,6 +403,7 @@ function TaskActions({ t, card = false, subtasks = 0, onDeleted }: { t: Task; ca
           {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
         </button>}
         {canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled" && <button disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>}
+        {t.status === "in_review" && canMerge && pr.conflicts && !live && t.conflict_resolution !== "resolving" && <button disabled={launching || merging} title="Queue an automatic resolve attempt now, even though master has not moved since the last one" onClick={() => launch("retry-resolve")}>Retry resolve now</button>}
         {t.status === "in_review" && canMerge && <button className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>}
         {t.status === "in_review" && <button disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>}
         {(!card || (!live && t.status !== "todo" && t.status !== "backlog")) && <SecondaryActions t={t} />}
@@ -1069,7 +1070,7 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
             </label>
           )}
           {project && (
-            <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per PR)">
+            <label className="auto-merge" title="When a PR in review conflicts with master, start a conflict-resolution agent ahead of other work (at most 2 attempts per master commit)">
               <input type="checkbox" checked={project.auto_resolve} onChange={(e) => toggleAutoResolve(project, e.target.checked).catch(() => alert("Could not save auto-resolve"))} /> Auto-resolve conflicts
               <span className={`badge auto-merge-state ${project.auto_resolve ? "ok" : ""}`} aria-live="polite">{project.auto_resolve ? "On" : "Off"}</span>
             </label>

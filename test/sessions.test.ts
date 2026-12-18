@@ -830,26 +830,62 @@ describe("automatic conflict resolution", () => {
     await until(() => !store.activeSessions().length);
   });
 
-  it("retries once per new master commit and gives up after two attempts", async () => {
+  it("retries once per base commit, again after GitHub reports fresh conflicts, on request, and gives up after two attempts per base", async () => {
     const { store, mgr, conflicting } = conflictSetup("true");
     const url = "https://github.com/demo/repo/pull/2";
     const t = conflicting("x", url, "aaa");
     const resolved: string[] = [];
     mgr.onConflictResolved = (id) => resolved.push(id);
-    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
-    await until(() => resolved.length === 1);
+    const status = () => store.prStatuses().get(url)!;
+    const runOnce = async () => { expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]); const n = resolved.length; await until(() => resolved.length === n + 1); };
+    await runOnce();
     expect(mgr.schedule()).toEqual([]);
     expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: waiting for a new master commit (${url})`);
-    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "bbb" });
-    expect(mgr.schedule().map(s => s.task_id)).toEqual([t.id]);
-    await until(() => resolved.length === 2);
-    store.putPrStatus(url, { ...store.prStatuses().get(url)!, base_oid: "ccc" });
+    store.putPrStatus(url, { ...status(), base_oid: "bbb" });
+    await runOnce();
+    expect(mgr.schedule()).toEqual([]);
+    store.putPrStatus(url, { ...status(), mergeability: "clean" });
+    store.putPrStatus(url, { ...status(), mergeability: "conflicts" });
+    expect(store.lastConflictEvent(t.id)?.body).toBe(`conflicts returned (base bbb) ${url}`);
+    await runOnce();
     expect(mgr.schedule()).toEqual([]);
     expect(store.lastConflictEvent(t.id)?.body).toBe(`auto-resolve skipped: needs manual conflict resolution (${url})`);
     expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBe("manual");
-    expect(store.autoResolveAttempts(t.id, url)).toEqual({ count: 2, lastBase: "bbb" });
+    expect(store.autoResolveAttempts(t.id, url, "bbb")).toEqual({ count: 2, lastBase: "bbb", triggered: false, retry: false });
+    store.requestResolveRetry("human:a", t.id);
+    expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBeNull();
+    await runOnce();
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.board().find(x => x.id === t.id)?.conflict_resolution).toBe("manual");
+    store.putPrStatus(url, { ...status(), base_oid: "ccc" });
+    expect(store.autoResolveAttempts(t.id, url, "ccc")).toEqual({ count: 0, lastBase: "bbb", triggered: false, retry: false });
+    await runOnce();
     expect(mgr.launch(t.id, { onResolved: () => {} }).task_id).toBe(t.id);
     await until(() => !store.activeSessions().length);
+  });
+
+  it("regression: four conflicting PRs retry once the remote base moves, even though local master never did", async () => {
+    const { dir, store, mgr, conflicting } = conflictSetup("true", { maxResolvers: 4 });
+    const repo = join(dir, "repo");
+    const localMaster = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim();
+    const url = (n: number) => `https://github.com/demo/repo/pull/${n}`;
+    const prs = [92, 96, 97, 99].map(n => ({ n, task: conflicting(`pr ${n}`, url(n), "f67852f") }));
+    const resolved: string[] = [];
+    mgr.onConflictResolved = (id) => resolved.push(id);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual(prs.map(p => p.task.id));
+    await until(() => resolved.length === 4);
+    for (let i = 0; i < 3; i++) expect(mgr.schedule()).toEqual([]);
+    for (const { n, task } of prs) {
+      expect(store.events(task.id).filter(e => e.kind === "conflict" && e.body.startsWith("auto-resolve")).map(e => e.body)).toEqual([
+        `auto-resolve started (base f67852f) ${url(n)}`, `auto-resolve skipped: waiting for a new master commit (${url(n)})`,
+      ]);
+    }
+    for (const { n } of prs) store.putPrStatus(url(n), { ...store.prStatuses().get(url(n))!, base_oid: "a9f149c" });
+    expect(execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]).toString().trim()).toBe(localMaster);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual(prs.map(p => p.task.id));
+    await until(() => resolved.length === 8);
+    for (const { n, task } of prs) expect(store.autoResolveAttempts(task.id, url(n), "a9f149c")).toMatchObject({ count: 1, lastBase: "a9f149c" });
+    expect(mgr.schedule()).toEqual([]);
   });
 
   it("skips drafts, human assignees, running sessions and projects that opted out, recording each reason once", async () => {
