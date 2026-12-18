@@ -3,7 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
-import { defaultActor, defaultDbPath } from "./config.js";
+import { defaultActor, defaultDbPath, serverUrl as resolveServerUrl } from "./config.js";
 import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
@@ -85,7 +85,7 @@ if (manage) server.registerTool("set_status", {
 }, ({ id, status, message }) => run(() => store.setStatus(actor, id, status, message)));
 
 if (plan) server.registerTool("move_task", {
-  description: "Reorder a task within its column or drop it into another status. The column order is the pickup priority: top first. before is the id of the task to place above; omit it for the bottom of the column.",
+  description: "Reorder a task within its column or drop it into another status. The column order is the pickup priority: top first. before is the id of the task to place above; omit it for the bottom of the column. Moving a parent between backlog and todo takes its unfinished unassigned subtasks along; the result lists them in moved.",
   inputSchema: { id: z.string(), status: z.enum(STATUSES).optional(), before: z.string().optional() },
 }, ({ id, status, before }) => run(() => store.move(actor, id, { status, before: before ?? null })));
 
@@ -118,7 +118,7 @@ server.registerTool("read_canvas", {
   return { project_id: canvas.project_id, updated_at: canvas.updated_at, summary: summarizeCanvas(canvas.document), ...(raw ? { elements: elementsOf(canvas.document) } : {}) };
 }));
 
-const serverUrl = process.env.TT_SERVER_URL ?? "http://localhost:4747";
+const serverUrl = resolveServerUrl();
 const board = async (path: string, payload: object = {}, method = "POST") => {
   let r: Response;
   try {

@@ -1,0 +1,50 @@
+{
+  "name": "my-task-tracker-desktop",
+  "productName": "Tasks",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Timur Khazamov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanot1m/my-task-tracker.git"
+  },
+  "description": "Desktop shell for my-task-tracker",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "npm run build && electron .",
+    "dist": "npm run build && electron-builder"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.0.0",
+    "typescript": "^7.0.2"
+  },
+  "build": {
+    "appId": "dev.my-task-tracker.desktop",
+    "productName": "Tasks",
+    "directories": { "output": "release" },
+    "files": ["dist/**"],
+    "extraResources": [
+      { "from": "../dist", "to": "app-server/dist" },
+      { "from": "../web/dist", "to": "app-server/web/dist" }
+    ],
+    "publish": { "provider": "github", "owner": "nanot1m", "repo": "my-task-tracker" },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "notarize": true,
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ]
+    },
+    "linux": { "target": ["AppImage", "deb"], "category": "Development", "maintainer": "nanot1m <nanot1m@users.noreply.github.com>" },
+    "win": { "target": ["nsis"] }
+  }
+}

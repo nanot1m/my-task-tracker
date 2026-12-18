@@ -17,6 +17,9 @@ import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "./canvas.js";
 import { PrStatusPoller } from "./prstatus.js";
 import { Cleaner, planSweep, runSweep } from "./cleanup.js";
 import { deleteTask } from "./delete.js";
+import { checkTools, fixPath } from "./tools.js";
+
+fixPath();
 
 const PORT = Number(process.env.PORT ?? 4747);
 const DB_PATH = defaultDbPath();
@@ -90,7 +93,10 @@ const board = () => {
   const waiting = new Set(order);
   const chat = new Set(sessions.chatWaiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), next_in_line: chat.has(t.id), slot: waiting.has(t.id) ? sessions.queuedState(t.id, active, order) : null, pickup: waiting.has(t.id) || chat.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => {
+    const slot = sessions.queuedState(t.id, active, order);
+    return { ...t, waiting: slot !== null, next_in_line: chat.has(t.id), slot, pickup: slot !== null || chat.has(t.id) ? null : sessions.pickupReason(t, active) };
+  });
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -159,6 +165,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     const body = await readBody(req);
     return json(res, 200, store.setReserveChatSlot(store.resolveProject(decodeURIComponent(rc[1]!)).id, body.enabled === true));
   }
+  if (req.method === "GET" && path === "/api/tools") return json(res, 200, checkTools());
   if (req.method === "GET" && path === "/api/codex-models") return json(res, 200, await listCodexModels(codexBin));
   const cmm = /^\/api\/projects\/([^/]+)\/codex-model$/.exec(path);
   if (req.method === "POST" && cmm) {
@@ -304,13 +311,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "status": {
       const status = body.status as Status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
-      return json(res, 200, store.setStatus(actor, id, status, message));
+      return json(res, 200, store.setStatus(actor, id, status, message, undefined, body.cascade !== false));
     }
     case "move": {
       const status = body.status === undefined ? undefined : body.status as Status;
       if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
-      return json(res, 200, store.move(actor, id, { status, before }));
+      return json(res, 200, store.move(actor, id, { status, before }, body.cascade !== false));
     }
     case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
     case "auto-merge": {

@@ -17,7 +17,7 @@ afterEach(() => vi.useRealTimers());
 const base: Task = {
   id: "t1", title: "Fix card layout", description: "", status: "backlog", project_id: "p", parent_id: null, depth: 0,
   created_by: "human:timur", assignee: null, last_update: null, position: 1, updated_at: new Date(now.getTime() - 5 * 60_000).toISOString(),
-  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, conflict_resolution: null,
+  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], conflict_resolution: null,
 };
 const session = { id: "s1", agent: "claude" as const, model: null, started_at: new Date(now.getTime() - 90_000).toISOString(), ended_at: null, status: "running" as const, exit_code: null, exit_reason: null };
 const pr = { url: "https://github.com/acme/repo/pull/42", label: null, pr: { state: "open" as const, checks: { state: "passing" as const, total: 1, pending: 0, failed: 0 }, review: "approved" as const, mergeability: "clean" as const, error: null, fetched_at: now.toISOString() } };
@@ -30,6 +30,7 @@ const states: Record<string, Partial<Task>> = {
   in_review: { status: "in_review", assignee: "agent:bf23c3", artifacts: [pr], session: { ...session, status: "exited", exit_code: 0, exit_reason: "completed" } },
   in_review_conflicted: { status: "in_review", assignee: "agent:bf23c3", artifacts: [{ ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } }] },
   in_review_no_pr: { status: "in_review", assignee: "agent:bf23c3" },
+  queued: { status: "in_progress", assignee: "agent:bf23c3", waiting: true, slot: "waiting for a slot (3/3 running), position 2" },
   parent_waiting: { id: "parent" },
   done: { status: "done", artifacts: [pr] },
   cancelled: { status: "cancelled" },
@@ -78,7 +79,7 @@ test("each state shows only its own actions and never a bare Cancel or Unassign"
   const expected: Record<string, string[]> = {
     backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
     in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
-    parent_waiting: [], done: [], cancelled: [],
+    queued: [], parent_waiting: [], done: [], cancelled: [],
   };
   for (const [name, state] of Object.entries(states)) {
     const { host, unmount } = await render({ ...base, ...state });
@@ -117,7 +118,7 @@ test("stylesheet resets the title button and flattens the launch group into an a
 test("a conflicting PR in review offers Retry resolve now unless a resolver is running", async () => {
   const conflicting = { ...pr, conflicts: true, pr: { ...pr.pr, mergeability: "conflicts" as const } };
   const task = { ...base, ...states.in_review, artifacts: [conflicting] } as Task;
-  const labels = (host: HTMLElement) => [...host.querySelectorAll(".actions button")].map(b => b.textContent);
+const labels = (host: HTMLElement) => [...host.querySelectorAll(".actions button")].map(b => b.textContent);
   let r = await render(task);
   expect(labels(r.host)).toContain("Retry resolve now");
   r.unmount();
@@ -127,4 +128,34 @@ test("a conflicting PR in review offers Retry resolve now unless a resolver is r
   r = await render({ ...base, ...states.in_review } as Task);
   expect(labels(r.host)).not.toContain("Retry resolve now");
   r.unmount();
+});
+
+test("queued chip in a narrow column truncates with the long form in its tooltip", async () => {
+  const { queuedLabel } = await import("../web/src/App");
+  expect(queuedLabel("waiting for a slot (3/3 running), position 2").short).toBe("Queued · 3/3 running · #2");
+  expect(queuedLabel("waiting for a slot (2/3 running, one reserved for chat), position 1").short).toBe("Queued · 2/3 running · #1");
+  expect(queuedLabel("waiting for a resolver slot, 1 of 1 resolving, position 1").short).toBe("Queued · 1/1 resolving · #1");
+  expect(queuedLabel(null)).toEqual({ short: "Queued", long: "Queued, waiting for a slot" });
+  const { host, unmount } = await render({ ...base, ...states.queued });
+  host.style.width = "180px";
+  try {
+    const chip = host.querySelector(".badges > .chip.waiting")!;
+    expect(chip.getAttribute("title")).toContain("Queued, waiting for a slot (3/3 running), position 2");
+    expect(chip.querySelector(".chip-text")!.textContent).toBe("Queued · 3/3 running · #2");
+    expect(chip.querySelector("button.chip-action")!.getAttribute("aria-label")).toBe("Cancel queue");
+    expect(host.innerHTML).toMatchSnapshot();
+  } finally { unmount(); }
+});
+
+test("a queued card names its waiting reason and links an unmet dependency", async () => {
+  const dep = await render({ ...base, status: "in_progress", waiting: true, slot: "waiting for c2 Child two", depends_on: ["c2"], blocked_by: ["c2"] });
+  try {
+    const badge = dep.host.querySelector(".session.waiting")!;
+    expect(badge.textContent).toBe("Queued · waiting for Child two");
+    expect(badge.querySelector("a")?.getAttribute("href")).toBe("/tasks/c2");
+  } finally { dep.unmount(); }
+  const cap = await render({ ...base, status: "in_progress", waiting: true, slot: "waiting for a slot (3/3 running), position 2" });
+  try { expect(cap.host.querySelector(".session.waiting")!.textContent).toBe("Queued · 3/3 running · #2"); } finally { cap.unmount(); }
+  const bare = await render({ ...base, status: "in_progress", waiting: true, slot: null });
+  try { expect(bare.host.querySelector(".session.waiting")!.textContent).toBe("Queued"); } finally { bare.unmount(); }
 });
