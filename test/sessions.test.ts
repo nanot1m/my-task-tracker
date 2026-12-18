@@ -20,7 +20,7 @@ const until = async (cond: () => boolean, ms = 3000) => {
   expect(cond()).toBe(true);
 };
 
-const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number }> = {}) => {
+const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number; maxResolvers: number }> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
   const store = new Store(join(dir, "t.db"));
   let changes = 0;
@@ -71,11 +71,11 @@ describe("SessionManager", () => {
     const first = store.create("human:a", { title: "first", parent_id: goal.id, status: "todo" });
     const second = store.create("human:a", { title: "second", parent_id: goal.id, status: "todo" });
     const other = store.create("human:a", { title: "other", status: "todo" });
-    expect(mgr.limits()).toEqual({ max_sessions: 1, max_per_goal: 1 });
+    expect(mgr.limits()).toEqual({ max_sessions: 1, max_per_goal: 1, max_resolvers: 1 });
     expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
     expect(mgr.pickupReason(store.get(other.id))).toBe("waiting for a slot, 1/1 running");
 
-    expect(mgr.setLimits({ max_sessions: 3 })).toEqual({ max_sessions: 3, max_per_goal: 1 });
+    expect(mgr.setLimits({ max_sessions: 3 })).toEqual({ max_sessions: 3, max_per_goal: 1, max_resolvers: 1 });
     expect(store.activeSessions().map((s) => s.task_id)).toEqual([first.id, other.id]);
     expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for a slot, 1/1 running under this parent task");
     expect(mgr.slotReason(second.id)).toBe("waiting for a slot, 1/1 running under this parent task");
@@ -94,7 +94,7 @@ describe("SessionManager", () => {
     expect(() => mgr.launch(late.id)).toThrow(/max 1 concurrent/);
 
     const again = new SessionManager(store, { ...setup("true").cfg, dbPath: join(tmpdir(), "unused.db") }, () => {});
-    expect(again.limits()).toEqual({ max_sessions: 1, max_per_goal: 2 });
+    expect(again.limits()).toEqual({ max_sessions: 1, max_per_goal: 2, max_resolvers: 1 });
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
   });
@@ -696,7 +696,7 @@ it("resolves auto-merge conflicts with the selected model and requests a refresh
   store.close();
 });
 
-const conflictSetup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number }> = {}) => {
+const conflictSetup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number; maxResolvers: number }> = {}) => {
   const ctx = setup(body, opts);
   const repo = join(ctx.dir, "repo");
   execFileSync("git", ["init", "-q", repo]);
@@ -713,7 +713,7 @@ const conflictSetup = (body: string, opts: Partial<{ maxSessions: number; maxPer
 };
 
 describe("automatic conflict resolution", () => {
-  it("takes the next slot ahead of queued and Todo work and is queued first when slots are busy", async () => {
+  it("runs from its own pool: a full normal pool does not block a resolver and a resolver does not block normal pickup", async () => {
     const { store, mgr, conflicting } = conflictSetup("sleep 5", { maxSessions: 1 });
     const url = "https://github.com/demo/repo/pull/1";
     const queued = store.create("human:a", { title: "queued" });
@@ -721,16 +721,43 @@ describe("automatic conflict resolution", () => {
     const todo = store.create("human:a", { title: "todo", status: "todo" });
     const review = conflicting("review", url, "aaa");
     expect(mgr.waiting()).toEqual([review.id, queued.id, todo.id]);
-    const [session] = mgr.schedule();
-    expect(session?.task_id).toBe(review.id);
-    expect(store.activeSessions().map(s => s.task_id)).toEqual([review.id]);
+    const [session, second] = mgr.schedule();
+    expect(session).toMatchObject({ task_id: review.id, resolving: 1 });
+    expect(second).toMatchObject({ task_id: queued.id, resolving: 0 });
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([review.id, queued.id]);
     expect(store.board().find(t => t.id === review.id)?.conflict_resolution).toBe("resolving");
     expect(store.events(review.id).filter(e => e.kind === "conflict").map(e => e.body)).toEqual([`auto-resolve started (base aaa) ${url}`]);
     expect(store.get(todo.id).status).toBe("todo");
-    expect(mgr.waiting()).toEqual([queued.id, todo.id]);
+    expect(mgr.waiting()).toEqual([todo.id]);
+    expect(mgr.pickupReason(store.get(todo.id))).toBe("waiting for a slot, 1/1 running");
+    expect(() => mgr.launch(todo.id)).toThrow(/max 1 concurrent sessions/);
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
     expect(store.lastConflictEvent(review.id)?.body).toMatch(/stopped/);
+  });
+
+  it("queues further conflicts in the resolver pool oldest PR first and reports the pool as the waiting reason", async () => {
+    const { store, mgr, conflicting } = conflictSetup("sleep 5", { maxSessions: 3 });
+    const url = (n: number) => `https://github.com/demo/repo/pull/${n}`;
+    const newer = conflicting("newer", url(1), "aaa");
+    const older = conflicting("older", url(2), "aaa");
+    const undated = conflicting("undated", url(3), "aaa");
+    store.putPrStatus(url(1), { ...store.prStatuses().get(url(1))!, created_at: "2026-12-02T00:00:00Z" });
+    store.putPrStatus(url(2), { ...store.prStatuses().get(url(2))!, created_at: "2026-12-01T00:00:00Z" });
+    expect(mgr.waiting()).toEqual([older.id, newer.id, undated.id]);
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([older.id]);
+    expect(store.activeSessions()).toHaveLength(1);
+    expect(mgr.slotReason(newer.id)).toBe("waiting for a resolver slot, 1 of 1 resolving");
+    expect(() => mgr.launch(newer.id, { onResolved: () => {} })).toThrow(/max 1 concurrent conflict resolvers/);
+    expect(store.events(newer.id).filter(e => e.kind === "conflict")).toEqual([]);
+    const normal = store.create("human:a", { title: "normal", status: "todo" });
+    expect(mgr.pickupReason(store.get(normal.id))).toBe("ready for automatic pickup");
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([normal.id]);
+    expect(mgr.setLimits({ max_resolvers: 2 }).max_resolvers).toBe(2);
+    expect(store.activeSessions().filter(s => s.resolving).map(s => s.task_id)).toEqual([older.id, newer.id]);
+    expect(mgr.slotReason(undated.id)).toBe("waiting for a resolver slot, 2 of 2 resolving");
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
   });
 
   it("retries once per new master commit and gives up after two attempts", async () => {

@@ -38,6 +38,7 @@ const sessions = new SessionManager(store, {
   dbPath: DB_PATH,
   maxSessions: Number(process.env.TT_MAX_SESSIONS ?? 3),
   maxPerGoal: Number(process.env.TT_MAX_PER_GOAL ?? 2),
+  maxResolvers: Number(process.env.TT_MAX_RESOLVERS ?? 1),
   claudeBin: process.env.TT_CLAUDE_BIN ?? "claude",
   extraArgs: process.env.TT_CLAUDE_ARGS?.split(" ").filter(Boolean) ?? [],
   codexBin,
@@ -128,7 +129,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   if (req.method === "GET" && path === "/api/settings") return json(res, 200, sessions.limits());
   if (req.method === "POST" && path === "/api/settings") {
     const body = await readBody(req);
-    return json(res, 200, sessions.setLimits({ max_sessions: body.max_sessions, max_per_goal: body.max_per_goal }));
+    return json(res, 200, sessions.setLimits({ max_sessions: body.max_sessions, max_per_goal: body.max_per_goal, max_resolvers: body.max_resolvers }));
   }
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
