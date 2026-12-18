@@ -163,6 +163,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
       project: typeof body.project === "string" ? body.project : undefined,
       depends_on: body.depends_on as string[] | undefined,
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
+      status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
     }));
   }
   const cm = /^\/api\/projects\/([^/]+)\/canvas(\/summary|\/stream)?$/.exec(path);
@@ -255,7 +256,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
   switch (action) {
-    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id, depends_on: body.depends_on as string[] | undefined }));
+    case "create": return json(res, 200, store.create(actor, { title: String(body.title ?? ""), parent_id: id, depends_on: body.depends_on as string[] | undefined, status: body.status === "todo" || body.status === "backlog" ? body.status : undefined }));
     case "status": {
       const status = body.status as Status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
