@@ -17,7 +17,7 @@ afterEach(() => vi.useRealTimers());
 const base: Task = {
   id: "t1", title: "Fix card layout", description: "", status: "backlog", project_id: "p", parent_id: null, depth: 0,
   created_by: "human:timur", assignee: null, last_update: null, position: 1, updated_at: new Date(now.getTime() - 5 * 60_000).toISOString(),
-  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, conflict_resolution: null,
+  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], conflict_resolution: null,
 };
 const session = { id: "s1", agent: "claude" as const, model: null, started_at: new Date(now.getTime() - 90_000).toISOString(), ended_at: null, status: "running" as const, exit_code: null, exit_reason: null };
 const pr = { url: "https://github.com/acme/repo/pull/42", label: null, pr: { state: "open" as const, checks: { state: "passing" as const, total: 1, pending: 0, failed: 0 }, review: "approved" as const, mergeability: "clean" as const, error: null, fetched_at: now.toISOString() } };
@@ -147,3 +147,15 @@ test("queued chip in a narrow column truncates with the long form in its tooltip
   } finally { unmount(); }
 });
 
+test("a queued card names its waiting reason and links an unmet dependency", async () => {
+  const dep = await render({ ...base, status: "in_progress", waiting: true, slot: "waiting for c2 Child two", depends_on: ["c2"], blocked_by: ["c2"] });
+  try {
+    const badge = dep.host.querySelector(".session.waiting")!;
+    expect(badge.textContent).toBe("Queued · waiting for Child two");
+    expect(badge.querySelector("a")?.getAttribute("href")).toBe("/tasks/c2");
+  } finally { dep.unmount(); }
+  const cap = await render({ ...base, status: "in_progress", waiting: true, slot: "waiting for a slot (3/3 running), position 2" });
+  try { expect(cap.host.querySelector(".session.waiting")!.textContent).toBe("Queued · 3/3 running · #2"); } finally { cap.unmount(); }
+  const bare = await render({ ...base, status: "in_progress", waiting: true, slot: null });
+  try { expect(bare.host.querySelector(".session.waiting")!.textContent).toBe("Queued"); } finally { bare.unmount(); }
+});

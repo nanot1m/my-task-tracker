@@ -1,5 +1,6 @@
 import { Log, taskLink, useSessionLog, type Task as BoardTask } from "./App";
 import { attentionReason, elapsed, outcome, since, waitingReason } from "./activity";
+import { useDesktopBadge } from "./desktop";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, MessageCircle, ScrollText } from "lucide-react";
@@ -187,6 +188,7 @@ export function Agents() {
   const [historyOpen, setHistoryOpen] = usePersisted("tt.agents.history", "");
   const [graphOpen, setGraphOpen] = usePersisted("tt.agents.graph", "");
   const now = useNow();
+  useDesktopBadge([...tasks.values()].filter(attentionReason).length);
 
   useEffect(() => {
     fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });

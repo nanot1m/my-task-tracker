@@ -1,10 +1,11 @@
 import { ModelPicker, useModels } from "./ModelPicker";
 import { AgentModelPicker, type Agent, AGENT_NAMES, shortLabel } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
+import { useDesktopBadge } from "./desktop";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Check, CheckCheck, ChevronsDownUp, ChevronsUpDown, CircleHelp, Clock, Columns3, Ellipsis, Eye, Filter, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Search, SlidersHorizontal, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
-import { ChildProgress, childReason } from "./ChildProgress";
+import { ChildProgress, childReason, waitingOn } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
 import { Fragment, type HTMLAttributes, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -17,6 +18,7 @@ const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.C
 import { Divider, useLayout } from "./layout";
 import { useWindow } from "./virtual";
 import { TopBar, type PageKey } from "./shell";
+import { ToolsBanner } from "./ToolsBanner";
 import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines, Tooltip, useTooltip } from "./ui";
 import { Popover, type Align } from "./popover";
 
@@ -546,14 +548,18 @@ export function queuedLabel(slot: string | null) {
   return { short, long };
 }
 
-function QueuedBadge({ t }: { t: Task }) {
+function queuedReason(t: Task, all: Map<string, Task>, onOpen: (id: string) => void): React.ReactNode {
+  if (t.blocked_by.length) return <>Queued · waiting for {t.blocked_by.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</>;
+  return queuedLabel(t.slot).short;
+}
+
+function QueuedBadge({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
   const [error, setError] = useState<string | null>(null);
   if (!t.waiting) return null;
   const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
-  const { short, long } = queuedLabel(t.slot);
   return <>
-    <Chip className="session waiting" title={`${long}\nAgent starts when a concurrency slot frees up`} icon={<Hourglass />}
-      action={<button className="chip-action" title="Remove this task from the launch queue" aria-label="Cancel queue" onClick={cancel}><X /></button>}>{short}</Chip>
+    <Chip className="session waiting" title={`${queuedLabel(t.slot).long}\nAgent starts once its dependencies are done and a concurrency slot is free`} icon={<Hourglass />}
+      action={<button className="chip-action" title="Remove this task from the launch queue" aria-label="Cancel queue" onClick={cancel}><X /></button>}>{queuedReason(t, all, onOpen)}</Chip>
     {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
   </>;
 }
@@ -696,7 +702,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <Chip className="session exited" title={`${outcome(s).text}\nexit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</Chip>}
           {t.next_in_line ? <Chip className="session waiting" title="Waiting for a slot, next in line\nA chat message is queued; it takes the next slot that frees" icon={<Hourglass />}>Waiting for a slot, next in line</Chip>
-            : <QueuedBadge t={t} />}
+            : <QueuedBadge t={t} all={parents} onOpen={onSelect} />}
           <PickupBadge t={t} />
           {needsAnswer && <Chip className="badge warn" icon={<CircleHelp />}>needs answer</Chip>}
         </div>
@@ -811,6 +817,17 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
+function DepLink({ id, all, onOpen }: { id: string; all: Map<string, Task>; onOpen: (id: string) => void }) {
+  const title = all.get(id)?.title ?? "#" + id;
+  return <TaskLink id={id} onOpen={onOpen}><span title={title}>{title}</span></TaskLink>;
+}
+
+function ChildReason({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
+  const deps = waitingOn(t);
+  if (!deps.length) return childReason(t);
+  return <>Queued · waiting for {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<DepLink id={id} all={all} onOpen={onOpen} /></Fragment>)}</>;
+}
+
 function DependsOn({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
   const [editing, setEditing] = useState(false);
   const siblings = siblingsOf(t, all);
@@ -818,7 +835,7 @@ function DependsOn({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen
   const toggle = (id: string, on: boolean) => task(t.id, "dependencies", { depends_on: on ? [...deps, id] : deps.filter((d) => d !== id) });
   if (!siblings.length) return null;
   return <span className="depends-on">
-    {deps.length > 0 && <small>after {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</small>}
+    {deps.length > 0 && <small>after {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<DepLink id={id} all={all} onOpen={onOpen} /></Fragment>)}</small>}
     <button type="button" className="quiet" aria-expanded={editing} aria-label={`Set what ${t.title} runs after`} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : deps.length ? "Edit" : "Runs after…"}</button>
     {editing && <ul className="dependency-picker">
       {siblings.map((sib) => <li key={sib.id}><label>
@@ -888,7 +905,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : <QueuedBadge t={t} />}
+            : <QueuedBadge t={t} all={parents} onOpen={onOpen} />}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -927,12 +944,14 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
             <ol className="subtasks">{orderChildren(children).map((c) => <li key={c.id} className={c.status}>
               <TaskLink id={c.id} onOpen={onOpen} className="title">{c.title}</TaskLink>
-              <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
-              <Actor id={c.assignee} />
-              {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
-              <span className="detail-id">#{c.id}</span>
-              <small>{childReason(c)}</small>
-              <DependsOn t={c} all={parents} onOpen={onOpen} />
+              <div className="meta">
+                <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
+                <Actor id={c.assignee} />
+                {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
+                <span className="detail-id">#{c.id}</span>
+                <small className="reason"><ChildReason t={c} all={parents} onOpen={onOpen} /></small>
+                <DependsOn t={c} all={parents} onOpen={onOpen} />
+              </div>
             </li>)}</ol>
           </div>
         )}
@@ -1380,6 +1399,7 @@ export function App() {
   const [attention, setAttention] = useState(false);
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
 
+  useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [connected, setConnected] = useState(false);
   const [page0, setPage] = useState(() => location.hash);
   useEffect(() => {
@@ -1704,6 +1724,7 @@ export function App() {
         </>}
       />
       {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
+      <ToolsBanner />
       <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px` } as React.CSSProperties}>
       {layout.sidebarOpen && (
         <div className="pane sidebar-pane">

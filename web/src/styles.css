@@ -425,13 +425,15 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .detail .task-chat { margin-top: 0; }
 .detail .log { margin-top: 0; max-height: 360px; }
 .detail .actions { margin-top: var(--sp-5); }
-.subtasks { margin: 0; padding: 0; list-style: none; font-size: var(--fs-base); display: flex; flex-direction: column; gap: var(--sp-1); }
-.subtasks li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5) var(--sp-2); line-height: var(--lh-snug); }
-.subtasks li .title { color: inherit; text-decoration: none; }
+.subtasks { margin: 0; padding: 0; list-style: none; font-size: var(--fs-base); display: flex; flex-direction: column; }
+.subtasks li { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: var(--sp-2); row-gap: var(--sp-1); align-items: start; padding: var(--sp-2) 0; border-top: 1px solid var(--line); line-height: var(--lh-snug); }
+.subtasks li:first-child { border-top: 0; }
+.subtasks li .title { grid-column: 2; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .subtasks li .title:hover { text-decoration: underline; }
+.subtasks li .meta { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5) var(--sp-2); min-width: 0; }
+.subtasks li .meta .depends-on { flex: 1 1 160px; min-width: 0; }
 .subtasks li .detail-id, .subtasks li .actor, .subtasks li .agent-type, .subtasks li .status-pill { text-decoration: none; }
-.detail-body > .parent a { color: inherit; }
-.subtasks li::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--neutral); }
+.subtasks li::before { content: ""; grid-column: 1; grid-row: 1; width: 8px; height: 8px; margin-top: calc((1em * var(--lh-snug) - 8px) / 2); border-radius: 2px; background: var(--neutral); }
 .subtasks li.in_progress::before { background: var(--accent); }
 .subtasks li.in_review::before { background: var(--review); }
 .subtasks li.blocked::before { background: var(--warn); }
@@ -618,14 +620,11 @@ button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5
 .connection.on { color: var(--ok); }
 .connection.off, .error-icon { color: var(--danger); }
 .subtasks small { color: var(--muted); font-size: var(--fs-sm); }
-ol.subtasks { counter-reset: subtask; }
-ol.subtasks li::before { content: counter(subtask) ""; counter-increment: subtask; width: auto; height: auto; border-radius: 0; background: none; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; min-width: 1.2em; }
-ol.subtasks li.in_progress::before { color: var(--accent); }
-ol.subtasks li.in_review::before { color: var(--review); }
-ol.subtasks li.blocked::before { color: var(--warn); }
-ol.subtasks li.done::before { color: var(--ok); }
-.depends-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); }
+.depends-on { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); min-width: 0; }
 .depends-on a { color: inherit; }
+.depends-on > small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.subtasks .reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.depends-on > button { flex: none; }
 .dependency-picker { flex-basis: 100%; margin: 0; padding: var(--sp-1) 0 0 var(--sp-2); list-style: none; display: flex; flex-direction: column; gap: var(--sp-0-5); font-size: var(--fs-sm); }
 .dependency-picker label { display: flex; align-items: center; gap: var(--sp-1-5); }
 .detail .order:empty { display: none; }
