@@ -7,6 +7,7 @@ const history = [
   { type: "user", text: "hello" },
   { type: "text", text: "hi there" },
 ];
+let messages: unknown[] = history;
 
 let sources: FakeSource[] = [];
 class FakeSource {
@@ -29,6 +30,7 @@ const json = (body: unknown) => Promise.resolve({ ok: true, json: () => Promise.
 beforeEach(() => {
   sources = [];
   observers = [];
+  messages = history;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("EventSource", FakeSource);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -36,7 +38,7 @@ beforeEach(() => {
     if (url.endsWith("/planner")) return json({ agent: "claude", model: "", busy: false });
     if (url.endsWith("/queue")) return json([]);
     if (url.endsWith("/codex-models")) return json([]);
-    return json(history);
+    return json(messages);
   }));
   HTMLElement.prototype.scrollTo = vi.fn();
 });
@@ -44,9 +46,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 const behaviors = () => (HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>).mock.calls.map(([o]) => (o as ScrollToOptions).behavior);
 
-async function mount() {
+async function mount(hidden = false) {
   const { Chat } = await import("../web/src/Chat");
   const host = document.createElement("div");
+  host.hidden = hidden;
   document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(<Chat project={{ id: "p1", name: "Demo" }} />));
@@ -78,5 +81,36 @@ test("a hidden log does not re-pin on resize", async () => {
   await act(async () => observers.forEach((o) => o.cb([])));
   expect(behaviors().length).toBe(before);
   expect(host.querySelector(".chat-log")).toBeTruthy();
+  await unmount();
+});
+
+// jsdom has no layout: rows are 56px tall, the log is 400px once revealed, and scrollTo moves scrollTop.
+function layOut(log: HTMLElement) {
+  const height = (el: Element) => (el.classList.contains("pad") ? parseFloat((el as HTMLElement).style.height) : el.classList.contains("msg") ? 56 : 0);
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get() { return height(this); } });
+  let scrollTop = 0;
+  Object.defineProperty(log, "scrollTop", { configurable: true, get: () => scrollTop, set: (v: number) => { scrollTop = v; } });
+  Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => [...log.children].reduce((s, c) => s + height(c), 0) });
+  log.scrollTo = (opts?: ScrollToOptions | number) => { scrollTop = Math.max(0, Math.min((opts as ScrollToOptions).top!, log.scrollHeight - log.clientHeight)); };
+}
+
+test("a chat mounted hidden shows its latest messages once revealed", async () => {
+  messages = Array.from({ length: 50 }, (_, i) => ({ type: i % 2 ? "text" : "user", text: `m${i}` }));
+  const { host, unmount } = await mount(true);
+  const log = host.querySelector(".chat-log") as HTMLElement;
+  layOut(log);
+  expect(host.querySelectorAll(".msg").length).toBeGreaterThan(0);
+
+  host.hidden = false;
+  Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
+  await act(async () => observers.forEach((o) => o.cb([])));
+  await act(async () => observers.forEach((o) => o.cb([])));
+
+  const shown = [...host.querySelectorAll(".msg")].map((m) => m.textContent);
+  expect(shown.length).toBeGreaterThan(0);
+  expect(shown.length).toBeLessThan(50);
+  expect(shown.at(-1)).toContain("m49");
+  expect(log.scrollHeight - log.clientHeight - log.scrollTop).toBeLessThanOrEqual(1);
+  delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
   await unmount();
 });

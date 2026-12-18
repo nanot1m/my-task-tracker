@@ -23,13 +23,17 @@ export function useWindow(scroller: RefObject<HTMLElement | null>, list: RefObje
   const size = (i: number) => (heights.current[i] || estimate) + gap.current;
   const offset = (i: number) => { let y = 0; for (let k = 0; k < i; k++) y += size(k); return y; };
   const total = () => offset(count) - (count ? gap.current : 0);
+  // Viewport y of the first row; the scroller's own rect does not move when it scrolls, so derive it from scrollTop.
+  const rowsTop = (el: HTMLElement, ul: HTMLElement | null) => {
+    if (!ul || ul === el) return el.getBoundingClientRect().top - el.scrollTop + (parseFloat(getComputedStyle(el).paddingTop) || 0);
+    return ul.getBoundingClientRect().top;
+  };
 
   const update = useCallback(() => {
     const el = scroller.current;
     const ul = list.current;
     if (!el) return;
-    const top = ul ? ul.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop : 0;
-    const from = el.scrollTop - top;
+    const from = el.getBoundingClientRect().top - rowsTop(el, ul);
     const to = from + el.clientHeight;
     let y = 0, start = 0;
     while (start < count && y + size(start) < from) y += size(start++);
@@ -60,7 +64,7 @@ export function useWindow(scroller: RefObject<HTMLElement | null>, list: RefObje
     const h = el.offsetHeight;
     if (!h || h === heights.current[index]) return;
     const sc = scroller.current;
-    const above = sc && list.current && list.current.getBoundingClientRect().top + offset(index) < sc.getBoundingClientRect().top;
+    const above = sc && rowsTop(sc, list.current) + offset(index) < sc.getBoundingClientRect().top;
     const delta = h - (heights.current[index] || estimate);
     heights.current[index] = h;
     if (above && sc) sc.scrollTop += delta;
@@ -85,8 +89,9 @@ export function useWindow(scroller: RefObject<HTMLElement | null>, list: RefObje
 
   useLayoutEffect(() => () => observer.current?.disconnect(), []);
 
-  const start = Math.min(range.start, count);
+  let start = Math.min(range.start, count);
   const end = Math.min(range.end, count);
+  if (start >= end && count) start = Math.max(0, end - OVERSCAN * 2);
   const padTop = start ? offset(start) - gap.current : 0;
   const padBottom = end < count ? total() - offset(end) : 0;
   return { start, end, padTop, padBottom, update, measure };
