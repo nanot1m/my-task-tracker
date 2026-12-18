@@ -1,6 +1,4 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
 import { ArrowUpRight, GitPullRequest, Hourglass, X } from "lucide-react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { outcome } from "../activity";
@@ -12,6 +10,7 @@ import { usePersistedState } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Changes, DetailFocus, Run, Task } from "../types";
 import { SkeletonLines } from "../ui";
+import { Markdown } from "../markdown/Markdown";
 import { useWindow } from "../virtual";
 import { TaskActions } from "./CardActions";
 import { Actor, TaskLink } from "./CardMeta";
@@ -23,27 +22,6 @@ import { AutoMergeToggle, PickupBadge, PrStatusChip, QueuedBadge } from "./Statu
 import { FollowUp, PollView, Question } from "./TaskChat";
 import { orderChildren, siblingsOf } from "./tasks";
 import "../detail.css";
-
-// Windowed lists remount rows as they scroll, so the parsed HTML is kept across mounts.
-const markdownCache = new Map<string, string>();
-const renderMarkdown = (text: string) => {
-  let html = markdownCache.get(text);
-  if (html === undefined) {
-    html = DOMPurify.sanitize(marked.parse(text, { async: false }), {
-      ALLOWED_TAGS: "p br strong em del blockquote pre code ul ol li h1 h2 h3 h4 h5 h6 hr a table thead tbody tr th td".split(" "),
-      ALLOWED_ATTR: ["href", "title"],
-      ALLOWED_URI_REGEXP: /^https?:\/\//i,
-    });
-    if (markdownCache.size >= 2000) markdownCache.delete(markdownCache.keys().next().value!);
-    markdownCache.set(text, html);
-  }
-  return html;
-};
-
-const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const html = renderMarkdown(text);
-  return <div className="task-md" dangerouslySetInnerHTML={{ __html: html }} />;
-});
 
 function RunLog({ run, focused }: { run: Run; focused: boolean }) {
   const [open, setOpen] = useState(focused);

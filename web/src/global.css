@@ -168,3 +168,5 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
     opacity: .85;
   }
 }
+
+.format-hint { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: var(--lh-snug); }
