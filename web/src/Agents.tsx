@@ -1,5 +1,5 @@
 import { Log, type Task as BoardTask } from "./App";
-import { attentionReason } from "./activity";
+import { attentionReason, elapsed, outcome, since } from "./activity";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { TopBar } from "./shell";
@@ -14,25 +14,50 @@ interface Node {
   task_id: string;
   parent_id: string | null;
   agent: Agent;
+  model: string | null;
   status: SessionStatus;
   exit_code: number | null;
+  exit_reason: string | null;
   started_at: string;
   ended_at: string | null;
+  project: string | null;
+  task_title: string;
+  question: string | null;
+  poll: { question: string; options: string[] } | null;
+  last_activity_at: string | null;
+  last_activity: string | null;
 }
 interface Graph { nodes: Node[]; edges: { from: string; to: string }[] }
 
 
 const W = 260, H = 58, GX = 36, GY = 28, PAD = 24, GROUP_H = 30, GROUP_GAP = 20;
 
-const colour = (n: Node) => {
-  if (n.status === "running") return "var(--ok)";
-  if (n.status === "paused") return "var(--warn)";
-  return n.exit_code === 0 || n.exit_code === null ? "var(--muted)" : "var(--danger)";
-};
+const colour = (n: Node) => `var(--${outcome(n).tone})`;
 
 const clip = (s: string, n = 30) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-const label = (n: Node) => n.status === "exited" ? `exited ${n.exit_code ?? ""}`.trim() : n.status;
+const label = (n: Node) => outcome(n).text;
+
+const useNow = () => {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+};
+
+function Details({ n, now }: { n: Node; now: number }) {
+  const pending = n.question ?? n.poll?.question;
+  return <dl className="session-facts">
+    <dt>Project</dt><dd>{n.project ?? <i>none</i>}</dd>
+    <dt>Model</dt><dd>{n.model ?? <i>agent default</i>}</dd>
+    <dt>{n.ended_at ? "Ran for" : "Elapsed"}</dt><dd>{elapsed(n, now)}</dd>
+    <dt>Last activity</dt>
+    <dd>{n.last_activity_at ? <>{since(n.last_activity_at, now)}{n.last_activity && <> · {n.last_activity}</>}</> : <i>no log yet</i>}</dd>
+    {pending && <><dt>Waiting on human</dt><dd>{pending}</dd></>}
+  </dl>;
+}
 
 const goalOf = (taskId: string, tasks: Map<string, BoardTask>) => {
   let id = taskId;
@@ -98,6 +123,7 @@ export function Agents() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [active, setActive] = useState(() => localStorage.getItem("tt.project") ?? "");
+  const now = useNow();
   const select = (id: string) => { setActive(id); localStorage.setItem("tt.project", id); };
 
   useEffect(() => {
@@ -113,7 +139,7 @@ export function Agents() {
   }, []);
 
   const lay = useMemo(() => (graph && view === "Graph" ? layout(graph, tasks) : null), [graph, tasks, view]);
-  const title = (id: string) => tasks.get(id)?.title ?? id;
+  const title = (id: string) => tasks.get(id)?.title ?? nodes.find(n => n.task_id === id)?.task_title ?? id;
   const nodes = graph?.nodes ?? [];
   const session = nodes.find(n => n.id === selected);
   const attention = (n: Node) => {
@@ -131,16 +157,19 @@ export function Agents() {
         const t = tasks.get(n.task_id);
         const current = t?.session?.id === n.id;
         const reason = attention(n);
-        const update = current && (t.question || (t.poll?.status === "open" && t.poll.question) ||
-          (t.merge?.outcome === "failed" && t.merge.reason) || t.last_update);
+        const pending = n.question ?? n.poll?.question ?? null;
+        const update = current && (pending || (t.merge?.outcome === "failed" && t.merge.reason) || t.last_update);
+        const live = n.status !== "exited";
         return <article key={n.id}>
           <div><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code>
             <div style={{ color: colour(n) }}>{label(n)}</div>
+            <div>{n.model ?? "default model"}</div>
           </div>
           <div><strong>{title(n.task_id)}</strong>
-            <div>{n.task_id} {reason ? <b style={{ color: "var(--warn)" }}>· {reason}</b> : current && <>· {t.status.replace("_", " ")}</>} {update && <>· {update}</>}</div>
+            <div>{n.project && <>{n.project} · </>}{n.task_id} {reason ? <b style={{ color: "var(--warn)" }}>· {reason}</b> : current && <>· {t.status.replace("_", " ")}</>} {update && <>· {update}</>}</div>
+            {live && <div>{n.last_activity_at ? <>{since(n.last_activity_at, now)}: {n.last_activity ?? "started"}</> : "no output yet"}</div>}
           </div>
-          <time>{n.ended_at ? "Ended" : "Started"} {new Date(n.ended_at ?? n.started_at).toLocaleString()}</time>
+          <time title={new Date(n.ended_at ?? n.started_at).toLocaleString()}>{live ? `${elapsed(n, now)} elapsed` : `ended ${since(n.ended_at!, now)}`}</time>
           <button onClick={() => inspect(n.id)}>Inspect</button>
         </article>;
       })}
@@ -211,6 +240,7 @@ export function Agents() {
         <div>Task {session.task_id} {session.parent_id && <>· Parent {session.parent_id}</>}</div>
         <div>Started {new Date(session.started_at).toLocaleString()}</div>
         {session.ended_at && <div>Ended {new Date(session.ended_at).toLocaleString()}</div>}
+        <Details n={session} now={now} />
         <h3>Session log</h3>
         <Log id={session.id} live={session.status !== "exited"} />
       </dialog>}

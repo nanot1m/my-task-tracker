@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Task } from "../web/src/App";
-import { filterTasks, groupTasks, nestTasks, pickupHint } from "../web/src/board";
+import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "../web/src/board";
 
 const tasks = [
   { id: "ab12", title: "Fix board", status: "todo", assignee: null, project_id: "a" },
@@ -47,4 +47,13 @@ test("nesting folds same-column descendants under the top-most present ancestor"
   expect(roots.map(t => t.id)).toEqual(["p", "o"]);
   expect(children.get("p")?.map(t => t.id)).toEqual(["c1", "g", "lone"]);
   expect(nestTasks(all.filter(t => t.status === "done"), byId).roots.map(t => t.id)).toEqual(["c2"]);
+});
+
+test("ready toggle moves Backlog to Todo and Todo back, except human-held Todo", () => {
+  expect(readyToggle({ status: "backlog", assignee: null })?.status).toBe("todo");
+  expect(readyToggle({ status: "backlog", assignee: "human:tim" })?.status).toBe("todo");
+  expect(readyToggle({ status: "todo", assignee: null })?.status).toBe("backlog");
+  expect(readyToggle({ status: "todo", assignee: "agent:x" })?.status).toBe("backlog");
+  expect(readyToggle({ status: "todo", assignee: "human:tim" })).toBeNull();
+  expect(readyToggle({ status: "in_progress", assignee: null })).toBeNull();
 });

@@ -2,8 +2,9 @@ import { Paperclip, Wrench, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 type Planner = { agent: "claude" | "codex"; model: string; access?: string };
-const claudeModels = ["", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-const label = ({ agent, model }: Planner) => `${agent === "claude" ? "Claude Code" : "Codex"} · ${model || "Default"}`;
+const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
+const label = ({ agent, model }: Planner) => `${AGENT_NAMES[agent]} · ${model || "Default"}`;
 
 type ChatEvent =
   | { type: "planner"; planner: Planner }
@@ -64,8 +65,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
   const base = project ? `/api/projects/${project.id}/chat` : null;
 
   const showError = (error: Error) => setEvents(prev => [...prev, { type: "error", text: error.message }]);
-  const choose = async (value: string, access?: string) => {
-    const [agent, model] = value.split(":");
+  const choose = async (agent: Planner["agent"], model: string, access?: string) => {
     setSaving(true);
     try {
       const r = await fetch(`${base}/planner`, {
@@ -175,23 +175,26 @@ export function Chat({ project }: { project: { id: string; name: string } | null
       <div className="chat-head">
         <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
         <button className="quiet" onClick={reset} disabled={!project || busy || saving}>New chat</button>
-        {project && <select className="planner-picker" aria-label="Planner agent and model"
-          disabled={!planner || busy || saving} value={planner ? `${planner.agent}:${planner.model}` : ""}
-          onChange={event => choose(event.target.value)}>
-          {!planner && <option value="">Loading planner…</option>}
-          <optgroup label="Claude Code">
-            {claudeModels.map(model => <option key={model} value={`claude:${model}`}>{label({ agent: "claude", model })}</option>)}
-          </optgroup>
-          <optgroup label="Codex">
-            {planner?.agent === "codex" && !models?.includes(planner.model) && <option value={`codex:${planner.model}`}>{label(planner)}</option>}
-            {models?.map(model => <option key={model} value={`codex:${model}`}>{label({ agent: "codex", model })}</option>)}
-            {!models?.length && <option disabled>{models ? "No models returned by Codex CLI" : "Loading models…"}</option>}
-          </optgroup>
-        </select>}
+        {project && <div className="planner-pickers">
+          <select className="planner-picker" aria-label="Planner agent" disabled={!planner || busy || saving}
+            value={planner?.agent ?? ""} onChange={event => choose(event.target.value as Planner["agent"], "")}>
+            {!planner && <option value="">Loading…</option>}
+            {(["claude", "codex"] as const).map(agent => <option key={agent} value={agent}>{AGENT_NAMES[agent]}</option>)}
+          </select>
+          <select className="planner-picker" aria-label="Planner model" disabled={!planner || busy || saving}
+            value={planner?.model ?? ""} onChange={event => planner && choose(planner.agent, event.target.value)}>
+            <option value="">Default</option>
+            {planner?.agent === "codex" ? <>
+              {planner.model && !models?.includes(planner.model) && <option value={planner.model}>{planner.model}</option>}
+              {models?.map(model => <option key={model} value={model}>{model}</option>)}
+              {!models?.length && <option disabled>{models ? "No models returned by Codex CLI" : "Loading models…"}</option>}
+            </> : claudeModels.map(model => <option key={model} value={model}>{model}</option>)}
+          </select>
+        </div>}
         {project && <label className="board-access">Board access
           <select className="planner-picker" disabled={!planner || busy || saving}
             value={planner?.access ?? "default"} onChange={event => {
-              if (planner) void choose(`${planner.agent}:${planner.model}`, event.target.value);
+              if (planner) void choose(planner.agent, planner.model, event.target.value);
             }}>
             <option value="default">Agent default</option>
             <option value="read">Read only</option>

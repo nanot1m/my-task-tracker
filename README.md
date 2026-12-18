@@ -49,9 +49,9 @@ The chat panel runs a Claude Code session with only the tracker's tools, one con
 
 ## Agent graph
 
-Each agent session records its task, status, start/end time, and the agent session that launched it (set when `launch_agent` is called from another agent's MCP session).
+Each agent session records its task, status, start/end time, exit code, exit reason and the agent session that launched it (set when `launch_agent` is called from another agent's MCP session). `exit_reason` is one of `completed`, `failed`, `startup_failed` (non-zero exit within 15 seconds), `stopped` (Stop was requested), `killed` (ended by a signal nobody requested) or `lost` (the process disappeared while the server was down); `null` on an exited session means the reason was never recorded, which the UI shows as "reason not recorded" rather than a failure. Graph nodes add `project`, `project_id`, `task_title`, `task_status`, the open `question` or `poll` the session is waiting on (live sessions only), and `last_activity_at`/`last_activity` (the session log's modification time and last text or tool line; both `null` until the agent writes anything). The Agents page shows these with a live elapsed timer, refreshed every `TT_AGENT_REFRESH_MS` (5000) while sessions run.
 
-- `GET /api/agents/graph` — `{ nodes: Session[], edges: { from, to }[] }`, one edge per parent → child.
+- `GET /api/agents/graph` — `{ nodes: AgentNode[], edges: { from, to }[] }`, one edge per parent → child.
 - `GET /api/agents/stream` — SSE; sends the full graph on connect and again whenever a session starts, changes status, or ends.
 
 ## CLI
