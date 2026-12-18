@@ -17,7 +17,9 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     close() {}
   });
   const posts: { url: string; body: unknown }[] = [];
+  const deletes: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { deletes.push(url); return Promise.resolve(new Response("{}", { status: 200 })); }
     if (init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
       return Promise.resolve(new Response("{}", { status: 200 }));
@@ -136,6 +138,12 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(posts).toEqual([{ url: "/api/tasks/a/status", body: { status: "cancelled" } }, { url: "/api/tasks/d/status", body: { status: "cancelled" } }]);
     posts.length = 0;
+    vi.mocked(confirm).mockClear();
+    await click(button("Delete"));
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(deletes).toEqual(["/api/tasks/a", "/api/tasks/d"]);
+    expect(pickedIds()).toEqual([]);
 
     // Dragging a selected card carries the whole group; the drop moves every card to the pointer slot.
     await click(card("b"));

@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Task } from "../web/src/App";
-import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "../web/src/selection";
+import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "../web/src/selection";
 
 const rect = (top: number, left = 0) => ({ left, top, right: left + 100, bottom: top + 50 });
 const cards = ["a", "b", "c"].map((id, i) => ({ id, rect: rect(i * 100) }));
@@ -47,4 +47,6 @@ test("bulk plans skip tasks already in place and route Done through the status e
   expect(takeCandidates(tasks).map(t => t.id)).toEqual(["a", "b"]);
   expect(cancelCandidates(tasks).map(t => t.id)).toEqual(["a", "b", "c", "e"]);
   expect(runCandidates(tasks).map(t => t.id)).toEqual(["a", "b", "c"]);
+  expect(deleteCandidates(tasks).map(t => t.id)).toEqual(["a", "b", "c", "d"]);
+  expect(deleteCandidates([{ id: "p" }, { id: "k", parent_id: "p" }, { id: "o", parent_id: "x" }] as Task[]).map(t => t.id)).toEqual(["p", "o"]);
 });

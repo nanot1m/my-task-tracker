@@ -57,3 +57,7 @@ export const cancelCandidates = <T extends Pick<Task, "id" | "status">>(tasks: T
   tasks.filter(t => t.status !== "done" && t.status !== "cancelled");
 export const runCandidates = <T extends Pick<Task, "id" | "status" | "session">>(tasks: T[]) =>
   tasks.filter(t => t.status !== "done" && t.status !== "cancelled" && (!t.session || t.session.status === "exited"));
+export const deleteCandidates = <T extends Pick<Task, "id" | "parent_id" | "session">>(tasks: T[]) => {
+  const ids = new Set(tasks.map(t => t.id));
+  return tasks.filter(t => (!t.session || t.session.status === "exited") && !(t.parent_id && ids.has(t.parent_id)));
+};
