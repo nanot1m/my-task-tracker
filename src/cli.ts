@@ -162,4 +162,15 @@ program.command("launch <id>").description("start an agent via the board server"
     out(opts, session, () => `Started ${session.agent} session ${session.id}`);
   });
 
+program.command("ui").description("interactive board in the terminal, live via the board server")
+  .option("-P, --project <name>", "start with this project selected")
+  .action(async (o: { project?: string }) => {
+    const { runUi } = await import("./ui/App.js");
+    try {
+      await runUi({ server: process.env.TT_SERVER_URL ?? "http://localhost:4747", project: o.project });
+    } catch (e) {
+      program.error(e instanceof Error ? e.message : String(e));
+    }
+  });
+
 await program.parseAsync();

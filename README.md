@@ -75,9 +75,20 @@ tt done <id>
 
 Actor defaults to `human:$USER`. Override with `--as` or `TT_ACTOR`. Agents use `agent:<session>`.
 
+### Terminal board
+
+```sh
+tt ui                 # needs the board server (TT_SERVER_URL, default http://localhost:4747)
+tt ui -P my-project   # start with one project selected
+```
+
+Same columns as the web board. Cards show title, id, parent, holder (person or agent session), PR state, and the latest update. The view follows `/api/stream` and shows `live` in the header; if the stream is unavailable it polls `/api/board` every 3 seconds (`polling`) and retries the stream. Columns that do not fit scroll horizontally as you move; wider terminals open the detail pane beside the board, narrow ones replace it.
+
+Keys: arrows or `hjkl` move between cards and columns, `g`/`G` jump to the first/last card, `Enter` opens the task with its event timeline (`j`/`k` scroll it, `Esc` closes), `/` filters by text, `p`/`P` switch project, `s`/`S` cycle the status filter, `a`/`A` cycle the assignee filter, `c` clears filters, `r` refreshes, `q` quits. `NO_COLOR` turns colors off; selection and focus are shown with bold borders and inverse text instead.
+
 ## MCP
 
-`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `read_canvas`, `write_canvas`, `delete_task`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running). `delete_task` (also `tt delete <id>`, `DELETE /api/tasks/:id`, and Delete in a card's menu after a confirmation) permanently removes a task with its subtasks, events, polls and session records; it refuses while any of them has a running session. Cancel is the non-destructive alternative. `read_canvas(project, raw?)` returns a summary of the project's Excalidraw canvas (texts, labelled shapes, arrows as from/to, frames, groups); `raw=true` adds the element list. Same data over HTTP at `GET /api/projects/:ref/canvas/summary`. `write_canvas(project, ops)` draws: add text, add labelled shapes, add arrows between ids or labels, update, delete, clear; it goes through `PATCH /api/projects/:ref/canvas` (needs the board server) which builds the Excalidraw elements and pushes the document to open canvas pages over `GET /api/projects/:ref/canvas/stream`. No PNG export: Excalidraw's `exportToBlob`/`exportToSvg` need a browser DOM and fonts, which would mean bundling jsdom or a headless browser into the server for little gain over the summary.
+`.mcp.json` registers the server for Claude Code sessions opened in this repo. Tools: `list_projects`, `list_tasks`, `get_task`, `task_tree`, `create_task`, `claim_task`, `release_task`, `post_update`, `set_status`, `add_artifact`, `ask_human`, `ask_poll`, `read_canvas`, `write_canvas`, `delete_task`, `launch_agent`, `stop_agent`, `message_agent` (the last three need the board server running). `delete_task` (also `tt delete <id>`, `DELETE /api/tasks/:id`, Delete in a card's menu after a confirmation, and `d` then `y` in `tt ui`) permanently removes a task with its subtasks, events, polls and session records; it refuses while any of them has a running session. Cancel is the non-destructive alternative. `read_canvas(project, raw?)` returns a summary of the project's Excalidraw canvas (texts, labelled shapes, arrows as from/to, frames, groups); `raw=true` adds the element list. Same data over HTTP at `GET /api/projects/:ref/canvas/summary`. `write_canvas(project, ops)` draws: add text, add labelled shapes, add arrows between ids or labels, update, delete, clear; it goes through `PATCH /api/projects/:ref/canvas` (needs the board server) which builds the Excalidraw elements and pushes the document to open canvas pages over `GET /api/projects/:ref/canvas/stream`. No PNG export: Excalidraw's `exportToBlob`/`exportToSvg` need a browser DOM and fonts, which would mean bundling jsdom or a headless browser into the server for little gain over the summary.
 
 To use from another project:
 
