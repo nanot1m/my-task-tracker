@@ -167,9 +167,10 @@ cat > prompt
 echo '{"type":"thread.started","thread_id":"first"}'
 echo '{"type":"turn.completed"}'
 `, { mode: 0o755 });
+  expect(chat.selection().access).toBe("manage");
   expect(() => chat.select("codex", "model", "invalid")).toThrow("Invalid board access");
   chat.select("codex", "model", "plan");
-  expect(hub.for(b.id).selection().access).toBe("default");
+  expect(hub.for(b.id).selection().access).toBe("manage");
   chat.send("plan");
   await until(() => !chat.selection().busy);
   const args = () => readFileSync(join(dir, "args"), "utf8");
