@@ -12,7 +12,7 @@ import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
 import { Divider, useLayout } from "./layout";
 import { TopBar, type PageKey } from "./shell";
-import { EmptyState, ErrorBanner, SkeletonCard, SkeletonLines } from "./ui";
+import { EmptyState, ErrorBanner, InfoTip, SkeletonCard, SkeletonLines } from "./ui";
 
 type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -1002,6 +1002,8 @@ export function App() {
           onDragEnd={() => { setDraggingCard(false); setDropTarget(null); }}>
         {columns.map(({ col, items, droppable, folded }) => {
           const action = folded ? "Expand" : "Collapse";
+          const toggle = () => setCollapsed(prev => prev.includes(col.status)
+            ? prev.filter(status => status !== col.status) : [...prev, col.status]);
           const onDrop = (e: React.DragEvent) => {
             e.preventDefault();
             setDraggingCard(false);
@@ -1020,14 +1022,13 @@ export function App() {
               <h2>
                 <button className="column-toggle" aria-expanded={!folded} title={action + " " + col.title}
                   aria-label={action + " " + col.title + " (" + items.length + ")"}
-                  onClick={() => setCollapsed(prev => prev.includes(col.status)
-                    ? prev.filter(status => status !== col.status) : [...prev, col.status])}>
+                  onClick={toggle}>
                   <span className="col-title">{col.title}</span>
                   <span className="count">{items.length || (dropTarget === col.status ? "Drop here" : "Empty")}</span>
-                  <ChevronDown />
                 </button>
+                {!folded && col.hint && <InfoTip id={`col-hint-${col.status}`} label={`About ${col.title}`} text={col.hint} />}
+                <ChevronDown className="col-chevron" aria-hidden onClick={toggle} />
               </h2>
-              {!folded && col.hint && <p className="col-hint">{col.hint}</p>}
               {!folded && <div className="cards">
                 {groupTasks(items, group).map(([key, members]) => (
                   <Fragment key={key}>
