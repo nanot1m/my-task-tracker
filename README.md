@@ -47,6 +47,10 @@ Columns run Backlog, Todo, In progress, In review, Needs human, Done; the status
 
 The chat panel runs a Claude Code session with only the tracker's tools, one conversation per project (`/api/projects/<ref>/chat`, plus `/stream`, `/queue`, `/reset`); switching projects switches the conversation. Describe a goal and it creates the task tree; agents never start on their own, so run them with `▶ Run agent` or by telling the chat to start one; ask it what is going on; answer blocked tasks.
 
+## Agents page
+
+`/agents` leads with what needs a person (questions, open polls, paused or failed sessions, review and merge problems), then tasks waiting to start (queued for a slot, waiting on dependencies), active sessions and failures from the last 24 hours, each with a count. Older exited sessions and the live graph sit in collapsed sections; their open state and the project filter persist in the browser. The project switcher and a status select filter every section. Inspect opens the session log and stays open while the streams update.
+
 ## Agent graph
 
 Each agent session records its task, status, start/end time, exit code, exit reason and the agent session that launched it (set when `launch_agent` is called from another agent's MCP session). `exit_reason` is one of `completed`, `failed`, `startup_failed` (non-zero exit within 15 seconds), `stopped` (Stop was requested), `killed` (ended by a signal nobody requested) or `lost` (the process disappeared while the server was down); `null` on an exited session means the reason was never recorded, which the UI shows as "reason not recorded" rather than a failure. Graph nodes add `project`, `project_id`, `task_title`, `task_status`, the open `question` or `poll` the session is waiting on (live sessions only), and `last_activity_at`/`last_activity` (the session log's modification time and last text or tool line; both `null` until the agent writes anything). The Agents page shows these with a live elapsed timer, refreshed every `TT_AGENT_REFRESH_MS` (5000) while sessions run.
