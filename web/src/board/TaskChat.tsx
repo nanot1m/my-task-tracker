@@ -1,9 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { ChartColumn, CircleHelp, MessageCircle, Wrench } from "lucide-react";
+import { ChartColumn, CircleHelp, MessageCircle } from "lucide-react";
 import { fetchConversation, pollAction, post, task, type PollResponse } from "../api/tasks";
 import { actorName, ago } from "../format";
 import type { ConversationItem, Poll, Task } from "../types";
+import { ToolActivity, splitToolText, type ToolCall } from "../ToolActivity";
 import { EmptyState, SkeletonLines } from "../ui";
+
+export const groupConversation = (items: ConversationItem[]) => {
+  const rows: (ConversationItem | { calls: ToolCall[] })[] = [];
+  for (const it of items) {
+    if (it.role !== "tool") { rows.push(it); continue; }
+    const last = rows.at(-1);
+    if (last && "calls" in last) last.calls.push(splitToolText(it.text));
+    else rows.push({ calls: [splitToolText(it.text)] });
+  }
+  return rows;
+};
 
 export function TaskChat({ id, live }: { id: string; live: boolean }) {
   const [items, setItems] = useState<ConversationItem[] | null>(null);
@@ -24,10 +36,11 @@ export function TaskChat({ id, live }: { id: string; live: boolean }) {
       <div className="task-chat-log">
         {items === null ? <SkeletonLines n={3} />
           : items.length === 0 ? <EmptyState compact icon={<MessageCircle />} title="No activity yet" hint="A message here starts an agent on this task." />
-          : items.map((it, i) => it.poll
+          : groupConversation(items).map((it, i, rows) => "calls" in it
+            ? <div key={i} className="tc tool"><ToolActivity calls={it.calls} live={live && i === rows.length - 1} /></div>
+            : it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
-                {it.role === "tool" && <Wrench />}
                 {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
                 {it.text}
               </div>)}

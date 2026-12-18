@@ -380,8 +380,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .tc.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
 .tc.user .who { color: var(--on-accent); opacity: 1; }
 .tc.agent { align-self: flex-start; background: var(--surface); border-bottom-left-radius: var(--r-xs); }
-.tc.tool { align-self: stretch; max-width: none; display: flex; align-items: baseline; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); color: var(--muted); font-size: var(--fs-sm); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tc.tool + .tc.tool { margin-top: calc(-1 * var(--sp-1-5)); }
+.tc.tool { align-self: stretch; max-width: none; padding: 0; white-space: normal; }
 .tc.system { align-self: stretch; max-width: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) 0; color: var(--muted); font-size: var(--fs-sm); text-align: center; }
 .tc.system::before, .tc.system::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .tc.queued { align-self: flex-end; background: var(--accent-soft); color: var(--text); border: 1px dashed var(--accent); }
@@ -453,7 +452,6 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .hint { color: var(--muted); font-size: var(--fs-base); line-height: var(--lh-normal); padding: var(--sp-2) var(--sp-0-5); }
 .chat-log > .pad, .timeline > .pad { flex-shrink: 0; }
 .msg { position: relative; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-lg); white-space: pre-wrap; word-break: break-word; max-width: 88%; line-height: var(--lh-normal); font-size: var(--fs-base); }
-.msg.tool + .msg.tool { margin-top: calc(-1 * var(--sp-2)); }
 .msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
 .msg.user { transition: opacity .3s ease; }
 .msg.user.queued { opacity: .55; }
@@ -463,7 +461,18 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .queue-meta .x { height: 16px; width: 16px; margin-left: var(--sp-0-5); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--on-accent); font-size: var(--fs-base); line-height: 1; }
 .queue-meta .x:hover { background: rgba(255,255,255,.22); color: var(--on-accent); }
 .msg.bot { align-self: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-bottom-left-radius: var(--r-xs); }
-.msg.tool { align-self: stretch; max-width: none; display: flex; align-items: baseline; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); font-size: var(--fs-sm); color: var(--muted); font-family: var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg.tool { align-self: stretch; max-width: none; padding: 0; white-space: normal; }
+.tool-activity { display: flex; flex-direction: column; min-width: 0; color: var(--muted); font-size: var(--fs-sm); }
+.tool-summary { display: flex; align-items: center; gap: var(--sp-1-5); width: 100%; min-width: 0; padding: var(--sp-0-5) var(--sp-1); border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tool-summary:hover { background: var(--surface-2); }
+.tool-summary > svg { flex: none; width: 12px; height: 12px; }
+.tool-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); }
+.tool-activity .spin { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: spin 1s linear infinite; }
+.tool-calls { margin: 0; padding: 0 var(--sp-1) var(--sp-1) calc(var(--sp-1) + 12px + var(--sp-1-5)); list-style: none; display: flex; flex-direction: column; gap: 2px; font-family: var(--font-mono); }
+.tool-calls li { display: flex; align-items: baseline; gap: var(--sp-1-5); min-width: 0; }
+.tool-calls .tool-name { flex: none; color: var(--text); }
+.tool-calls .tool-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-calls .tool-status { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-1); opacity: .75; }
 .msg.error { align-self: stretch; max-width: none; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-base); }
 .msg.bot.thinking { padding: var(--sp-2-5) var(--sp-3-5); }
 .thinking { display: inline-flex; gap: 4px; }

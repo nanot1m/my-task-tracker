@@ -1,8 +1,9 @@
-import { Paperclip, SquarePen, Wrench, X } from "lucide-react";
+import { Paperclip, SquarePen, X } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWindow } from "./virtual";
 import { AGENT_NAMES, AgentModelPicker, type Agent } from "./AgentModelPicker";
 import { BoardAccessPicker, type Access } from "./BoardAccessPicker";
+import { ToolActivity, type ToolCall } from "./ToolActivity";
 import { Tooltip, useTooltip } from "./ui";
 
 type Planner = { agent: Agent; model: string; access?: string };
@@ -20,17 +21,31 @@ type ChatEvent =
 
 type Queued = Extract<ChatEvent, { type: "queued" }>;
 
-const toolLabel = (e: Extract<ChatEvent, { type: "tool" }>) => {
-  const i = e.input;
-  const id = typeof i.id === "string" ? ` ${i.id}` : "";
-  const title = typeof i.title === "string" ? `: ${i.title}` : typeof i.question === "string" ? `: ${i.question}` : "";
-  return `${e.name}${id}${title}`;
+const toolCall = (e: Extract<ChatEvent, { type: "tool" }>): ToolCall => {
+  const i = e.input ?? {};
+  const id = typeof i.id === "string" ? i.id : "";
+  const title = typeof i.title === "string" ? i.title : typeof i.question === "string" ? i.question : "";
+  return { name: e.name, detail: [id, title].filter(Boolean).join(": ") || undefined };
 };
 
 type Message = Extract<ChatEvent, { type: "user" | "text" | "tool" | "error" }>;
+type Row = Exclude<Message, { type: "tool" }> | { type: "tools"; calls: ToolCall[] };
 const isMessage = (e: ChatEvent): e is Message => e.type === "user" || e.type === "text" || e.type === "tool" || e.type === "error";
 
-const Row = memo(function Row({ e, measure }: { e: Message; measure: (el: HTMLElement | null) => void }) {
+// Consecutive tool calls fold into one collapsible row so a working planner never shows a column of near-empty lines.
+export const groupRows = (events: ChatEvent[]): Row[] => {
+  const rows: Row[] = [];
+  for (const e of events) {
+    if (!isMessage(e)) continue;
+    if (e.type !== "tool") { rows.push(e); continue; }
+    const last = rows.at(-1);
+    if (last?.type === "tools") last.calls.push(toolCall(e));
+    else rows.push({ type: "tools", calls: [toolCall(e)] });
+  }
+  return rows;
+};
+
+const Row = memo(function Row({ e, live, measure }: { e: Row; live: boolean; measure: (el: HTMLElement | null) => void }) {
   return e.type === "user" ? (
     <div ref={measure} className="msg user">
       {e.text}
@@ -38,7 +53,7 @@ const Row = memo(function Row({ e, measure }: { e: Message; measure: (el: HTMLEl
     </div>
   )
   : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? label(e.planner) : "Claude Code"}</small>{e.text}</div>
-  : e.type === "tool" ? <div ref={measure} className="msg tool" title={toolLabel(e)}><Wrench />{toolLabel(e)}</div>
+  : e.type === "tools" ? <div ref={measure} className="msg tool"><ToolActivity calls={e.calls} live={live} /></div>
   : <div ref={measure} className="msg error">{e.text}</div>;
 });
 
@@ -83,7 +98,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
   const [snapshot, setSnapshot] = useState(0);
   const [arrival, setArrival] = useState(0);
   const picker = useRef<HTMLInputElement>(null);
-  const messages = useMemo(() => events.filter(isMessage), [events]);
+  const messages = useMemo(() => groupRows(events), [events]);
   const win = useWindow(log, log, messages.length, 56);
 
   const addFiles = async (list: FileList | File[] | null) => {
@@ -234,7 +249,7 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
         {project && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {win.padTop > 0 && <div className="pad" style={{ height: win.padTop }} />}
-        {messages.slice(win.start, win.end).map((e, k) => <Row key={win.start + k} e={e} measure={win.measure(win.start + k)} />)}
+        {messages.slice(win.start, win.end).map((e, k) => <Row key={win.start + k} e={e} live={busy && win.start + k === messages.length - 1} measure={win.measure(win.start + k)} />)}
         {win.padBottom > 0 && <div className="pad" style={{ height: win.padBottom }} />}
         {busy && <div key="thinking" className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
         {queue.map((q) => (
