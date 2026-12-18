@@ -13,7 +13,7 @@ Electron wrapper around the existing server and web UI. Nothing in `src/` or `we
 
 ## Why electron-builder
 
-The app is a plain `main.js` + `preload.js` plus two already-built directories (`dist/`, `web/dist/`). electron-builder expresses that as a short `build` block in `package.json` (`extraResources` copies the server and web bundles next to the app) with no bundler or plugin pipeline, and produces signed/notarized dmg/zip/AppImage/nsis targets from the same config. Forge would add a Vite/webpack plugin layer we do not need because nothing here is bundled by Electron.
+The app is a plain `main.js` + `preload.js` plus two already-built directories (`dist/`, `web/dist/`). electron-builder expresses that as a short `build` block in `package.json` (`scripts/prepare.mjs` copies the server and web bundles into `server/`, which goes into the asar and is unpacked; see `docs/packaging.md`) with no bundler or plugin pipeline, and produces signed/notarized dmg/zip/AppImage/nsis targets from the same config. Forge would add a Vite/webpack plugin layer we do not need because nothing here is bundled by Electron.
 
 ## Commands
 

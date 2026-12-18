@@ -14,10 +14,13 @@
   "scripts": {
     "build": "tsc -p .",
     "start": "npm run build && electron .",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && node scripts/prepare.mjs && electron-builder"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "commander": "^15.1.0",
+    "electron-updater": "^6.8.11",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
@@ -29,11 +32,8 @@
     "appId": "dev.my-task-tracker.desktop",
     "productName": "Tasks",
     "directories": { "output": "release" },
-    "files": ["dist/**"],
-    "extraResources": [
-      { "from": "../dist", "to": "app-server/dist" },
-      { "from": "../web/dist", "to": "app-server/web/dist" }
-    ],
+    "files": ["dist/**", "server/**", "package.json"],
+    "asarUnpack": ["server/**", "**/*.node"],
     "publish": { "provider": "github", "owner": "nanot1m", "repo": "my-task-tracker" },
     "mac": {
       "category": "public.app-category.developer-tools",
