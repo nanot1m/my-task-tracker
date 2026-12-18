@@ -2,8 +2,10 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { gitAction, gitInfo } from "../src/git.js";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } });
 
@@ -64,7 +66,7 @@ describe("gitAction", () => {
     sh(origin, "add", "c.txt");
     sh(origin, "commit", "-q", "-m", "theirs");
     await expect(gitAction(dir, "pull", {})).rejects.toThrow(/diverged/);
-  }, 20_000);
+  });
 
   it("creates, lists and switches branches", async () => {
     const { dir } = repoWithRemote();

@@ -67,31 +67,38 @@ jobs:
         working-directory: electron
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          WIN_CSC_LINK: ${{ runner.os == 'Windows' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ runner.os == 'Windows' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
         run: |
           # electron-builder treats a present-but-empty variable as set, so drop the ones GitHub left blank.
           for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK WIN_CSC_KEY_PASSWORD; do
             [ -z "${!name}" ] && unset "$name"
           done
           if [ "$RUNNER_OS" = macOS ]; then
-            if [ -z "${CSC_LINK:-}" ]; then
-              echo "::warning::CSC_LINK / CSC_KEY_PASSWORD secrets are not set; the macOS build is unsigned and cannot auto-update. See docs/packaging.md."
-              export CSC_IDENTITY_AUTO_DISCOVERY=false
-            fi
-            if [ -z "${APPLE_ID:-}" ]; then
-              echo "::warning::APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID secrets are not set; the macOS build is not notarized. See docs/packaging.md."
-            fi
+            for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+              if [ -z "${!name:-}" ]; then
+                echo "::error::Missing required signing secret $name"
+                exit 1
+              fi
+            done
           fi
           if [ "$RUNNER_OS" = Windows ] && [ -z "${WIN_CSC_LINK:-}" ]; then
             echo "::warning::WIN_CSC_LINK is not set; the Windows installer is unsigned."
           fi
           npx electron-builder ${{ matrix.target }} --publish never
+      - name: Verify signed and notarized Mac apps
+        if: runner.os == 'macOS'
+        working-directory: electron
+        run: |
+          for app in release/mac/Tasks.app release/mac-arm64/Tasks.app; do
+            codesign --verify --deep --strict "$app"
+            xcrun stapler validate "$app"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ runner.os }}

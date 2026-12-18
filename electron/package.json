@@ -1,7 +1,7 @@
 {
   "name": "my-task-tracker-desktop",
   "productName": "Tasks",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "license": "MIT",
   "author": "Timur Khazamov",
@@ -31,20 +31,56 @@
   "build": {
     "appId": "dev.my-task-tracker.desktop",
     "productName": "Tasks",
-    "directories": { "output": "release" },
-    "files": ["dist/**", "server/**", "package.json"],
-    "asarUnpack": ["server/**", "**/*.node"],
-    "publish": { "provider": "github", "owner": "nanot1m", "repo": "my-task-tracker" },
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "server/**",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "server/**",
+      "**/*.node"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "nanot1m",
+      "repo": "my-task-tracker"
+    },
     "mac": {
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
       "notarize": true,
       "target": [
-        { "target": "dmg", "arch": ["arm64", "x64"] },
-        { "target": "zip", "arch": ["arm64", "x64"] }
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ]
     },
-    "linux": { "target": ["AppImage", "deb"], "category": "Development", "maintainer": "nanot1m <nanot1m@users.noreply.github.com>" },
-    "win": { "target": ["nsis"] }
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Development",
+      "maintainer": "nanot1m <nanot1m@users.noreply.github.com>"
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    }
   }
 }
