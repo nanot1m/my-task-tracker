@@ -23,5 +23,9 @@ const long = files
   .filter((f) => f.lines > LIMIT)
   .sort((a, b) => b.lines - a.lines);
 
-for (const { file, lines } of long) console.warn(`warning: ${file} has ${lines} lines (limit ${LIMIT}); consider splitting it`);
+// Under GitHub Actions the ::warning command renders as a PR annotation on the file.
+const report = process.env.GITHUB_ACTIONS
+  ? (file, msg) => console.log(`::warning file=${file},line=${LIMIT + 1},title=File too long::${msg}`)
+  : (file, msg) => console.warn(`warning: ${file} ${msg}`);
+for (const { file, lines } of long) report(file, `has ${lines} lines (limit ${LIMIT}); consider splitting it`);
 if (!long.length) console.log(`all ${files.length} source files are within ${LIMIT} lines`);
