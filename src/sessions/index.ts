@@ -1,0 +1,127 @@
+import { Store, StoreError, type Limits, type Session, type Task } from "../store.js";
+import { readSessionLog, sessionLogPath, type LogLine } from "../log.js";
+import { AutoResolver } from "../watchers/autoresolve.js";
+import { ProcessLauncher } from "./launch.js";
+import { LaunchQueue } from "./queue.js";
+import { Scheduler, type QueuedLaunch } from "./scheduler.js";
+import { agentGraph, conversation, type AgentGraphView, type ConversationItem } from "./views.js";
+import type { FollowUp, LaunchOptions, SessionConfig } from "./types.js";
+
+export { AGENT_NAMES } from "./prompts.js";
+export type { SessionConfig, LaunchOptions } from "./types.js";
+export type { QueuedLaunch } from "./scheduler.js";
+export type { AgentNode, AgentGraphView, ConversationItem } from "./views.js";
+
+export class SessionManager {
+  readonly onChange: () => void;
+  private queue: LaunchQueue;
+  private launcher: ProcessLauncher;
+  private scheduler: Scheduler;
+  private resolver: AutoResolver;
+
+  constructor(private store: Store, cfg: SessionConfig, onChange: () => void) {
+    this.onChange = onChange;
+    this.queue = new LaunchQueue(store, () => ({ max_sessions: cfg.maxSessions, max_per_goal: cfg.maxPerGoal, max_resolvers: cfg.maxResolvers ?? 1 }));
+    this.launcher = new ProcessLauncher(store, cfg, this.queue, {
+      onChange,
+      onExit: (taskId) => { onChange(); this.flushPending(taskId); },
+    });
+    this.resolver = new AutoResolver(store, this.launcher);
+    this.scheduler = new Scheduler(store, {
+      launcher: this.launcher,
+      slots: this.queue,
+      resolver: this.resolver,
+      startWaitingChats: () => this.startWaitingChats(),
+      onChange,
+    });
+  }
+
+  set onConflictResolved(fn: (taskId: string) => void) { this.resolver.onResolved = fn; }
+  get onConflictResolved() { return this.resolver.onResolved; }
+
+  launch(taskId: string, opts: LaunchOptions = {}): Session { return this.launcher.launch(taskId, opts); }
+  run(actor: string, id: string, opts: LaunchOptions = {}): Session | Task | QueuedLaunch { return this.scheduler.run(actor, id, opts); }
+  cancelQueued(actor: string, id: string): Task { return this.scheduler.cancelQueued(actor, id); }
+  schedule(): Session[] { return this.scheduler.schedule(); }
+  waiting(): string[] { return this.scheduler.waiting(); }
+  isQueued(id: string, order?: string[]): boolean { return this.scheduler.isQueued(id, order); }
+  queuedState(id: string, active?: Session[], order?: string[]): string | null { return this.scheduler.queuedState(id, active, order); }
+  pickupReason(task: Task, active?: Session[]): string | null { return this.scheduler.pickupReason(task, active); }
+
+  limits(): Limits { return this.queue.limits(); }
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>): Limits {
+    const limits = this.queue.setLimits(patch);
+    this.schedule();
+    this.onChange();
+    return limits;
+  }
+  hasSlot(taskId: string, active?: Session[], chat?: boolean): boolean { return this.queue.hasSlot(taskId, active, chat); }
+  slotReason(taskId: string, active?: Session[], chat?: boolean): string | null { return this.queue.slotReason(taskId, active, chat); }
+  chatWaiting(): string[] { return this.queue.chatWaiting(); }
+  pendingMessages(taskId: string): string[] { return this.queue.pendingMessages(taskId); }
+
+  signal(id: string, action: "pause" | "resume" | "stop"): Session { return this.launcher.signal(id, action); }
+  stopAll(): number { return this.launcher.stopAll(); }
+
+  message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
+    const task = this.store.get(taskId);
+    if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${taskId} is ${task.status}; reopen it first`);
+    this.store.message(from, taskId, text);
+    return this.deliver(taskId, text, from.startsWith("human:"));
+  }
+
+  // Hands text to the task's agent without logging it; the caller has already recorded the event.
+  deliver(taskId: string, text: string, human = false): { session: Session | null; queued: boolean } {
+    const task = this.store.get(taskId);
+    const last = this.store.sessionsForTask(taskId).at(-1);
+    const live = !!last && last.status !== "exited";
+    if (live || !this.queue.hasSlot(taskId, undefined, true)) {
+      this.queue.addPending(taskId, { text, human });
+      if (!live) this.waitForSlot(taskId);
+      this.onChange();
+      return { session: live ? last : null, queued: true };
+    }
+    return { session: this.launcher.resume(task, [{ text, human }]), queued: false };
+  }
+
+  private waitForSlot(taskId: string) {
+    if (this.queue.waitForSlot(taskId)) this.store.update("system", taskId, "Waiting for a slot, next in line");
+  }
+
+  private flushPending(taskId: string) {
+    if (!this.queue.hasPending(taskId)) return;
+    if (!this.queue.hasSlot(taskId, undefined, true)) return this.waitForSlot(taskId);
+    const msgs: FollowUp[] = this.queue.takePending(taskId);
+    try {
+      this.launcher.resume(this.store.get(taskId), msgs);
+    } catch (e) {
+      this.store.update("system", taskId, `could not deliver message to agent: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // Queued chat messages take freed slots ahead of the scheduler; a task whose session is live again gets them on exit.
+  private startWaitingChats(): number {
+    let started = 0;
+    for (const id of this.queue.chatWaiting()) {
+      const active = this.store.activeSessions();
+      if (active.some(s => s.task_id === id)) { this.queue.leaveChatQueue(id); continue; }
+      if (!this.queue.hasSlot(id, active, true)) continue;
+      this.flushPending(id);
+      started++;
+    }
+    return started;
+  }
+
+  conversation(taskId: string, activity = false): ConversationItem[] {
+    return conversation(this.store, taskId, activity, { messages: this.queue.pendingMessages(taskId), nextInLine: this.queue.isNextInLine(taskId) });
+  }
+
+  graph(): AgentGraphView { return agentGraph(this.store); }
+
+  logPath(id: string) { return sessionLogPath(id); }
+
+  log(id: string, after = 0): { lines: LogLine[]; next: number } {
+    this.store.getSession(id);
+    return readSessionLog(id, after);
+  }
+}

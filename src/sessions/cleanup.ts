@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeUrl, parseMerge, Store, StoreError, type Project } from "./store.js";
+import { normalizeUrl, parseMerge, Store, type Project, type Session } from "../store.js";
 
 export interface CleanupConfig { patchDir: string }
 
@@ -21,7 +21,7 @@ export interface SweepResult { items: CleanupItem[]; removed: string[]; patches:
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", maxBuffer: 64 << 20 }).toString().trim();
 const tryGit = (cwd: string, args: string[]) => { try { return git(cwd, args); } catch { return null; } };
-const errText = (e: unknown) => (e as { stderr?: Buffer }).stderr?.toString().trim() || (e instanceof Error ? e.message : String(e));
+export const errText = (e: unknown) => (e as { stderr?: Buffer }).stderr?.toString().trim() || (e instanceof Error ? e.message : String(e));
 
 export const taskIdOf = (branch: string | null) => /^task\/([^/]+)$/.exec(branch ?? "")?.[1] ?? null;
 
@@ -114,7 +114,7 @@ export const prFinished = (store: Store, taskId: string): boolean => {
   return !!decision && decision.outcome === "merged" && normalizeUrl(decision.url) === normalizeUrl(url);
 };
 
-const findTask = (store: Store, id: string) => { try { return store.get(id); } catch { return null; } };
+export const findTask = (store: Store, id: string) => { try { return store.get(id); } catch { return null; } };
 
 export const cleanupTask = (store: Store, repo: string, taskId: string, cfg: CleanupConfig, actor = "system"): BranchCleanup => {
   const task = findTask(store, taskId);
@@ -126,7 +126,7 @@ export const cleanupTask = (store: Store, repo: string, taskId: string, cfg: Cle
   return r;
 };
 
-const finished = (status: string) => status === "done" || status === "cancelled";
+export const finished = (status: string) => status === "done" || status === "cancelled";
 
 export const planSweep = (store: Store, project: Project): CleanupItem[] => {
   if (!isGitRepo(project.path)) return [];
@@ -181,44 +181,13 @@ export const runSweep = (store: Store, project: Project, cfg: CleanupConfig, act
   return result;
 };
 
-export class Cleaner {
-  private last: number;
-  private pending = new Set<string>();
-
-  constructor(private store: Store, private cfg: CleanupConfig, private onChange: () => void = () => {}) {
-    this.last = store.lastEventId();
+// The branch keeps the work; a clean worktree is only a checkout and would block the next launch.
+export const releaseWorktree = (store: Store, worktreeDir: string, s: Session) => {
+  if (!s.cwd.startsWith(worktreeDir + "/") || !existsSync(s.cwd)) return;
+  try {
+    if (git(s.cwd, ["status", "--porcelain"]) !== "") return;
+    git(git(s.cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]), ["worktree", "remove", "--force", s.cwd]);
+  } catch (e) {
+    store.update("system", s.task_id, `could not remove worktree ${s.cwd}: ${errText(e)}`);
   }
-
-  tick(): string[] {
-    for (const e of this.store.eventsAfter(this.last)) {
-      this.last = e.id;
-      if ((e.kind === "status" || e.kind === "manual_done") && /^(done|cancelled)(:|$)/.test(e.body)) this.pending.add(e.task_id);
-    }
-    if (!this.pending.size) return [];
-    const busy = new Set(this.store.activeSessions().map((s) => s.task_id));
-    const cleaned: string[] = [];
-    for (const id of [...this.pending]) {
-      const task = findTask(this.store, id);
-      if (!task || !finished(task.status)) { this.pending.delete(id); continue; }
-      if (busy.has(id)) continue;
-      this.pending.delete(id);
-      if (!task.project_id) continue;
-      const project = this.store.getProject(task.project_id);
-      if (!isGitRepo(project.path)) continue;
-      try {
-        const r = cleanupTask(this.store, realpathSync(project.path), id, this.cfg);
-        if (r.removed.length || r.errors.length) cleaned.push(id);
-      } catch (e) {
-        this.store.update("system", id, `cleanup failed: ${e instanceof StoreError ? e.message : errText(e)}`);
-      }
-    }
-    if (cleaned.length) this.onChange();
-    return cleaned;
-  }
-
-  sweepAll(): SweepResult[] {
-    const results = this.store.projects().map((p) => runSweep(this.store, p, this.cfg));
-    if (results.some((r) => r.removed.length)) this.onChange();
-    return results;
-  }
-}
+};
