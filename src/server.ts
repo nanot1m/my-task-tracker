@@ -93,7 +93,10 @@ const board = () => {
   const waiting = new Set(order);
   const chat = new Set(sessions.chatWaiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), next_in_line: chat.has(t.id), slot: waiting.has(t.id) ? sessions.queuedState(t.id, active, order) : null, pickup: waiting.has(t.id) || chat.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => {
+    const slot = sessions.queuedState(t.id, active, order);
+    return { ...t, waiting: slot !== null, next_in_line: chat.has(t.id), slot, pickup: slot !== null || chat.has(t.id) ? null : sessions.pickupReason(t, active) };
+  });
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;

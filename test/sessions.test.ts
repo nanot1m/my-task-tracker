@@ -246,6 +246,51 @@ describe("SessionManager", () => {
     await until(() => !store.activeSessions().length);
   });
 
+  describe("queued reason", () => {
+    it("names an unmet dependency instead of a slot", () => {
+      const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+      const first = store.create("human:a", { title: "schema migration" });
+      const second = store.create("human:a", { title: "second", depends_on: [first.id] });
+      expect(store.events(second.id).at(-1)?.body).toBe(`runs after #${first.id}`);
+      expect(mgr.run("human:a", second.id)).toMatchObject({ queued: true, slot: `waiting for ${first.id} schema migration` });
+      expect(store.get(second.id).last_update).toBe(`queued, waiting for ${first.id} schema migration`);
+      expect(store.events(second.id).at(-1)).toMatchObject({ actor: "system", body: `queued, waiting for ${first.id} schema migration` });
+      expect(mgr.waiting()).toEqual([]);
+      expect(mgr.queuedState(second.id)).toBe(`waiting for ${first.id} schema migration`);
+      expect(mgr.cancelQueued("human:a", second.id)).toMatchObject({ status: "backlog" });
+    });
+
+    it("reports the concurrency cap with the queue position", async () => {
+      const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+      mgr.run("human:a", store.create("human:a", { title: "busy" }).id);
+      const next = store.create("human:a", { title: "next" });
+      expect(mgr.run("human:a", next.id)).toMatchObject({ queued: true, slot: "waiting for a slot (1/1 running), position 1" });
+      expect(store.events(next.id).at(-1)).toMatchObject({ actor: "system", body: "queued, waiting for a slot (1/1 running), position 1" });
+      mgr.stopAll();
+      await until(() => !store.activeSessions().length);
+    });
+
+    it("reports a child held back by its parent", () => {
+      const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+      const goal = store.create("human:a", { title: "goal" });
+      const child = store.create("human:a", { title: "child", parent_id: goal.id, status: "todo" });
+      expect(store.enqueue("system", child.id, true, {})).toBe(true);
+      expect(store.get(goal.id).status).toBe("backlog");
+      expect(mgr.waiting()).toEqual([]);
+      expect(mgr.queuedState(child.id)).toBe("waiting for parent");
+    });
+
+    it("falls back to a generic reason instead of null", () => {
+      const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+      const t = store.create("human:a", { title: "held" });
+      store.enqueue("human:a", t.id, false, {});
+      store.claim("agent:x", t.id);
+      expect(mgr.waiting()).toEqual([]);
+      expect(mgr.queuedState(t.id)).toBe("waiting for a slot");
+      expect(mgr.queuedState(store.create("human:a", { title: "idle" }).id)).toBeNull();
+    });
+  });
+
   it("cancelling a queued launch removes it from the queue and returns the task to Backlog", async () => {
     const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
     const busy = store.create("human:a", { title: "busy" });

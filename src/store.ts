@@ -564,9 +564,11 @@ export class Store {
       if (this.dependsOn(dependency, id)) throw new StoreError(`#${dependency} already runs after #${id}`);
     }
     this.transaction(() => {
+      const before = this.dependencies(id);
       this.db.prepare("DELETE FROM task_dependencies WHERE task_id = ?").run(id);
       for (const dependency of wanted) this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
-      this.log(id, actor, "update", wanted.length ? `runs after ${wanted.map((d) => "#" + d).join(", ")}` : "runs in any order");
+      const after = this.dependencies(id);
+      if (before.join() !== after.join()) this.log(id, actor, "update", after.length ? `runs after ${after.map((d) => "#" + d).join(", ")}` : "runs in any order");
     });
     return this.get(id);
   }
@@ -695,6 +697,7 @@ export class Store {
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       this.log(id, actor, "created", title);
+      if (dependencies.size) this.log(id, actor, "update", `runs after ${[...dependencies].map((d) => "#" + d).join(", ")}`);
     });
     return this.get(id);
   }
@@ -1203,7 +1206,12 @@ export class Store {
       del("polls WHERE task_id IN (%)");
       del("sessions WHERE task_id IN (%)");
       del("scheduling WHERE task_id IN (%)");
+      const dependents = (this.db.prepare(`SELECT DISTINCT task_id FROM task_dependencies WHERE prerequisite IN (${marks}) AND task_id NOT IN (${marks})`).all(...ids, ...ids) as { task_id: string }[]).map((r) => r.task_id);
       del("task_dependencies WHERE task_id IN (%) OR prerequisite IN (%)", [...ids, ...ids]);
+      for (const dependent of dependents) {
+        const rest = this.dependencies(dependent);
+        this.log(dependent, actor, "update", rest.length ? `runs after ${rest.map((d) => "#" + d).join(", ")}` : "runs in any order");
+      }
       del("events WHERE task_id IN (%)");
       del("tasks WHERE id IN (%)");
       const [root, ...children] = tasks as [Task, ...Task[]];

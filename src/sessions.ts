@@ -264,10 +264,20 @@ export class SessionManager {
     return inGoal >= max_per_goal ? `waiting for a slot (${inGoal}/${max_per_goal} running under this parent task)` : null;
   }
 
-  // Why a queued task has not started, with its place in the launch order; null once it is no longer waiting.
+  // A queued launch may sit outside the launch order while a dependency or its parent holds it back.
+  isQueued(id: string, order = this.waiting()): boolean {
+    if (order.includes(id)) return true;
+    const task = this.store.get(id);
+    return !!this.store.scheduling(id) && task.status !== "done" && task.status !== "cancelled";
+  }
+
+  // Why a queued task has not started; null once it is no longer queued. Never null while queued.
   queuedState(id: string, active = this.store.activeSessions(), order = this.waiting()): string | null {
+    if (!this.isQueued(id, order)) return null;
+    const deps = this.store.unmetDependencies(id);
+    if (deps.length) return deps.map((d) => `waiting for ${d} ${this.store.get(d).title}`).join(", ");
     const position = order.indexOf(id);
-    if (position < 0) return null;
+    if (position < 0) return this.store.scheduling(id)?.automatic ? "waiting for parent" : "waiting for a slot";
     return `${this.slotReason(id, active) ?? "waiting for a slot"}, position ${position + 1}`;
   }
 
@@ -275,13 +285,13 @@ export class SessionManager {
   run(actor: string, id: string, opts: Parameters<SessionManager["launch"]>[1] = {}): Session | Task | QueuedLaunch {
     if (opts.onResolved) return this.launch(id, opts);
     if (!this.store.list({ parent_id: id }).length) {
-      if (this.slotReason(id)) {
+      if (this.slotReason(id) || !this.store.ready(id)) {
         this.assertLaunchable(id, false);
         if (this.store.activeSessions().some((s) => s.task_id === id)) throw new StoreError(`task ${id} already has a running session`);
         if (opts.model !== undefined && (typeof opts.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$/.test(opts.model))) throw new StoreError("invalid model id");
         this.store.enqueue(actor, id, false, { agent: opts.agent, model: opts.model, parent: opts.parent });
-        const state = this.queuedState(id)!;
-        this.store.update(actor, id, `queued, ${state}`);
+        const state = this.queuedState(id) ?? "waiting for a slot";
+        this.store.update("system", id, `queued, ${state}`);
         this.onChange();
         return { ...this.store.get(id), queued: true, slot: state };
       }
@@ -302,7 +312,7 @@ export class SessionManager {
   }
 
   cancelQueued(actor: string, id: string): Task {
-    if (!this.waiting().includes(id)) throw new StoreError(`task ${id} is not queued`);
+    if (!this.isQueued(id)) throw new StoreError(`task ${id} is not queued`);
     const task = this.store.dequeue(actor, id);
     this.onChange();
     return task;
