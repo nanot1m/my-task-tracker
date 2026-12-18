@@ -5,7 +5,7 @@ import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
-import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
+import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
@@ -36,6 +36,8 @@ export interface Task {
   session: { started_at: string; ended_at: string | null; id: string; agent: Agent; model: string | null; status: "running" | "paused" | "exited"; exit_code: number | null; exit_reason: string | null } | null;
   waiting: boolean;
   pickup: string | null;
+  depends_on: string[];
+  blocked_by: string[];
   conflict_resolution: "resolving" | "manual" | null;
 }
 interface PrStatus {
@@ -625,6 +627,23 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
+function DependsOn({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const siblings = siblingsOf(t, all);
+  const deps = t.depends_on ?? [];
+  const toggle = (id: string, on: boolean) => task(t.id, "dependencies", { depends_on: on ? [...deps, id] : deps.filter((d) => d !== id) });
+  if (!siblings.length) return null;
+  return <span className="depends-on">
+    {deps.length > 0 && <small>after {deps.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</small>}
+    <button type="button" className="quiet" aria-expanded={editing} aria-label={`Set what ${t.title} runs after`} onClick={() => setEditing((v) => !v)}>{editing ? "Done" : deps.length ? "Edit" : "Runs after…"}</button>
+    {editing && <ul className="dependency-picker">
+      {siblings.map((sib) => <li key={sib.id}><label>
+        <input type="checkbox" checked={deps.includes(sib.id)} onChange={(e) => toggle(sib.id, e.target.checked)} /> {sib.title} <span className="detail-id">#{sib.id}</span>
+      </label></li>)}
+    </ul>}
+  </span>;
+}
+
 function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void; onOpen: (id: string) => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
@@ -672,6 +691,7 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
         </div>
         <h2><TaskTitle title={t.title} /></h2>
         <ChildProgress parent={t} tasks={children} />
+        <div className="order"><DependsOn t={t} all={parents} onOpen={onOpen} /></div>
         <div className="meta">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />
@@ -714,14 +734,15 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>
+            <ol className="subtasks">{orderChildren(children).map((c) => <li key={c.id} className={c.status}>
               <TaskLink id={c.id} onOpen={onOpen} className="title">{c.title}</TaskLink>
               <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
               <Actor id={c.assignee} />
               {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
               <span className="detail-id">#{c.id}</span>
               <small>{childReason(c)}</small>
-            </li>)}</ul>
+              <DependsOn t={c} all={parents} onOpen={onOpen} />
+            </li>)}</ol>
           </div>
         )}
         <ol className="timeline">

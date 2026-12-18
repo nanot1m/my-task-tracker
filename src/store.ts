@@ -142,6 +142,8 @@ export interface PrStatus {
 export interface CachedPrStatus extends PrStatus { fetched_at: string }
 
 export interface BoardTask extends Task {
+  depends_on: string[];
+  blocked_by: string[];
   artifacts: { label: string | null; url: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;
@@ -491,6 +493,52 @@ export class Store {
       WHERE d.task_id = ? AND t.status != 'done' ORDER BY t.created_at`).all(id) as { id: string }[]).map((r) => r.id);
   }
 
+  dependencies(id: string): string[] {
+    return (this.db.prepare(`SELECT t.id FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      WHERE d.task_id = ? ORDER BY t.position, t.created_at`).all(id) as { id: string }[]).map((r) => r.id);
+  }
+
+  setDependencies(actor: string, id: string, dependsOn: string[]): Task {
+    const task = this.get(id);
+    if (!Array.isArray(dependsOn) || dependsOn.some((d) => typeof d !== "string")) throw new StoreError("depends_on must be an array of task IDs");
+    const wanted = [...new Set(dependsOn)];
+    for (const dependency of wanted) {
+      if (dependency === id) throw new StoreError("a task cannot depend on itself");
+      this.get(dependency);
+      for (let ancestor = task.parent_id; ancestor; ancestor = this.get(ancestor).parent_id)
+        if (ancestor === dependency) throw new StoreError("cannot depend on an ancestor");
+      if (this.dependsOn(dependency, id)) throw new StoreError(`#${dependency} already runs after #${id}`);
+    }
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM task_dependencies WHERE task_id = ?").run(id);
+      for (const dependency of wanted) this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
+      this.log(id, actor, "update", wanted.length ? `runs after ${wanted.map((d) => "#" + d).join(", ")}` : "runs in any order");
+    });
+    return this.get(id);
+  }
+
+  private dependsOn(id: string, target: string, seen = new Set<string>()): boolean {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return this.dependencies(id).some((d) => d === target || this.dependsOn(d, target, seen));
+  }
+
+  unfinishedChildren(id: string): Task[] {
+    return this.list({ parent_id: id }).filter((c) => c.status !== "done" && c.status !== "cancelled");
+  }
+
+  // A parent is only worked on, by a person or a verification agent, after every subtask has finished.
+  private assertChildrenFinished(id: string) {
+    const pending = this.unfinishedChildren(id);
+    if (pending.length) throw new StoreError(`task ${id} has unfinished subtasks: ${pending.map((c) => `#${c.id} "${c.title}"`).join(", ")}`);
+  }
+
+  // Run on a goal with unfinished children queues it without moving it, so its entry is found here rather than in In progress.
+  queued(): Task[] {
+    return this.db.prepare(`SELECT t.* FROM tasks t JOIN scheduling s ON s.task_id = t.id
+      WHERE s.automatic = 0 AND t.status NOT IN ('done', 'cancelled') ORDER BY t.position, t.created_at`).all() as unknown as Task[];
+  }
+
   scheduling(id: string) {
     const row = this.db.prepare("SELECT * FROM scheduling WHERE task_id = ?").get(id);
     return row && {
@@ -515,7 +563,7 @@ export class Store {
     return this.transaction(() => {
       const t = this.get(id);
       if (automatic && (t.status !== "todo" || t.assignee || this.sessionsForTask(id).length)) return false;
-      if (t.status !== "in_progress") this.setStatus(actor, id, "in_progress");
+      if (t.status !== "in_progress" && !this.unfinishedChildren(id).length) this.setStatus(actor, id, "in_progress");
       this.db.prepare("INSERT OR IGNORE INTO scheduling(task_id, automatic, options) VALUES (?, ?, ?)")
         .run(id, Number(automatic), JSON.stringify(options));
       return true;
@@ -533,16 +581,17 @@ export class Store {
   pickup(id: string): boolean {
     return this.transaction(() => {
       const t = this.get(id);
-      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id)) return false;
+      if (t.status !== "todo" || t.assignee || !this.ready(id) || !this.humanReady(id) || this.unfinishedChildren(id).length) return false;
+      const options = this.scheduling(id)?.options ?? {};
       this.setStatus("system", id, "in_progress");
-      return this.reserveLaunch(id);
+      return this.reserveLaunch(id, options);
     });
   }
 
-  reserveLaunch(id: string): boolean {
+  reserveLaunch(id: string, options: object = {}): boolean {
     return this.db.prepare(`INSERT INTO scheduling(task_id, automatic, options, attempted)
-      SELECT id, 0, '{}', 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
-      ON CONFLICT(task_id) DO UPDATE SET attempted = 1 WHERE attempted = 0`).run(id).changes === 1;
+      SELECT id, 0, ?, 1 FROM tasks WHERE id = ? AND status = 'in_progress' AND assignee IS NULL
+      ON CONFLICT(task_id) DO UPDATE SET attempted = 1 WHERE attempted = 0`).run(JSON.stringify(options), id).changes === 1;
   }
 
   create(actor: string, input: CreateInput): Task {
@@ -592,6 +641,7 @@ export class Store {
     if (task.status === "done" || task.status === "cancelled") {
       throw new StoreError(`task ${id} is ${task.status}`);
     }
+    this.assertChildrenFinished(id);
     this.db.prepare("UPDATE tasks SET assignee = ?, status = 'in_progress', updated_at = ? WHERE id = ?").run(actor, now(), id);
     this.log(id, actor, "claimed", "");
     return this.get(id);
@@ -682,7 +732,8 @@ export class Store {
   }
 
   setStatus(actor: string, id: string, status: Status, message?: string, source?: "merge"): Task {
-    this.get(id);
+    const task = this.get(id);
+    if (status === "in_progress" && task.status !== "in_progress") this.assertChildrenFinished(id);
     if (actor.startsWith("agent:") && status === "in_review" && this.scheduling(id)?.attempted) {
       const pending = this.list({ parent_id: id }).find(child => child.status !== "done" || this.awaitingMerge(child.id));
       if (pending) throw new StoreError(`Child ${pending.id} still needs completion or PR merge before review`);
@@ -692,7 +743,18 @@ export class Store {
     this.db.prepare("UPDATE tasks SET status = ?, last_update = COALESCE(?, last_update), updated_at = ? WHERE id = ?")
       .run(status, message ?? null, now(), id);
     this.log(id, actor, manual ? "manual_done" : "status", message ? `${status}: ${message}` : status);
+    if ((status === "done" || status === "cancelled") && task.parent_id) this.readyForVerification(task.parent_id);
     return this.get(id);
+  }
+
+  // The last finished child makes its parent ready: a Backlog parent moves to Todo, keeping the options Run chose.
+  private readyForVerification(id: string) {
+    const parent = this.get(id);
+    if (this.unfinishedChildren(id).length || (parent.status !== "backlog" && parent.status !== "todo")) return;
+    if (parent.status === "todo") { this.update("system", id, "ready for verification"); return; }
+    const entry = this.scheduling(id);
+    this.setStatus("system", id, "todo", "ready for verification");
+    if (entry && !entry.automatic) this.db.prepare("INSERT INTO scheduling(task_id, automatic, options) VALUES (?, 0, ?)").run(id, JSON.stringify(entry.options));
   }
 
   // Reorders skip the event log and updated_at so dragging cards around does not read as task activity.
@@ -904,6 +966,13 @@ export class Store {
     };
     const questions = new Map(this.openQuestions().map((q) => [q.task_id, q.body]));
     const polls = new Map(this.openPolls().map((p) => [p.task_id, p]));
+    const dependsOn = new Map<string, string[]>();
+    const blockedBy = new Map<string, string[]>();
+    for (const d of this.db.prepare(`SELECT d.task_id, d.prerequisite, t.status FROM task_dependencies d JOIN tasks t ON t.id = d.prerequisite
+      ORDER BY t.position, t.created_at`).all() as unknown as { task_id: string; prerequisite: string; status: Status }[]) {
+      dependsOn.set(d.task_id, [...(dependsOn.get(d.task_id) ?? []), d.prerequisite]);
+      if (d.status !== "done") blockedBy.set(d.task_id, [...(blockedBy.get(d.task_id) ?? []), d.prerequisite]);
+    }
     const sessions = new Map<string, Session>();
     for (const s of this.db.prepare("SELECT * FROM sessions ORDER BY started_at").all() as unknown as Session[]) {
       const prev = sessions.get(s.task_id);
@@ -918,7 +987,7 @@ export class Store {
         : this.autoResolveAttempts(t.id, conflicting.url).count >= MAX_AUTO_RESOLVE_ATTEMPTS ? "manual"
         : null;
       return {
-        ...t, artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
+        ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution,
       };
     });
   }

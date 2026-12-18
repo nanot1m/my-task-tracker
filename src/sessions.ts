@@ -211,7 +211,7 @@ export class SessionManager {
   private initialPrompt(task: Task, actor: string, branch: string | null, resumed: boolean) {
     const children = this.store.list({ parent_id: task.id });
     if (!children.length) return prompt(task, actor, branch, resumed);
-    const inputs = children.map(c => ({ id: c.id, title: c.title, artifacts: this.store.artifacts(c.id) }));
+    const inputs = children.filter(c => c.status === "done").map(c => ({ id: c.id, title: c.title, artifacts: this.store.artifacts(c.id) }));
     return `Verify combined work for parent ${task.id} as ${actor}. First call claim_task for ${task.id}.
 Goal: ${task.title}
 ${task.description}
@@ -220,12 +220,15 @@ Inspect child reports and diffs. Fetch the latest integration branch where avail
 Post evidence via post_update including revision, commands, results and coverage gaps. Recheck child statuses and PR merges before reporting success. If anything is missing, unverified or failing, report actionable gaps with child IDs and set_status blocked. Only on full success call set_status in_review for ${task.id}. Never set done.`;
   }
 
-  // Automatic entries are reachable only through their still-running goal.
+  // Automatic entries are reachable only through their still-queued goal; a goal waits in its column until every child has finished.
   private queue(expand: boolean) {
     const leaves: Task[] = [];
     const verification: Task[] = [];
+    const visited = new Set<string>();
     const active = new Set(this.store.activeSessions().map(s => s.task_id));
     const visit = (task: Task) => {
+      if (visited.has(task.id)) return;
+      visited.add(task.id);
       const entry = this.store.scheduling(task.id);
       if (task.assignee || active.has(task.id) || entry?.attempted || !this.store.ready(task.id)) return;
       // Positions are per column, so queued (in_progress) children keep their place ahead of newly ready Todo ones.
@@ -235,45 +238,45 @@ Post evidence via post_update including revision, commands, results and coverage
         return;
       }
       const blockers: string[] = [];
-      let ready = true;
+      let pending = 0;
       for (const child of children) {
-        if (active.has(child.id)) ready = false;
         if (child.status === "done") {
-          if (this.store.awaitingMerge(child.id)) blockers.push(child.id + " awaiting confirmed PR merge");
+          if (active.has(child.id)) pending++;
+          else if (this.store.awaitingMerge(child.id)) blockers.push(child.id + " awaiting confirmed PR merge");
           continue;
         }
-        ready = false;
-        if (child.status === "blocked" || child.status === "cancelled") {
-          blockers.push(child.id + " " + child.status);
+        if (child.status === "cancelled") continue;
+        pending++;
+        if (child.status === "blocked") {
+          blockers.push(child.id + " blocked");
         } else if (child.status === "in_progress" && !active.has(child.id)) {
           const last = this.store.sessionsForTask(child.id).at(-1);
           if (last || this.store.scheduling(child.id)?.attempted)
             blockers.push(child.id + (last?.exit_code === 0 ? " ended without completion" : " failed or stopped"));
         }
         if (child.assignee || active.has(child.id)) continue;
-        if (expand && child.status === "todo" && this.store.ready(child.id)) {
-          if (this.store.enqueue("system", child.id, true, entry?.options ?? {})) visit(this.store.get(child.id));
-        } else if (child.status === "in_progress" && this.store.scheduling(child.id)?.automatic) {
-          visit(child);
-        }
+        if (this.store.scheduling(child.id)?.automatic) visit(child);
+        else if (expand && child.status === "todo" && this.store.ready(child.id) && this.store.enqueue("system", child.id, true, entry?.options ?? {})) visit(this.store.get(child.id));
       }
-      if (blockers.length) {
-        const message = "Verification waiting on " + blockers.sort().join(", ");
-        if (expand && task.last_update !== message) {
-          this.store.update("system", task.id, message);
-          this.onChange();
-        }
-      } else if (ready) verification.push(task);
+      const message = blockers.length ? "Verification waiting on " + blockers.sort().join(", ")
+        : pending ? `Waiting on ${pending} of ${children.length} subtasks` : null;
+      if (!message) {
+        verification.push(task);
+      } else if (expand && task.last_update !== message) {
+        this.store.update("system", task.id, message);
+        this.onChange();
+      }
     };
     for (const task of this.store.list({ status: "in_progress" })) {
       if (!this.store.scheduling(task.id)?.automatic) visit(task);
     }
+    for (const task of this.store.queued()) visit(task);
     const pickups: Task[] = [];
     for (const stale of this.store.list({ status: "todo" })) {
       const task = this.store.get(stale.id);
       if (task.status !== "todo" || task.assignee || active.has(task.id) || !this.store.ready(task.id) || !this.store.humanReady(task.id)) continue;
       if (!this.store.list({ parent_id: task.id }).length) pickups.push(task);
-      else if (expand && this.store.enqueue("system", task.id, false, {})) visit(this.store.get(task.id));
+      else if (expand && !visited.has(task.id)) { this.store.enqueue("system", task.id, false, {}); visit(this.store.get(task.id)); }
     }
     return this.conflictCandidates(expand).concat(leaves, verification, pickups);
   }
@@ -342,6 +345,9 @@ Post evidence via post_update including revision, commands, results and coverage
     if (task.status !== "todo" || task.assignee || active.some((s) => s.task_id === task.id)) return null;
     const deps = this.store.unmetDependencies(task.id);
     if (deps.length) return `waiting on ${deps.map((id) => "#" + id).join(", ")}`;
+    const children = this.store.list({ parent_id: task.id });
+    const pending = children.filter((c) => c.status !== "done" && c.status !== "cancelled").length;
+    if (pending) return `waiting on ${pending} of ${children.length} subtasks`;
     if (!this.store.humanReady(task.id)) return "ran before · move to Todo again to retry";
     return this.hasSlot(task.id, active) ? "ready for automatic pickup" : "waiting for slot";
   }

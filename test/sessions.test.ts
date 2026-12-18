@@ -183,7 +183,7 @@ describe("SessionManager", () => {
     await until(() => store.activeSessions().length === 0);
   });
 
-  it.each(["run", "status"])("schedules ready descendants in parallel via %s", async mode => {
+  it.each(["run", "todo"])("schedules ready descendants in parallel via %s and leaves the goal in its column", async mode => {
     const { store, mgr } = setup("sleep 5");
     const goal = store.create("human:a", { title: "goal" });
     const child = (title: string, parent_id = goal.id) => store.create("human:a", { title, parent_id, status: "todo" });
@@ -200,10 +200,16 @@ describe("SessionManager", () => {
     const blocked = child("blocked");
     store.setStatus("human:a", blocked.id, "blocked");
     if (mode === "run") mgr.run("human:a", goal.id, { agent: "codex" });
-    else store.setStatus("human:a", goal.id, "in_progress");
+    else store.setStatus("human:a", goal.id, "todo");
     mgr.schedule();
     expect(store.activeSessions().map(s => s.task_id)).toEqual([first.id, second.id]);
     expect(mgr.waiting()).toEqual([third.id]);
+    expect(store.get(goal.id).status).toBe(mode === "run" ? "backlog" : "todo");
+    expect(store.get(goal.id).last_update).toBe(`Verification waiting on ${blocked.id} blocked`);
+    expect(store.sessionsForTask(goal.id)).toEqual([]);
+    expect(() => store.setStatus("human:a", goal.id, "in_progress")).toThrow(new RegExp(`unfinished subtasks: .*#${third.id} "third"`));
+    expect(() => store.move("human:a", goal.id, { status: "in_progress" })).toThrow(/unfinished subtasks/);
+    expect(() => store.claim("human:a", goal.id)).toThrow(/unfinished subtasks/);
     expect(store.get(dependent.id).status).toBe("todo");
     expect(store.get(unrelated.id).status).toBe("backlog");
     expect(store.get(parked.id).status).toBe("backlog");
@@ -224,7 +230,8 @@ describe("SessionManager", () => {
     const child = store.create("human:a", { title: "implementation", parent_id: goal.id, status: "todo" });
     mgr.run("human:a", goal.id);
     await until(() => !store.activeSessions().length);
-    for (const status of ["in_progress", "blocked", "cancelled"] as const) {
+    expect(store.get(goal.id).status).toBe("backlog");
+    for (const status of ["in_progress", "blocked"] as const) {
       store.setStatus("human:a", child.id, status);
       expect(mgr.schedule()).toEqual([]);
       expect(store.get(goal.id).last_update).toContain(status === "in_progress" ? "failed" : status);
@@ -236,12 +243,15 @@ describe("SessionManager", () => {
     store.addArtifact("agent:a", child.id, url);
     expect(mgr.schedule()).toEqual([]);
     store.setStatus("human:a", child.id, "done");
+    expect(store.get(goal.id).status).toBe("todo");
+    expect(store.events(goal.id).at(-1)?.body).toBe("todo: ready for verification");
     expect(mgr.schedule()).toEqual([]);
     expect(store.get(goal.id).last_update).toContain("awaiting confirmed PR merge");
     store.recordMerge("system", child.id, { url, outcome: "merged", auto: false, reason: null });
     fakeClaude(dir, `echo "$@" > ${dir}/verification`);
     const restart = () => new SessionManager(new Store(cfg.dbPath), cfg, () => {});
     expect(restart().schedule().map(s => s.task_id)).toEqual([goal.id]);
+    expect(store.get(goal.id).status).toBe("in_progress");
     expect(mgr.schedule()).toEqual([]);
     await until(() => !store.activeSessions().length);
     const instructions = readFileSync(join(dir, "verification"), "utf8");
@@ -361,9 +371,69 @@ describe("SessionManager", () => {
     expect(mgr.waiting()).toEqual([ready.id]);
     expect(store.get(goal.id).status).toBe("todo");
     expect(mgr.schedule().map(s => s.task_id)).toEqual([ready.id]);
-    expect(store.get(goal.id).status).toBe("in_progress");
+    expect(store.get(goal.id).status).toBe("todo");
+    expect(mgr.pickupReason(store.get(goal.id))).toBe("waiting on 2 of 2 subtasks");
     expect(store.get(later.id).status).toBe("backlog");
     expect(mgr.schedule()).toEqual([]);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("verifies a goal once the last child is done or cancelled, keeping the agent Run chose", async () => {
+    const { dir, store, mgr } = setup("true");
+    const file = join(dir, "args.txt");
+    fakeClaude(dir, `printf '%s\n' "$@" > ${file}`, "codex");
+    const goal = store.create("human:a", { title: "goal" });
+    const a = store.create("human:a", { title: "a", parent_id: goal.id });
+    const b = store.create("human:a", { title: "b", parent_id: goal.id });
+    mgr.run("human:a", goal.id, { agent: "codex" });
+    expect(store.get(goal.id)).toMatchObject({ status: "backlog", last_update: "Waiting on 2 of 2 subtasks" });
+    store.setStatus("human:a", a.id, "cancelled");
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.get(goal.id)).toMatchObject({ status: "backlog", last_update: "Waiting on 1 of 2 subtasks" });
+    store.setStatus("human:a", b.id, "done");
+    expect(store.get(goal.id)).toMatchObject({ status: "todo", last_update: "ready for verification" });
+    expect(mgr.pickupReason(store.get(goal.id))).toBe("ready for automatic pickup");
+    const [session] = mgr.schedule();
+    expect(session).toMatchObject({ task_id: goal.id, agent: "codex" });
+    expect(store.get(goal.id).status).toBe("in_progress");
+    await until(() => !store.activeSessions().length);
+    expect(readFileSync(file, "utf8")).toContain(`Verify combined work for parent ${goal.id}`);
+    expect(store.sessionsForTask(goal.id)).toHaveLength(1);
+    expect(mgr.schedule()).toEqual([]);
+  });
+
+  it("starts verification from Run on a goal whose children are all finished", async () => {
+    const { store, mgr } = setup("true");
+    const goal = store.create("human:a", { title: "goal" });
+    const child = store.create("human:a", { title: "child", parent_id: goal.id });
+    store.setStatus("human:a", child.id, "done");
+    expect(store.get(goal.id).status).toBe("todo");
+    store.setStatus("human:a", goal.id, "backlog");
+    expect(mgr.run("human:a", goal.id).status).toBe("in_progress");
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([goal.id]);
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("runs children in dependency order and explains what a waiting child is blocked by", async () => {
+    const { store, mgr } = setup("sleep 5");
+    const goal = store.create("human:a", { title: "goal" });
+    const first = store.create("human:a", { title: "first", parent_id: goal.id, status: "todo" });
+    const second = store.create("human:a", { title: "second", parent_id: goal.id, status: "todo" });
+    store.setDependencies("human:a", second.id, [first.id]);
+    expect(() => store.setDependencies("human:a", first.id, [second.id])).toThrow(/already runs after/);
+    expect(() => store.setDependencies("human:a", first.id, [goal.id])).toThrow(/ancestor/);
+    expect(store.events(second.id).at(-1)?.body).toBe(`runs after #${first.id}`);
+    mgr.run("human:a", goal.id);
+    expect(store.activeSessions().map(s => s.task_id)).toEqual([first.id]);
+    expect(store.get(second.id).status).toBe("todo");
+    expect(mgr.pickupReason(store.get(second.id))).toBe(`waiting on #${first.id}`);
+    expect(store.board().find(t => t.id === second.id)).toMatchObject({ depends_on: [first.id], blocked_by: [first.id] });
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    store.setStatus("human:a", first.id, "done");
+    expect(store.board().find(t => t.id === second.id)).toMatchObject({ depends_on: [first.id], blocked_by: [] });
+    expect(mgr.schedule().map(s => s.task_id)).toEqual([second.id]);
     mgr.stopAll();
     await until(() => !store.activeSessions().length);
   });
