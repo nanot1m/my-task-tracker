@@ -1,3 +1,5 @@
+import { Log, type Task as BoardTask } from "./App";
+import { attentionReason } from "./activity";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { TopBar } from "./shell";
@@ -18,9 +20,9 @@ interface Node {
   ended_at: string | null;
 }
 interface Graph { nodes: Node[]; edges: { from: string; to: string }[] }
-interface BoardTask { id: string; title: string; parent_id: string | null }
 
-const W = 220, H = 58, GX = 36, GY = 28, PAD = 24, GROUP_H = 30, GROUP_GAP = 20;
+
+const W = 260, H = 58, GX = 36, GY = 28, PAD = 24, GROUP_H = 30, GROUP_GAP = 20;
 
 const colour = (n: Node) => {
   if (n.status === "running") return "var(--ok)";
@@ -87,6 +89,9 @@ function layout(g: Graph, tasks: Map<string, BoardTask>) {
 }
 
 export function Agents() {
+  const [view, setView] = useState<"Current" | "History" | "Graph">("Current");
+  const [selected, inspect] = useState<string | null>(null);
+  const [boardLive, setBoardLive] = useState(false);
   const [graph, setGraph] = useState<Graph | null>(null);
   const [tasks, setTasks] = useState(new Map<string, BoardTask>());
   const [connected, setConnected] = useState(false);
@@ -101,29 +106,67 @@ export function Agents() {
     es.onmessage = (e) => { setGraph(JSON.parse(e.data)); setConnected(true); };
     es.onerror = () => setConnected(false);
     const board = new EventSource("/api/stream");
+    board.onopen = () => setBoardLive(true);
+    board.onerror = () => setBoardLive(false);
     board.onmessage = (e) => setTasks(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t])));
     return () => { es.close(); board.close(); };
   }, []);
 
-  const lay = useMemo(() => (graph ? layout(graph, tasks) : null), [graph, tasks]);
+  const lay = useMemo(() => (graph && view === "Graph" ? layout(graph, tasks) : null), [graph, tasks, view]);
   const title = (id: string) => tasks.get(id)?.title ?? id;
-  const stat = useMemo(() => {
-    if (!graph) return "";
-    const active = graph.nodes.filter((n) => n.status !== "exited");
-    const per = (["claude", "codex"] as Agent[]).map((a) => `${active.filter((n) => n.agent === a).length} ${AGENT_NAMES[a]}`).join(", ");
-    return `${active.length} active of ${graph.nodes.length} (${per})`;
-  }, [graph]);
+  const nodes = graph?.nodes ?? [];
+  const session = nodes.find(n => n.id === selected);
+  const attention = (n: Node) => {
+    const t = tasks.get(n.task_id);
+    return t?.session?.id === n.id && attentionReason(t);
+  };
+  const recent = [...nodes].reverse();
+  const urgent = recent.filter(attention);
+  const running = recent.filter(n => n.status !== "exited" && !attention(n));
+  const history = recent.filter(n => n.status === "exited");
+  const section = (heading: string, rows: Node[]) => rows.length > 0 && (
+    <section className="agent-group">
+      <h2>{heading} · {rows.length}</h2>
+      {rows.map(n => {
+        const t = tasks.get(n.task_id);
+        const current = t?.session?.id === n.id;
+        const reason = attention(n);
+        const update = current && (t.question || (t.poll?.status === "open" && t.poll.question) ||
+          (t.merge?.outcome === "failed" && t.merge.reason) || t.last_update);
+        return <article key={n.id}>
+          <div><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code>
+            <div style={{ color: colour(n) }}>{label(n)}</div>
+          </div>
+          <div><strong>{title(n.task_id)}</strong>
+            <div>{n.task_id} {reason ? <b style={{ color: "var(--warn)" }}>· {reason}</b> : current && <>· {t.status.replace("_", " ")}</>} {update && <>· {update}</>}</div>
+          </div>
+          <time>{n.ended_at ? "Ended" : "Started"} {new Date(n.ended_at ?? n.started_at).toLocaleString()}</time>
+          <button onClick={() => inspect(n.id)}>Inspect</button>
+        </article>;
+      })}
+    </section>
+  );
 
   return (
     <>
-      <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={select} connected={connected}
-        right={<span className="stat">{stat}</span>} />
-      {!connected && graph && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
-      {!graph || !lay ? <main className="graph" aria-busy><div className="graph-skeleton"><SkeletonLines n={4} /></div></main>
-        : !graph.nodes.length ? <main className="graph"><EmptyState icon={<Bot />} title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
-        : (
-        <main className="graph">
-          <svg width={lay.width} height={lay.height}>
+      <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={select} connected={connected && boardLive}
+        right={<span className="stat">{graph && `${nodes.filter(n => n.status === "running").length} running · ${urgent.length} need attention`}</span>} />
+      {(!connected || !boardLive) && graph && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
+      {!graph ? <main className="graph" aria-busy><div className="graph-skeleton"><SkeletonLines n={4} /></div></main>
+        : !nodes.length ? <main className="graph"><EmptyState icon={<Bot />} title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
+        : <>
+        <nav className="agent-tabs" aria-label="Agent views">
+          {(["Current", "History", "Graph"] as const).map(v =>
+            <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}
+        </nav>
+        <main className="graph" key={view}>
+          {view === "Current" && <>
+            {section("Needs attention", urgent)}
+            {section("Active sessions", running)}
+            {!urgent.length && !running.length && <EmptyState icon={<Bot />} title="No current sessions" hint="Open History to inspect past sessions." />}
+          </>}
+          {view === "History" && (history.length ? section("Exited sessions", history) : <p>No exited sessions yet.</p>)}
+          {lay && <svg width={lay.width} height={lay.height}>
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0L10 5L0 10z" fill="var(--muted)" />
@@ -144,7 +187,10 @@ export function Agents() {
             {graph.nodes.map((n) => {
               const p = lay.pos.get(n.id)!;
               return (
-                <g key={n.id} className={`node ${n.status}`} transform={`translate(${p.x} ${p.y})`}>
+                <g key={n.id} role="button" tabIndex={0} aria-label={`Inspect ${n.id} · ${title(n.task_id)}`}
+                  onClick={() => inspect(n.id)} onKeyDown={e => {
+                    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inspect(n.id); }
+                  }} className={`node ${n.status}`} transform={`translate(${p.x} ${p.y})`}>
                   <title>{`agent:${n.id} (${AGENT_NAMES[n.agent]})\n${title(n.task_id)}\n${label(n)}\nstarted ${n.started_at}${n.ended_at ? `\nended ${n.ended_at}` : ""}`}</title>
                   <rect width={W} height={H} rx="10" />
                   <rect width="4" height={H - 16} x="0" y="8" rx="2" fill={colour(n)} />
@@ -155,9 +201,19 @@ export function Agents() {
                 </g>
               );
             })}
-          </svg>
+          </svg>}
         </main>
-      )}
+        </>}
+      {session && <dialog className="agent-inspector" aria-label="Session details" ref={el => { if (el && !el.open) el.showModal(); }} onClose={() => inspect(null)}>
+        <form method="dialog"><button>Close</button></form>
+        <strong>{title(session.task_id)}</strong>
+        <p>{AGENT_NAMES[session.agent]} · agent:{session.id} · {label(session)}</p>
+        <div>Task {session.task_id} {session.parent_id && <>· Parent {session.parent_id}</>}</div>
+        <div>Started {new Date(session.started_at).toLocaleString()}</div>
+        {session.ended_at && <div>Ended {new Date(session.ended_at).toLocaleString()}</div>}
+        <h3>Session log</h3>
+        <Log id={session.id} live={session.status !== "exited"} />
+      </dialog>}
     </>
   );
 }

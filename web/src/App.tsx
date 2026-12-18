@@ -147,7 +147,7 @@ function Avatar({ id }: { id: string | null }) {
   return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? <Bot /> : name.slice(0, 2).toUpperCase()}</span>;
 }
 
-function Log({ id, live }: { id: string; live: boolean }) {
+export function Log({ id, live }: { id: string; live: boolean }) {
   const [lines, setLines] = useState<LogLine[]>([]);
   useEffect(() => {
     setLines([]);
