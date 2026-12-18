@@ -8,7 +8,7 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Chec
 import { ChildProgress, childReason, waitingOn } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
-import { Fragment, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type HTMLAttributes, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { CommandPalette } from "./CommandPalette";
 import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
 import { Chat } from "./Chat";
@@ -97,6 +97,12 @@ function conflictLabel(pr: PrStatus | null) {
   return pr.error ? "Last known conflict" : "Merge conflict";
 }
 
+// Card chips truncate with an ellipsis, so the full text must live in the title.
+function Chip({ className, title, icon, action, children, ...rest }: { className: string; title?: string; icon?: ReactNode; action?: ReactNode; children: ReactNode } & Omit<HTMLAttributes<HTMLSpanElement>, "title" | "children">) {
+  const text = typeof children === "string" ? children : undefined;
+  return <span className={`chip ${className}`} title={title ?? text} {...rest}>{icon}<span className="chip-text">{children}</span>{action}</span>;
+}
+
 function PrStatusChip({ pr, url, autoMerge }: { pr: PrStatus | null; url: string; autoMerge?: boolean }) {
   const am = autoMerge === undefined ? null : `auto-merge ${autoMerge ? "on" : "off"}`;
   if (!pr) return <span className="badge pr-status" title={["Waiting for GitHub status", am, url].filter(Boolean).join("\n")}><GitPullRequest /> …{autoMerge && <Zap aria-label="Auto-merge on" />}</span>;
@@ -116,7 +122,7 @@ function PrStatusChip({ pr, url, autoMerge }: { pr: PrStatus | null; url: string
     {pr.mergeability === "conflicts" ? <TriangleAlert /> : pr.mergeability === "blocked" ? <Ban /> : null}
   </>);
   const tip = [label, ...parts, open ? am : null, pr.error ? `last refresh failed: ${pr.error}` : null, `updated ${ago(pr.fetched_at)}`, url].filter(Boolean).join("\n");
-  return <span className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip}><GitPullRequest /> {label}{icons}{open && autoMerge && <Zap aria-label="Auto-merge on" />}</span>;
+  return <Chip className={`badge pr-status ${tone} ${pr.error ? "stale" : ""}`} role="img" aria-label={tip} title={tip} icon={<GitPullRequest />}>{label}{icons}{open && autoMerge && <Zap aria-label="Auto-merge on" />}</Chip>;
 }
 
 function AutoMergeToggle({ t }: { t: Task }) {
@@ -532,9 +538,19 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
+// Short "Queued · 3/3 running · #2" for the card; the server's long form stays in the tooltip.
+export function queuedLabel(slot: string | null) {
+  const long = `Queued, ${slot ?? "waiting for a slot"}`;
+  if (!slot) return { short: "Queued", long };
+  const running = /\((\d+\/\d+) running/.exec(slot)?.[1] ?? /(\d+) of (\d+) resolving/.exec(slot)?.slice(1, 3).join("/");
+  const position = /position (\d+)$/.exec(slot)?.[1];
+  const short = ["Queued", running && `${running} ${/resolving/.test(slot) ? "resolving" : "running"}`, position && `#${position}`].filter(Boolean).join(" · ");
+  return { short, long };
+}
+
 function queuedReason(t: Task, all: Map<string, Task>, onOpen: (id: string) => void): React.ReactNode {
-  if (t.blocked_by.length) return <>waiting for {t.blocked_by.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</>;
-  return t.slot || "waiting for a slot";
+  if (t.blocked_by.length) return <>Queued · waiting for {t.blocked_by.map((id, i) => <Fragment key={id}>{i > 0 && ", "}<TaskLink id={id} onOpen={onOpen}>{all.get(id)?.title ?? "#" + id}</TaskLink></Fragment>)}</>;
+  return queuedLabel(t.slot).short;
 }
 
 function QueuedBadge({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOpen: (id: string) => void }) {
@@ -542,8 +558,8 @@ function QueuedBadge({ t, all, onOpen }: { t: Task; all: Map<string, Task>; onOp
   if (!t.waiting) return null;
   const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
   return <>
-    <span className="session waiting" title="Agent starts once its dependencies are done and a concurrency slot is free"><Hourglass /> Queued · {queuedReason(t, all, onOpen)}</span>
-    <button className="quiet" title="Remove this task from the launch queue" onClick={cancel}>Cancel queue</button>
+    <Chip className="session waiting" title={`${queuedLabel(t.slot).long}\nAgent starts once its dependencies are done and a concurrency slot is free`} icon={<Hourglass />}
+      action={<button className="chip-action" title="Remove this task from the launch queue" aria-label="Cancel queue" onClick={cancel}><X /></button>}>{queuedReason(t, all, onOpen)}</Chip>
     {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
   </>;
 }
@@ -555,7 +571,7 @@ function PickupBadge({ t }: { t: Task }) {
   const title = hint.tone === "human" ? "Assigned to a person; agents skip it. Unassign to let an agent pick it up."
     : hint.tone === "ready" ? "An agent starts on this card as soon as the scheduler runs. Drag it to Backlog to stop that."
     : "Pickup is queued. Drag the card to Backlog to cancel it.";
-  return <span className={`session pickup ${hint.tone}`} title={title}>{icon} {hint.text}</span>;
+  return <Chip className={`session pickup ${hint.tone}`} title={`${hint.text}\n${title}`} icon={icon}>{hint.text}</Chip>;
 }
 
 function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
@@ -684,11 +700,11 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         <div className="badges">
           {s && <span className={`agent-type ${s.agent}`}>{AGENT_NAMES[s.agent]}</span>}
           {live && <RunState session={s} />}
-          {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
-          {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
+          {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <Chip className="session exited" title={`${outcome(s).text}\nexit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</Chip>}
+          {t.next_in_line ? <Chip className="session waiting" title="Waiting for a slot, next in line\nA chat message is queued; it takes the next slot that frees" icon={<Hourglass />}>Waiting for a slot, next in line</Chip>
             : <QueuedBadge t={t} all={parents} onOpen={onSelect} />}
           <PickupBadge t={t} />
-          {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
+          {needsAnswer && <Chip className="badge warn" icon={<CircleHelp />}>needs answer</Chip>}
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
@@ -700,9 +716,9 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           </a>
           <PrStatusChip pr={prChip.pr} url={prChip.url} autoMerge={t.auto_merge_effective} />
           <AutoMergeToggle t={t} />
-          {t.conflict_resolution === "resolving" ? <span className="badge review"><Wrench /> Resolving conflicts</span>
-            : t.conflict_resolution === "manual" ? <span className="badge danger" title="Automatic conflict resolution gave up; use Resolve conflicts"><TriangleAlert /> needs manual conflict resolution</span>
-            : conflictLabel(prChip.pr) && <span className="badge danger">{conflictLabel(prChip.pr)}</span>}
+          {t.conflict_resolution === "resolving" ? <Chip className="badge review" icon={<Wrench />}>Resolving conflicts</Chip>
+            : t.conflict_resolution === "manual" ? <Chip className="badge danger" title="Needs manual conflict resolution\nAutomatic conflict resolution gave up; use Resolve conflicts" icon={<TriangleAlert />}>needs manual conflict resolution</Chip>
+            : conflictLabel(prChip.pr) && <Chip className="badge danger">{conflictLabel(prChip.pr)!}</Chip>}
         </div>
       )}
       {!prChip && ["backlog", "todo", "in_progress"].includes(t.status) && <div className="badges"><AutoMergeToggle t={t} /></div>}
