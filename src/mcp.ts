@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
 import { defaultActor, defaultDbPath } from "./config.js";
 import { readSessionLog } from "./log.js";
+import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
 
 const store = new Store(defaultDbPath());
@@ -156,6 +157,12 @@ server.registerTool("agent_log", {
   return { session: s, lines: lines.slice(-(tail ?? 40)) };
 }));
 
+if (manage) server.registerTool("delete_task", {
+  annotations: { destructiveHint: true },
+  description: "Permanently delete a task together with its subtasks, event log, polls and session records. Fails while any of them has a running session. Also removes the task's worktree and local branch; any GitHub PR is left as is. Logged in the project git events. Prefer set_status cancelled unless the task was created by mistake.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => run(() => deleteTask(store, actor, id)));
+
 if (manage) server.registerTool("unassign_task", {
   description: "Clear a task's assignee so it can be taken or launched again. Use when the assignee's session is dead.",
   inputSchema: { id: z.string() },
@@ -170,12 +177,6 @@ if (manage) server.registerTool("message_agent", {
   description: "Send a message to the agent working a task: resolve conflicts, address review comments, change approach. Delivered when its current run ends, or resumes the agent in its worktree if it has finished.",
   inputSchema: { id: z.string(), message: z.string() },
 }, ({ id, message }) => board(`/api/tasks/${id}/message`, { message }));
-
-if (manage) server.registerTool("delete_task", {
-  annotations: { destructiveHint: true },
-  description: "Permanently delete a task and all its subtasks. Unlike cancelling, nothing stays on the board. Refused while an agent session runs on the task or a subtask. Removes the task's worktree and local branch; any GitHub PR is left as is. Logged in the project git events.",
-  inputSchema: { id: z.string() },
-}, ({ id }) => board(`/api/tasks/${encodeURIComponent(id)}`, {}, "DELETE"));
 
 if (manage) server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",

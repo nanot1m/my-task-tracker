@@ -41,14 +41,14 @@ describe("deleteTask", () => {
     const goal = store.create("human:a", { title: "goal", project: project.id });
     const child = store.create("human:a", { title: "child", parent_id: goal.id });
     const session = mgr.run("human:a", child.id);
-    expect(() => deleteTask(store, "human:a", goal.id, worktreeDir)).toThrow(new RegExp(`session ${session.id} is running on subtask ${child.id}; stop it first`));
-    expect(() => deleteTask(store, "human:a", child.id, worktreeDir)).toThrow(/is running; stop it first/);
+    expect(() => deleteTask(store, "human:a", goal.id, worktreeDir)).toThrow(new RegExp(`running session \\(${session.id} on subtask ${child.id}\\); stop it first`));
+    expect(() => deleteTask(store, "human:a", child.id, worktreeDir)).toThrow(new RegExp(`task ${child.id} has a running session \\(${session.id}\\); stop it first`));
     expect(store.get(goal.id)).toBeDefined();
 
     mgr.signal(session.id, "stop");
     await until(() => store.getSession(session.id).status === "exited");
     const result = deleteTask(store, "human:a", goal.id, worktreeDir);
-    expect(result.deleted.map((t) => t.id)).toEqual([goal.id, child.id]);
+    expect(result.deleted).toEqual([goal.id, child.id]);
     expect(() => store.get(child.id)).toThrow(/not found/);
     expect(store.findSession(session.id)).toBeNull();
   });
@@ -64,7 +64,7 @@ describe("deleteTask", () => {
     expect(store.ready(other.id)).toBe(false);
 
     const result = deleteTask(store, "human:b", goal.id, worktreeDir);
-    expect(result.deleted.map((t) => t.id).sort()).toEqual([goal.id, child.id, grandchild.id].sort());
+    expect(result.deleted.sort()).toEqual([goal.id, child.id, grandchild.id].sort());
     for (const id of [goal.id, child.id, grandchild.id]) expect(() => store.get(id)).toThrow(/not found/);
     expect(store.openPolls()).toEqual([]);
     expect(store.openQuestions()).toEqual([]);

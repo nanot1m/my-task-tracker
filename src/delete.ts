@@ -7,7 +7,7 @@ import type { Store, Task } from "./store.js";
 
 export const defaultWorktreeDir = () => join(dataDir(), "worktrees");
 
-export interface Deletion { deleted: Task[]; cleanup: string[] }
+export interface Deletion { deleted: string[]; cleanup: string[] }
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 
@@ -53,5 +53,5 @@ export const deleteTask = (store: Store, actor: string, id: string, worktreeDir 
     if (t.project_id) cleanup.push(...cleanupBranch(store.getProject(t.project_id).path, worktreeDir, t));
     for (const s of store.sessionsForTask(t.id)) if (existsSync(sessionLogPath(s.id))) rmSync(sessionLogPath(s.id), { force: true });
   }
-  return { deleted: store.deleteTask(actor, id, cleanup), cleanup };
+  return { ...store.delete(actor, id, cleanup), cleanup };
 };

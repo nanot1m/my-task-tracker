@@ -5,7 +5,7 @@ export const CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-ha
 export const COLUMN_ORDER: Status[] = ["backlog", "todo", "in_progress", "in_review", "blocked", "done"];
 
 export type ActionId =
-  | "run" | "stop" | "take" | "unassign" | "ready" | "backlog" | "done" | "merge" | "resolve" | "cancel" | "reopen"
+  | "run" | "stop" | "take" | "unassign" | "ready" | "backlog" | "done" | "merge" | "resolve" | "cancel" | "reopen" | "delete"
   | "left" | "right" | "up" | "down" | "new" | "subtask";
 
 export interface ActionDef { key: string; label: string; destructive?: boolean }
@@ -22,6 +22,7 @@ export const ACTIONS: Record<ActionId, ActionDef> = {
   resolve: { key: "v", label: "Resolve conflicts" },
   cancel: { key: "x", label: "Cancel", destructive: true },
   reopen: { key: "o", label: "Reopen" },
+  delete: { key: "D", label: "Delete", destructive: true },
   left: { key: "<", label: "Move left" },
   right: { key: ">", label: "Move right" },
   up: { key: "K", label: "Reorder up" },
@@ -56,6 +57,7 @@ export const availableActions = (t: BoardTask | null, column?: Column): ActionId
   if (t.status === "in_review" && canMerge) out.push("merge");
   if (!closed) out.push("done", "cancel");
   if (closed) out.push("reopen");
+  if (!live) out.push("delete");
   if (!closed) {
     const i = COLUMN_ORDER.indexOf(t.status);
     if (i > 0) out.push("left");
@@ -88,6 +90,7 @@ export const confirmMessage = (action: ActionId, t: BoardTask): string | null =>
   switch (action) {
     case "stop": return `Stop the ${t.session?.agent ?? "agent"} session on ${t.id}?`;
     case "cancel": return `Cancel task ${t.id} "${t.title}"?`;
+    case "delete": return `Delete task ${t.id} "${t.title}" with its subtasks and history? This cannot be undone.`;
     case "merge": return pr ? `Squash-merge ${pr.url.replace(/^https:\/\/github\.com\//, "")} and delete its branch?` : null;
     case "done":
     case "right":
@@ -107,10 +110,10 @@ export class ApiError extends Error {}
 export class Mutations {
   constructor(private server: string, private fetchImpl: Fetch = fetch as unknown as Fetch) {}
 
-  async post<T = unknown>(path: string, body: object = {}): Promise<T> {
+  async post<T = unknown>(path: string, body: object = {}, method = "POST"): Promise<T> {
     let r;
     try {
-      r = await this.fetchImpl(`${this.server}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      r = await this.fetchImpl(`${this.server}${path}`, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     } catch (e) {
       throw new ApiError(e instanceof Error ? e.message : String(e));
     }
@@ -122,6 +125,7 @@ export class Mutations {
   }
 
   task = (id: string, action: string, body: object = {}) => this.post(`/api/tasks/${encodeURIComponent(id)}/${action}`, body);
+  delete = (id: string) => this.post(`/api/tasks/${encodeURIComponent(id)}`, {}, "DELETE");
   session = (id: string, action: "pause" | "resume" | "stop") => this.post(`/api/sessions/${encodeURIComponent(id)}/${action}`);
   create = (input: { title: string; description?: string; project?: string; parent_id?: string; status?: "backlog" | "todo" }) => this.post<BoardTask>("/api/tasks", input);
   codexModels = async (): Promise<string[]> => {
@@ -174,6 +178,7 @@ export const perform = async (api: Mutations, { action, task: t, column, launch 
     case "cancel": await status("cancelled"); return;
     case "reopen": await status("backlog"); return;
     case "merge": await api.task(t.id, "merge"); return;
+    case "delete": await api.delete(t.id); return;
     case "left": case "right": {
       const next = COLUMN_ORDER[COLUMN_ORDER.indexOf(t.status) + (action === "left" ? -1 : 1)];
       if (!next) return;

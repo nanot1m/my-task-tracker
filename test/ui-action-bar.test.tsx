@@ -68,7 +68,7 @@ test("help bar, confirmations, launch picker, create form and inline errors", as
   await settle();
 
   // Todo card: help bar lists its actions with keys.
-  expect(plain()).toContain("R Run  m Back to backlog  t Take  d Done  x Cancel  < Move left  > Move right");
+  expect(plain()).toContain("R Run  m Back to backlog  t Take  d Done  x Cancel  D Delete  < Move left  > Move right");
 
   // Non-destructive actions fire immediately.
   stdin.type("t"); await settle();

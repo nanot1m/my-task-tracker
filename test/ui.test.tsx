@@ -58,6 +58,8 @@ test("cursor moves between columns and clamps rows; windows follow the focus", (
   expect(move({ col: 2, row: 4 }, "left", lengths)).toEqual({ col: 1, row: 0 });
   expect(move({ col: 0, row: 0 }, "up", lengths)).toEqual({ col: 0, row: 0 });
   expect(move({ col: 0, row: 0 }, "left", [])).toEqual({ col: 0, row: 0 });
+  expect(move({ col: 2, row: 9 }, "clamp", lengths)).toEqual({ col: 2, row: 4 });
+  expect(move({ col: 0, row: 1 }, "clamp", lengths)).toEqual({ col: 0, row: 1 });
   expect(scrollWindow(6, 6, 5, 0)).toBe(0);
   expect(scrollWindow(6, 2, 0, 0)).toBe(0);
   expect(scrollWindow(6, 2, 2, 0)).toBe(1);
@@ -83,8 +85,9 @@ test("subscribe goes live on SSE and reconnects when the stream ends", async () 
   const calls: string[] = [];
   const boards: unknown[] = [];
   const modes: string[] = [];
-  const fetchImpl = vi.fn(async (url: string | URL | Request) => {
+  const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
+    if (init?.method === "DELETE") return Response.json({ deleted: [u.split("/").pop()] });
     calls.push(u);
     if (u.endsWith("/api/stream")) return calls.filter((c) => c.endsWith("/api/stream")).length === 1 ? sseResponse(['[{"id":"a"}]']) : sseResponse(['[{"id":"b"}]'], true);
     throw new Error(`unexpected ${u}`);
@@ -203,6 +206,14 @@ test("app renders columns, cards and a detail pane, and navigates with keys", as
   expect(plain()).toContain("⚙6a6dc1 update writing tests");
   stdin.type("\u001b"); await settle();
   expect(plain()).not.toContain("timeline");
+
+  stdin.type("D"); await settle();
+  expect(plain()).toContain("Delete task t1");
+  stdin.type("n"); await settle();
+  expect(plain()).not.toContain("Delete task t1");
+  expect(fetchImpl).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: "DELETE" }));
+  stdin.type("D"); await settle(); stdin.type("y"); await settle();
+  expect(fetchImpl).toHaveBeenCalledWith("http://x/api/tasks/t1", expect.objectContaining({ method: "DELETE" }));
 
   stdout.columns = 50;
   stdout.emit("resize"); await settle();

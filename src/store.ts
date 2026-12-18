@@ -1062,12 +1062,13 @@ export class Store {
     const live = this.activeSessions().find((s) => ids.has(s.task_id));
     if (live) {
       const where = live.task_id === id ? "" : ` on subtask ${live.task_id}`;
-      throw new StoreError(`cannot delete task ${id}: agent session ${live.id} is ${live.status}${where}; stop it first`);
+      throw new StoreError(`task ${id} has a running session (${live.id}${where}); stop it first`);
     }
     return tasks;
   }
 
-  deleteTask(actor: string, id: string, notes: string[] = []): Task[] {
+  // Deleting removes the whole subtree with its history; running sessions must be stopped first.
+  delete(actor: string, id: string, notes: string[] = []): { deleted: string[] } {
     return this.transaction(() => {
       const tasks = this.assertDeletable(id);
       const ids = tasks.map((t) => t.id);
@@ -1086,7 +1087,7 @@ export class Store {
         const body = [`deleted task ${root.id} "${root.title}"`, children.length ? `with ${children.length} subtask${children.length === 1 ? "" : "s"}: ${children.map((c) => c.id).join(", ")}` : "", ...notes].filter(Boolean).join("; ");
         this.logGitAction(root.project_id, actor, "delete-task", body, true);
       }
-      return tasks;
+      return { deleted: ids };
     });
   }
 

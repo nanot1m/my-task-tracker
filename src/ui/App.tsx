@@ -4,6 +4,7 @@ import type { Event, Project, Status, Task } from "../store.js";
 import { Api, subscribe, type Mode } from "./client.js";
 import { Mutations } from "./actions.js";
 import { useTaskActions } from "./ActionBar.js";
+import { LogPane, PlannerChat, TaskChat } from "./ChatPane.js";
 import {
   ago, assignees, COLUMNS, cycle, EMPTY_FILTERS, filterTasks, holder, kindGlyph, move, prChip, scrollWindow, usesColor,
   type Cursor, type Filters, type Tone, type UiTask,
@@ -12,6 +13,9 @@ import {
 const COL_WIDTH = 34;
 const CARD_HEIGHT = 7;
 const DETAIL_WIDTH = 56;
+const CHAT_WIDTH = 72;
+
+type Pane = { kind: "detail" | "task" | "log"; id: string } | { kind: "planner"; projectId: string };
 const COLOR = usesColor();
 
 const TONE: Record<Tone, string> = { ok: "green", danger: "red", warn: "yellow", review: "cyan", muted: "gray" };
@@ -127,7 +131,7 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
   const [search, setSearch] = useState(false);
   const [cursor, setCursor] = useState<Cursor>({ col: 1, row: 0 });
   const [colStart, setColStart] = useState(0);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [pane, setPane] = useState<Pane | null>(null);
 
   useEffect(() => {
     api.projects().then((ps) => {
@@ -142,13 +146,17 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
   const shown = useMemo(() => filterTasks(tasks, filters, projectId), [tasks, filters, projectId]);
   const byStatus = useMemo(() => COLUMNS.map((c) => shown.filter((t) => t.status === c.status)), [shown]);
   const lengths = byStatus.map((c) => c.length);
-  const safe = move(cursor, "up", lengths);
+  const safe = move(cursor, "clamp", lengths);
   const selected = byStatus[safe.col]?.[safe.row];
-  const detail = detailId ? all.get(detailId) ?? null : null;
+  const paneTask = pane && pane.kind !== "planner" ? all.get(pane.id) ?? null : null;
+  const detail = pane?.kind === "detail" ? paneTask : null;
+  const paneWidth = pane?.kind === "detail" ? DETAIL_WIDTH : CHAT_WIDTH;
+  const open = pane !== null && (pane.kind === "planner" || paneTask !== null);
+  const typing = open && (pane.kind === "task" || pane.kind === "planner");
 
-  const sideBySide = termWidth >= COL_WIDTH * 2 + DETAIL_WIDTH + 2;
-  const showBoard = !detail || sideBySide;
-  const boardWidth = detail && sideBySide ? termWidth - DETAIL_WIDTH : termWidth;
+  const sideBySide = termWidth >= COL_WIDTH * 2 + paneWidth + 2;
+  const showBoard = !open || sideBySide;
+  const boardWidth = open && sideBySide ? termWidth - paneWidth : termWidth;
   const visibleCols = Math.max(1, Math.floor(boardWidth / COL_WIDTH));
   const nextColStart = scrollWindow(COLUMNS.length, visibleCols, safe.col, colStart);
   useEffect(() => { if (nextColStart !== colStart) setColStart(nextColStart); }, [nextColStart, colStart]);
@@ -169,11 +177,20 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
       else if (input && !key.ctrl && !key.meta) setFilters((f) => ({ ...f, query: f.query + input }));
       return;
     }
-    if (actions.onInput(input, key)) return;
-    if (input === "q" || (key.ctrl && input === "c")) { if (detail) setDetailId(null); else exit(); return; }
-    if (key.escape) { setDetailId(null); return; }
-    if (key.return) { if (detail) setDetailId(null); else if (selected) setDetailId(selected.id); return; }
-    if (detail) return;
+    if (key.ctrl && input === "c") { exit(); return; }
+    if (typing) return;
+    if (pane?.kind !== "log" && actions.onInput(input, key)) return;
+    if (input === "q") { if (open) setPane(null); else exit(); return; }
+    if (key.escape) { setPane(null); return; }
+    if (key.return) { if (open) setPane(null); else if (selected) setPane({ kind: "detail", id: selected.id }); return; }
+    if (open) return;
+    if (input === "C" && selected) { setPane({ kind: "task", id: selected.id }); return; }
+    if (input === "L" && selected) { setPane({ kind: "log", id: selected.id }); return; }
+    if (input === "O") {
+      const pid = projectId ?? selected?.project_id ?? projects[0]?.id;
+      if (pid) setPane({ kind: "planner", projectId: pid });
+      return;
+    }
     if (key.leftArrow || input === "h") setCursor(move(safe, "left", lengths));
     else if (key.rightArrow || input === "l") setCursor(move(safe, "right", lengths));
     else if (key.upArrow || input === "k") setCursor(move(safe, "up", lengths));
@@ -196,7 +213,10 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
   ].filter(Boolean).join("  ");
   const hints = search ? "type to filter · Enter keep · Esc clear"
     : detail ? "j/k timeline · g/G ends · Enter/Esc/q close"
-    : "←→↑↓ hjkl move · Enter detail · / search · p project · s status · a assignee · c clear · r refresh · q quit";
+    : open ? null
+    : "←→↑↓ hjkl move · Enter detail · C chat · O planner · L log · / search · p project · s status · a assignee · c clear · r refresh · q quit";
+  const sideWidth = sideBySide ? paneWidth : termWidth;
+  const closePane = () => setPane(null);
   const actionLine = actions.error ? <Text color={paint("red")} wrap="truncate-end">⚠ {actions.error} <Text dimColor>(Esc to dismiss)</Text></Text>
     : <Text wrap="truncate-end" color={paint(actions.active ? "cyan" : undefined)} dimColor={!actions.active}>{actions.help}</Text>;
   const cols = COLUMNS.slice(nextColStart, nextColStart + visibleCols);
@@ -219,11 +239,15 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
             {nextColStart + visibleCols < COLUMNS.length && <Text color={paint("cyan")}>›</Text>}
           </Box>
         )}
-        {detail && <Detail api={api} task={detail} projects={projects} width={sideBySide ? DETAIL_WIDTH : termWidth} height={bodyHeight} focused={!actions.active} />}
+        {detail && <Detail api={api} task={detail} projects={projects} width={sideWidth} height={bodyHeight} focused={!actions.active} />}
+        {pane?.kind === "task" && paneTask && <TaskChat api={api} task={paneTask} width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
+        {pane?.kind === "log" && paneTask && <LogPane api={api} task={paneTask} width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
+        {pane?.kind === "planner" && <PlannerChat api={api} projectId={pane.projectId} projectName={projects.find((p) => p.id === pane.projectId)?.name ?? pane.projectId}
+          width={sideWidth} height={bodyHeight + 1} focused onClose={closePane} />}
       </Box>
       {actions.overlay}
       {actionLine}
-      <Text dimColor wrap="truncate-end">{hints}</Text>
+      {hints !== null && <Text dimColor wrap="truncate-end">{hints}</Text>}
     </Box>
   );
 }

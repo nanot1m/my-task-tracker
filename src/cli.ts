@@ -149,7 +149,7 @@ program.command("delete <id>").description("permanently delete a task and its su
   .action((id: string) =>
     withStore((s, actor, opts) => {
       const r = deleteTask(s, actor, id);
-      out(opts, r, () => [`deleted ${r.deleted.map((t) => t.id).join(", ")}`, ...r.cleanup].join("\n"));
+      out(opts, r, () => [`deleted ${r.deleted.join(", ")}`, ...r.cleanup].join("\n"));
     })());
 
 program.command("auto-merge <id> <on|off>").description("merge the task's PR automatically once checks pass")

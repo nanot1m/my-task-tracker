@@ -3,7 +3,7 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, Trash2, TriangleAlert, User, UserMinus, UserPlus, Wrench, X, Zap } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
@@ -161,6 +161,13 @@ function markDone(t: Task) {
 
 const session = (id: string, action: string) => post(`/api/sessions/${id}/${action}`).then((err) => { if (err) alert(err); });
 
+async function deleteTask(t: Task) {
+  if (!confirm(`Delete "${t.title}"? Its subtasks, history and session records are removed too. This cannot be undone.`)) return;
+  const r = await fetch(`/api/tasks/${t.id}`, { method: "DELETE" });
+  if (!r.ok) { alert(((await r.json().catch(() => ({}))) as { error?: string }).error ?? `${r.status} ${r.statusText}`); return; }
+  if (taskIdFromPath(location.pathname) === t.id) { history.pushState(null, "", "/"); dispatchEvent(new PopStateEvent("popstate")); }
+}
+
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (s < 60) return "just now";
@@ -313,6 +320,7 @@ function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () 
         <div className="card-options" role="menu" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {groups.length > 0 && <div className="group">{groups}</div>}
           {secondary && <div className="group"><SecondaryActions t={t} menu /></div>}
+          {!live && <div className="group"><button className="danger" onClick={() => deleteTask(t)}><span className="icon"><Trash2 /></span><span className="label">Delete</span><span className="hint">with subtasks</span></button></div>}
         </div>
       )}
     </div>
