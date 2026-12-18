@@ -31,3 +31,19 @@ To verify in a packaged build: open the app from Finder, then check `GET /api/to
 ## Data location
 
 The database is `~/.my-task-tracker/tasks.db` unless `TT_DB` is set; the Electron main process should pass `TT_DB` through to the server if it wants the app data under `app.getPath("userData")`, and document the chosen default. To use an existing database, set `TT_DB` in the app's environment (for example in a launcher script) or symlink the default path to the existing file.
+
+## Signing and notarization (macOS)
+
+Squirrel.Mac refuses to install an update whose code signature differs from the running app (`SQRLCodeSignatureErrorDomain`), so auto-update only works between builds signed with the same Developer ID. The release workflow signs and notarizes when these repository secrets exist:
+
+| Secret | Value |
+| --- | --- |
+| `CSC_LINK` | Base64 of the Developer ID Application `.p12` export (`base64 -i cert.p12 \| pbcopy`) |
+| `CSC_KEY_PASSWORD` | Password chosen when exporting the `.p12` |
+| `APPLE_ID` | Apple ID of the developer account |
+| `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password from appleid.apple.com |
+| `APPLE_TEAM_ID` | 10-character Team ID from developer.apple.com/account |
+
+`mac.notarize: true` in `electron/package.json` makes electron-builder submit the app to Apple's notary service using the `APPLE_*` variables; hardened runtime is on by default. Without the secrets the build is ad-hoc signed and installs locally, but `Check for Updates…` fails at the install step.
+
+To verify end to end: tag two versions, publish both draft releases, install the older dmg, run `Check for Updates…`, accept the restart prompt and confirm the relaunched app reports the newer version.
