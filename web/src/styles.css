@@ -427,6 +427,7 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 .chat-log { flex: 1; overflow: auto; padding: var(--sp-4) var(--sp-3-5); display: flex; flex-direction: column; gap: var(--sp-3); }
 .chat-jump { align-self: center; margin-bottom: var(--sp-2); }
 .hint { color: var(--muted); font-size: var(--fs-base); line-height: var(--lh-normal); padding: var(--sp-2) var(--sp-0-5); }
+.chat-log > .pad, .timeline > .pad { flex-shrink: 0; }
 .msg { position: relative; padding: var(--sp-2-5) var(--sp-3); border-radius: var(--r-lg); white-space: pre-wrap; word-break: break-word; max-width: 88%; line-height: var(--lh-normal); font-size: var(--fs-base); }
 .msg.tool + .msg.tool { margin-top: calc(-1 * var(--sp-2)); }
 .msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: var(--r-xs); }
@@ -624,6 +625,8 @@ ol.subtasks li.done::before { color: var(--ok); }
 .task-tabs button[aria-pressed=true] { border-color: var(--accent); color: var(--text); }
 .timeline { list-style: none; margin: var(--sp-5) 0 0 var(--sp-1); padding: 0; border-left: 1px solid var(--line-strong); }
 .timeline > li { position: relative; padding: 0 0 var(--sp-5) var(--sp-4); font-size: var(--fs-sm); }
+.timeline > .pad { padding: 0; }
+.timeline > .pad::before { content: none; }
 .timeline > li::before { content: ""; position: absolute; top: 4px; left: -4px; width: 7px; height: 7px; background: var(--accent); border-radius: 50%; }
 .timeline time, .timeline > li > span { color: var(--muted); }
 .timeline time { display: inline-block; margin-left: var(--sp-2); }
