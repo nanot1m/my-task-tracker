@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const stamp = "node_modules/.tt-dev-deps";
 const loader = "node_modules/tsx/dist/loader.mjs";
@@ -45,13 +47,22 @@ function install(manifest) {
 let server;
 let stopping = false;
 let revision = 0;
+let changed = new Set();
+const reasonFile = join(tmpdir(), `tt-dev-restart-${process.pid}`);
 const watcher = watch("src", { recursive: true }, (_, file) => {
-  if (!file || file.endsWith(".ts")) revision++;
+  if (!file || file.endsWith(".ts")) { revision++; changed.add(file ?? "src"); }
 });
+// The server records the reason as a project event on its way out; agent sessions keep running detached.
+const stop = async (reason) => {
+  if (!(server?.exitCode === null && server.signalCode === null)) return;
+  writeFileSync(reasonFile, reason);
+  server.kill("SIGTERM");
+  await once(server, "exit");
+};
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {
   stopping = true;
   watcher.close();
-  server?.kill(signal);
+  void stop(`dev supervisor received ${signal}`);
 });
 
 let previous, attempted, running, lastError;
@@ -69,15 +80,14 @@ while (!stopping) {
       const shared = lstatSync("node_modules", { throwIfNoEntry: false })?.isSymbolicLink();
       const sync = missing.length > 0 || (!shared && recorded !== key);
       if (sync || running !== revision) {
-        if (server?.exitCode === null && server.signalCode === null) {
-          server.kill("SIGINT");
-          await once(server, "exit");
-        }
+        const files = [...changed].slice(0, 5).join(", ") + (changed.size > 5 ? ` and ${changed.size - 5} more` : "");
+        await stop(sync ? "dev supervisor restarted the server to sync dependencies" : `dev supervisor restarted the server because sources changed (${files})`);
+        changed = new Set();
         running = undefined;
         if (stopping) break;
         if (sync) install(read("package.json"));
         server = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], {
-          env: { ...process.env, TT_DEV: "1" }, stdio: "inherit",
+          env: { ...process.env, TT_DEV: "1", TT_RESTART_REASON_FILE: reasonFile }, stdio: "inherit",
         });
         running = revision;
       }

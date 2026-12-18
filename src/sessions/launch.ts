@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream, mkdirSync, realpathSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import { Store, StoreError, type Agent, type Session, type Task } from "../store.js";
 import { mcpCommand } from "../config.js";
 import { missingToolMessage } from "../tools.js";
-import { sessionLogPath, startupError } from "../log.js";
+import { loggedOutcome, sessionLogPath, startupError } from "../log.js";
 import { releaseWorktree } from "./cleanup.js";
 import { assertLaunchable, assertModel } from "./guards.js";
 import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
@@ -20,15 +20,20 @@ export interface LaunchHooks {
 
 interface SpawnRequest {
   cwd: string; branch: string | null; resumed: boolean; agent: Agent; model?: string | null;
-  parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void;
+  parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void; lost?: Session | null;
 }
 
-const STDIO_GRACE_MS = 1000;
+const resumeNote = (lost: Session) => `resumed ${AGENT_NAMES[lost.agent]} as session ${lost.id} after a server restart`;
+
 const EARLY_EXIT_MS = 15_000;
+export const RESTART_MESSAGE = "The task tracker server restarted and your previous session ended with it. You are continuing after restart in the same worktree and branch: check the current state of your work (git status, git log, your task's events) and carry on from where you left off.";
 
 const toml = (o: Record<string, string>) => `{${Object.entries(o).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(",")}}`;
 
 export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// The agent owns its process group, so its MCP servers and shells go with it.
+const signalGroup = (pid: number, sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch { /* already gone */ } } };
+const logLine = (id: string, text: string) => appendFileSync(sessionLogPath(id), JSON.stringify({ type: "stderr", text }) + "\n");
 
 export class ProcessLauncher implements Launcher {
   private procs = new Map<string, ChildProcess>();
@@ -40,11 +45,28 @@ export class ProcessLauncher implements Launcher {
     mkdirSync(dirname(sessionLogPath("x")), { recursive: true });
     mkdirSync(cfg.worktreeDir, { recursive: true });
     this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
+    const lost: Session[] = [];
     for (const s of store.activeSessions()) {
-      if (!s.pid || !alive(s.pid)) store.setSessionStatus(s.id, "exited", null, "lost");
-      else this.adopted.add(s.id);
+      if (s.pid && alive(s.pid)) this.adopted.add(s.id);
+      else lost.push(s);
     }
+    for (const s of lost) this.recover(s);
     if (this.adopted.size) setInterval(() => this.pollAdopted(), 2000).unref();
+  }
+
+  // A session whose process died with the previous server is resumed once; a second loss stays lost.
+  private recover(s: Session) {
+    const outcome = loggedOutcome(s.id);
+    this.store.setSessionStatus(s.id, "exited", null, outcome ?? "lost");
+    const task = this.store.get(s.task_id);
+    if (outcome || task.assignee !== s.actor || task.status !== "in_progress") return;
+    const resumedOnce = this.store.events(s.task_id).some(e => e.body === resumeNote(s));
+    if (resumedOnce) return this.store.update("system", s.task_id, "agent session was lost again while the server was down; not resuming automatically");
+    try {
+      this.resume(task, [{ text: RESTART_MESSAGE, human: false }], s);
+    } catch (e) {
+      this.store.update("system", s.task_id, `agent session was lost while the server was down and could not be resumed: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private pollAdopted() {
@@ -53,9 +75,10 @@ export class ProcessLauncher implements Launcher {
       if (s.status !== "exited" && s.pid && alive(s.pid)) continue;
       this.adopted.delete(id);
       if (s.status !== "exited") {
-        this.store.setSessionStatus(id, "exited", null, this.stopping.delete(id) ? "stopped" : "lost");
+        const reason = this.stopping.delete(id) ? "stopped" : loggedOutcome(id) ?? "lost";
+        this.store.setSessionStatus(id, "exited", reason === "completed" ? 0 : null, reason);
         const t = this.store.get(s.task_id);
-        if (t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended while the server was restarting");
+        if (reason === "lost" && t.assignee === s.actor && t.status === "in_progress") this.store.update("system", s.task_id, "agent session ended without a result while detached from the server");
         releaseWorktree(this.store, this.cfg.worktreeDir, s);
         this.hooks.onExit(s.task_id);
       }
@@ -82,11 +105,11 @@ export class ProcessLauncher implements Launcher {
     return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed });
   }
 
-  resume(task: Task, messages: FollowUp[]): Session {
+  resume(task: Task, messages: FollowUp[], lost: Session | null = null): Session {
     this.caps.checkCaps(task.id, false);
     const last = this.store.sessionsForTask(task.id).at(-1) ?? null;
     const { cwd, branch, resumed } = this.checkout(task);
-    return this.spawn(task, { cwd, branch, resumed, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last });
+    return this.spawn(task, { cwd, branch, resumed, messages, agent: last?.agent ?? "claude", parentSessionId: null, previous: last, lost });
   }
 
   private checkout(task: Task) {
@@ -110,18 +133,16 @@ export class ProcessLauncher implements Launcher {
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
     const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
     const startedAt = Date.now();
-    const log = createWriteStream(sessionLogPath(session.id), { flags: "a" });
-    const child = spawn(bin, args, { cwd: o.cwd, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...env } });
-    child.stdout?.pipe(log, { end: false });
-    child.stderr?.on("data", (d: Buffer) => log.write(JSON.stringify({ type: "stderr", text: d.toString() }) + "\n"));
+    const logPath = sessionLogPath(session.id);
+    const fd = openSync(logPath, "a");
+    // Detached with its own process group and file-backed stdio, so a server restart neither signals nor starves it.
+    const child = spawn(bin, args, { cwd: o.cwd, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ...env } });
+    closeSync(fd);
+    child.unref();
     let done = false;
-    // Wait for the log to reach disk so startupError sees the agent's own error, not just raw stderr.
-    const finish = (code: number | null) => {
+    const settle = (code: number | null) => {
       if (done) return;
       done = true;
-      log.end(() => settle(code));
-    };
-    const settle = (code: number | null) => {
       this.procs.delete(session.id);
       const t = this.store.get(task.id);
       const early = !!code && t.assignee !== session.actor && Date.now() - startedAt < EARLY_EXIT_MS;
@@ -142,17 +163,15 @@ export class ProcessLauncher implements Launcher {
     };
     child.on("error", (e) => {
       const code = (e as NodeJS.ErrnoException).code;
-      log.write(JSON.stringify({ type: "stderr", text: code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}` }) + "\n");
-      if (!child.pid) finish(1);
+      logLine(session.id, code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}`);
+      if (!child.pid) settle(1);
     });
-    // Orphaned grandchildren can hold the pipes open after exit, so do not wait on close forever.
-    child.on("exit", (code) => { setTimeout(() => finish(code), STDIO_GRACE_MS).unref(); });
-    child.on("close", finish);
-    if (child.pid) this.store.setSessionPid(session.id, child.pid);
+    child.on("exit", settle);
+    if (child.pid) this.store.setSessionPid(session.id, child.pid, logPath);
     this.procs.set(session.id, child);
     const by = o.parentSessionId ? ` from agent session ${o.parentSessionId}` : "";
     const what = o.messages === null ? `launched ${AGENT_NAMES[o.agent]} session ${session.id}${by}` : `resumed ${AGENT_NAMES[o.agent]} as session ${session.id} with a message`;
-    this.store.update("system", task.id, `${what}${o.branch ? ` on branch ${o.branch}` : ""}${o.resumed && o.messages === null ? " (continuing earlier work)" : ""}`);
+    this.store.update("system", task.id, o.lost ? resumeNote(this.store.getSession(session.id)) : `${what}${o.branch ? ` on branch ${o.branch}` : ""}${o.resumed && o.messages === null ? " (continuing earlier work)" : ""}`);
     return this.store.getSession(session.id);
   }
 
@@ -183,14 +202,13 @@ export class ProcessLauncher implements Launcher {
   signal(id: string, action: "pause" | "resume" | "stop"): Session {
     const s = this.store.getSession(id);
     if (s.status === "exited") throw new StoreError(`session ${id} already exited`);
-    const proc = this.procs.get(id);
     const sig = action === "pause" ? "SIGSTOP" : action === "resume" ? "SIGCONT" : "SIGTERM";
     if (action === "stop") this.stopping.add(id);
-    if (proc) proc.kill(sig);
-    else if (s.pid && alive(s.pid)) process.kill(s.pid, sig);
-    else { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
+    if (!s.pid || !alive(s.pid)) { this.stopping.delete(id); return this.store.setSessionStatus(id, "exited", null, "lost"); }
+    signalGroup(s.pid, sig);
     if (action === "stop") {
-      setTimeout(() => { if (this.procs.has(id)) this.procs.get(id)?.kill("SIGKILL"); }, 5000).unref();
+      const pid = s.pid;
+      setTimeout(() => { if (this.procs.has(id) || this.adopted.has(id)) signalGroup(pid, "SIGKILL"); }, 5000).unref();
       return s;
     }
     return this.store.setSessionStatus(id, action === "pause" ? "paused" : "running");
