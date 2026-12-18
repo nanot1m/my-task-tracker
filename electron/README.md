@@ -9,6 +9,7 @@ Electron wrapper around the existing server and web UI. Nothing in `src/` or `we
 - While running, `~/.my-task-tracker/desktop.json` holds `{ pid, port, db }`. `tt` and `tt-mcp` read it (via `serverUrl()` and `defaultDbPath()` in `src/config.ts`) so they talk to the app's server and database; `TT_SERVER_URL` and `TT_DB` still override. The file is removed on quit and ignored if the pid is dead.
 - Window bounds are saved to `<userData>/window.json`; the dock badge shows how many tasks need attention, computed by the web UI with the same rule as the Agents page.
 - The View menu has Board, Agents, Git, Canvas (⌘1–4), Reload and Toggle Dark Mode (⌘⇧D); Git and Canvas open the currently selected project.
+- `updater.ts` wires electron-updater to the GitHub Releases feed: a silent check at startup plus "Check for Updates…" in the app/Help menu, and a restart prompt once a download is ready. Signing, notarization and the release workflow are described in `docs/packaging.md`.
 
 ## Why electron-builder
 

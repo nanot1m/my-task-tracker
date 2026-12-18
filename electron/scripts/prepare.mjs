@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,7 +12,7 @@ const electronVersion = JSON.parse(readFileSync(join(dir, "node_modules", "elect
 const major = Number(electronVersion.split(".")[0]);
 if (!(major >= 36)) fail(`Electron ${electronVersion} is too old; node:sqlite needs Electron >= 36`);
 
-const electron = join(dir, "node_modules", ".bin", "electron");
+const electron = createRequire(import.meta.url)("electron");
 const probe = spawnSync(electron, ["-e", "require('node:sqlite')"], { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8" });
 if (probe.status !== 0) fail(`node:sqlite is unavailable in Electron ${electronVersion}:\n${probe.stderr}`);
 

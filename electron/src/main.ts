@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setupUpdater } from "./updater.js";
 
 const DEV = process.env.TT_DEV === "1";
 const SMOKE = process.env.TT_SMOKE === "1";
@@ -18,6 +19,7 @@ let server: UtilityProcess | null = null;
 let win: BrowserWindow | null = null;
 let port = 0;
 let quitting = false;
+let checkForUpdates: () => Promise<void> = async () => {};
 
 const freePort = () => new Promise<number>((resolve, reject) => {
   const probe = createServer();
@@ -107,8 +109,12 @@ const createWindow = () => {
 const send = (channel: string, ...args: unknown[]) => win?.webContents.send(channel, ...args);
 const buildMenu = () => {
   const mac = process.platform === "darwin";
+  const checkItem: MenuItemConstructorOptions = { label: "Check for Updates…", click: () => void checkForUpdates() };
   const template: MenuItemConstructorOptions[] = [
-    ...(mac ? [{ role: "appMenu" } as MenuItemConstructorOptions] : []),
+    ...(mac ? [{
+      role: "appMenu",
+      submenu: [{ role: "about" }, checkItem, { type: "separator" }, { role: "services" }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }],
+    } as MenuItemConstructorOptions] : []),
     { role: "editMenu" },
     {
       label: "View",
@@ -126,6 +132,7 @@ const buildMenu = () => {
       ],
     },
     { role: "windowMenu" },
+    ...(mac ? [] : [{ role: "help", submenu: [checkItem] } as MenuItemConstructorOptions]),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
@@ -180,6 +187,7 @@ const smokeLaunch = async (repo: string) => {
 app.whenReady().then(async () => {
   try {
     await startServer();
+    checkForUpdates = setupUpdater(() => win);
     buildMenu();
     createWindow();
     if (SMOKE) {

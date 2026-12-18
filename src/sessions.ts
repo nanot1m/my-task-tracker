@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, type Limits, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
 import { missingToolMessage } from "./tools.js";
-import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
+import { readSessionLog, sessionLogPath, startupError, type LogLine } from "./log.js";
 
 export interface SessionConfig {
   worktreeDir: string;
@@ -524,7 +524,7 @@ Post evidence via post_update including revision, commands, results and coverage
       const reason = code === 0 ? "completed" : code === null ? (this.stopping.delete(session.id) ? "stopped" : "killed") : early ? "startup_failed" : "failed";
       this.store.setSessionStatus(session.id, "exited", code, reason);
       if (early) {
-        const err = readSessionLog(session.id).lines.findLast((l) => l.kind === "stderr")?.text.split("\n").filter(Boolean).at(-1);
+        const err = startupError(session.id);
         this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
       } else if (t.assignee === session.actor && t.status === "in_progress") {
         this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);

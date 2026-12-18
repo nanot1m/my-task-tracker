@@ -311,13 +311,13 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     case "status": {
       const status = body.status as Status;
       if (!STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
-      return json(res, 200, store.setStatus(actor, id, status, message));
+      return json(res, 200, store.setStatus(actor, id, status, message, undefined, body.cascade !== false));
     }
     case "move": {
       const status = body.status === undefined ? undefined : body.status as Status;
       if (status !== undefined && !STATUSES.includes(status)) throw new StoreError(`invalid status ${String(status)}`);
       const before = body.before === null ? null : typeof body.before === "string" ? body.before : undefined;
-      return json(res, 200, store.move(actor, id, { status, before }));
+      return json(res, 200, store.move(actor, id, { status, before }, body.cascade !== false));
     }
     case "dependencies": return json(res, 200, store.setDependencies(actor, id, body.depends_on as string[]));
     case "auto-merge": {

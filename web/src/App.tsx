@@ -152,17 +152,51 @@ const COLUMNS: { status: Status; title: string; hint?: string }[] = [
   { status: "done", title: "Done" },
 ];
 
-const post = async (path: string, body: object = {}): Promise<string | null> => {
+const request = async (path: string, body: object = {}): Promise<{ error: string | null; data: Record<string, unknown> }> => {
   try {
     const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (r.ok) return null;
-    const d = (await r.json().catch(() => ({}))) as { error?: string };
-    return d.error ?? `${r.status} ${r.statusText}`;
+    const data = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+    if (r.ok) return { error: null, data };
+    return { error: typeof data.error === "string" ? data.error : `${r.status} ${r.statusText}`, data };
   } catch (e) {
-    return e instanceof Error ? e.message : String(e);
+    return { error: e instanceof Error ? e.message : String(e), data: {} };
   }
 };
-const task = (id: string, action: string, body: object = {}) => post(`/api/tasks/${id}/${action}`, body).then((err) => { if (err) alert(err); });
+const post = (path: string, body: object = {}) => request(path, body).then((r) => r.error);
+
+type Toast = { text: string; undo?: () => void };
+let showToast: (toast: Toast) => void = () => {};
+
+// A parent moved between Backlog and Todo takes its subtasks along; Undo puts each card back without cascading again.
+const announceMove = (id: string, data: Record<string, unknown>) => {
+  const moved = Array.isArray(data.moved) ? (data.moved as string[]) : [];
+  if (!moved.length || (data.status !== "todo" && data.status !== "backlog")) return;
+  const previous = data.status === "todo" ? "backlog" : "todo";
+  showToast({
+    text: `Moved parent and ${moved.length} subtask${moved.length === 1 ? "" : "s"}`,
+    undo: () => { for (const target of [id, ...moved]) post(`/api/tasks/${target}/status`, { status: previous, cascade: false }); },
+  });
+};
+const task = (id: string, action: string, body: object = {}) => request(`/api/tasks/${id}/${action}`, body).then(({ error, data }) => {
+  if (error) alert(error);
+  else if (action === "status" || action === "move") announceMove(id, data);
+});
+
+function Toasts({ toast, onClose }: { toast: Toast | null; onClose: () => void }) {
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(onClose, 6000);
+    return () => clearTimeout(timer);
+  }, [toast, onClose]);
+  if (!toast) return null;
+  return (
+    <div className="toast" role="status">
+      <span>{toast.text}</span>
+      {toast.undo && <button className="quiet" onClick={() => { toast.undo!(); onClose(); }}>Undo</button>}
+      <button className="quiet" aria-label="Dismiss" onClick={onClose}><X /></button>
+    </div>
+  );
+}
 const latestPr = (t: Task) => t.artifacts.findLast(a => prNumber(a.url));
 
 const unmergedPr = (t: Task) => {
@@ -1401,6 +1435,12 @@ export function App() {
 
   useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [connected, setConnected] = useState(false);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const closeToast = useCallback(() => setToast(null), []);
+  useEffect(() => {
+    showToast = setToast;
+    return () => { showToast = () => {}; };
+  }, []);
   const [page0, setPage] = useState(() => location.hash);
   useEffect(() => {
     const h = () => setPage(location.hash);
@@ -1896,6 +1936,7 @@ export function App() {
         <div className="scrim" onClick={layout.dismiss} />
       )}
       {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
+      <Toasts toast={toast} onClose={closeToast} />
       </div>
     </CodexModels.Provider>
   );

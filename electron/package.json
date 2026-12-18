@@ -3,6 +3,12 @@
   "productName": "Tasks",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Timur Khazamov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanot1m/my-task-tracker.git"
+  },
   "description": "Desktop shell for my-task-tracker",
   "main": "dist/main.js",
   "scripts": {
@@ -13,6 +19,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "commander": "^15.1.0",
+    "electron-updater": "^6.8.11",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -27,6 +34,17 @@
     "directories": { "output": "release" },
     "files": ["dist/**", "server/**", "package.json"],
     "asarUnpack": ["server/**", "**/*.node"],
-    "mac": { "category": "public.app-category.developer-tools" }
+    "publish": { "provider": "github", "owner": "nanot1m", "repo": "my-task-tracker" },
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "notarize": true,
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ]
+    },
+    "linux": { "target": ["AppImage", "deb"], "category": "Development", "maintainer": "nanot1m <nanot1m@users.noreply.github.com>" },
+    "win": { "target": ["nsis"] }
   }
 }

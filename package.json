@@ -2,6 +2,16 @@
   "name": "my-task-tracker",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
+  "author": "Timur Khazamov",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nanot1m/my-task-tracker.git"
+  },
+  "homepage": "https://github.com/nanot1m/my-task-tracker#readme",
+  "bugs": {
+    "url": "https://github.com/nanot1m/my-task-tracker/issues"
+  },
   "type": "module",
   "bin": {
     "tt": "./dist/cli.js",
@@ -14,12 +24,18 @@
     "dev:mcp": "tsx src/mcp.ts",
     "dev": "node scripts/dev.mjs",
     "build:web": "vite build web",
+    "build:site": "vite build site",
     "serve": "node dist/server.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "dev:desktop": "node electron/scripts/dev.mjs",
     "build:desktop": "npm run build && npm run build:web && npm --prefix electron run dist",
-    "test:desktop": "npm run build && npm run build:web && node electron/scripts/smoke.mjs"
+    "test:desktop": "npm run build && npm run build:web && node electron/scripts/smoke.mjs",
+    "version": "npm --prefix electron version $npm_package_version --no-git-tag-version && git add electron/package.json electron/package-lock.json",
+    "postversion": "git push --follow-tags",
+    "release:patch": "npm version patch",
+    "release:minor": "npm version minor",
+    "release:major": "npm version major"
   },
   "engines": {
     "node": ">=24"
