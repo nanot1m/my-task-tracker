@@ -2,10 +2,10 @@ import { ModelPicker, useModels } from "./ModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, ScrollText, SquareTerminal, Plus, RotateCcw, Square, ThumbsUp, TriangleAlert, User, UserMinus, UserPlus, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
-import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -217,26 +217,31 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   );
 }
 
-function SecondaryActions({ t }: { t: Task }) {
+function SecondaryActions({ t, menu = false }: { t: Task; menu?: boolean }) {
+  const item = (label: string, hint: string, icon: ReactNode) => menu ? <><span className="icon">{icon}</span><span className="label">{label}</span><span className="hint">{hint}</span></> : label;
   return <>
-    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
-    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>{item("Take", "assign to me", <UserPlus />)}</button>}
+    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>{item("Unassign", "clear assignee", <UserMinus />)}</button>}
+    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>{item("Mark done", "without merging PR", <CheckCheck />)}</button>}
     {t.status !== "done" && t.status !== "cancelled" && (
-      <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
+      <button className={menu ? "danger" : "quiet"} onClick={() => task(t.id, "status", { status: "cancelled" })}>{item("Cancel task", "", <Ban />)}</button>
     )}
   </>;
 }
 
-function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
-  t: Task; chat: boolean; log: boolean; toggleChat: () => void; toggleLog: () => void;
-}) {
+function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = () => {
     setOpen(false);
     trigger.current?.focus();
   };
+  const live = t.session && t.session.status !== "exited";
+  const groups: ReactNode[] = [];
+  if (live) groups.push(<button key="stop" className="danger" onClick={() => session(t.session!.id, "stop")}><span className="icon"><Square /></span><span className="label">Stop agent</span></button>);
+  if (t.session) groups.push(<button key="log" onClick={toggleLog}><span className="icon"><ScrollText /></span><span className="label">{log ? "Hide log" : "Show log"}</span><span className="hint">agent output</span></button>);
+  if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
+  const secondary = t.status === "backlog" || t.status === "todo" || live;
   return (
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
@@ -253,20 +258,33 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
           close();
         }
       }}>
-      <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
+      <button ref={trigger} className="quiet" title="More actions" aria-label={`More actions for ${t.title}`} aria-expanded={open}
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
-        <div className="card-options" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
-          {t.session && t.session.status !== "exited" &&
-            <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
-          {(t.status === "backlog" || t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
-          {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
-          {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
-          {(t.status === "done" || t.status === "cancelled") &&
-            <button onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
+        <div className="card-options" role="menu" ref={el => { el?.scrollIntoView({ block: "nearest", inline: "nearest" }); }} onMouseDown={(e) => e.preventDefault()} onClick={close}>
+          {groups.length > 0 && <div className="group">{groups}</div>}
+          {secondary && <div className="group"><SecondaryActions t={t} menu /></div>}
         </div>
       )}
     </div>
+  );
+}
+
+function ChatButton({ t, open, toggle }: { t: Task; open: boolean; toggle: () => void }) {
+  const key = `tt.chatSeen.${t.id}`;
+  const seen = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(key));
+  const pending = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const unread = !open && (pending || (t.last_update !== null && seen !== t.last_update));
+  useEffect(() => {
+    if (!open || t.last_update === null || seen === t.last_update) return;
+    localStorage.setItem(key, t.last_update);
+    window.dispatchEvent(new Event("agent-change"));
+  }, [open, key, seen, t.last_update]);
+  const tip = pending ? "Chat · the agent is waiting for an answer" : unread ? "Chat · new activity" : open ? "Hide chat" : "Chat with the task agent";
+  return (
+    <button className={`quiet chat-toggle ${open ? "on" : ""}`} title={tip} aria-pressed={open} onClick={toggle}>
+      <MessageCircle /> Chat{unread && <span className={`dot ${pending ? "pending" : ""}`} aria-label={pending ? "waiting for your answer" : "new activity"} />}
+    </button>
   );
 }
 
@@ -324,10 +342,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
               <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
                 {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
               </button>
-              <select className="run-select" aria-label="Agent" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
+              <select className="run-select" aria-label="Agent" title="Choose agent and model" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
                 {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
               </select>
-              <select className="run-select" aria-label="Model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
+              <select className="run-select" aria-label="Model" title="Choose agent and model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
                 <option value="">Default</option>
                 {model && !ids.includes(model) && <option value={model}>{model}</option>}
                 {ids.map(id => <option key={id} value={id}>{id}</option>)}
@@ -448,7 +466,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         <Avatar id={t.assignee} />
-        <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
+        <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
       {(s || t.waiting || needsAnswer || pickupHint(t)) && (
         <div className="badges">
@@ -476,6 +494,7 @@ export function Card({ task: t, parents, project, selected, onSelect }: { task: 
       <Question t={t} />
       <div className="card-foot">
         {(t.status === "backlog" || t.status === "todo") && <TaskActions t={t} card />}
+        {t.status !== "cancelled" && <ChatButton t={t} open={showChat} toggle={() => setShowChat((v) => !v)} />}
         <div className="artifacts">
           {chips.map((a) => prNumber(a.url)
             ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>#{prNumber(a.url)}</span></a>
