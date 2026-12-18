@@ -47,6 +47,10 @@ Columns run Backlog, Todo, In progress, In review, Needs human, Done; the status
 
 The chat panel runs a Claude Code session with only the tracker's tools, one conversation per project (`/api/projects/<ref>/chat`, plus `/stream`, `/queue`, `/reset`); switching projects switches the conversation. Describe a goal and it creates the task tree; agents never start on their own, so run them with `▶ Run agent` or by telling the chat to start one; ask it what is going on; answer blocked tasks.
 
+## Agents page
+
+`/agents` leads with what needs a person (questions, open polls, paused or failed sessions, review and merge problems), then tasks waiting to start (queued for a slot, waiting on dependencies), active sessions and failures from the last 24 hours, each with a count. Older exited sessions and the live graph sit in collapsed sections; their open state and the project filter persist in the browser. The project switcher and a status select filter every section. Inspect opens the session log and stays open while the streams update.
+
 ## Agent graph
 
 Each agent session records its task, status, start/end time, and the agent session that launched it (set when `launch_agent` is called from another agent's MCP session).

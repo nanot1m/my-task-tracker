@@ -1,7 +1,7 @@
 import { Log, type Task as BoardTask } from "./App";
-import { attentionReason } from "./activity";
+import { attentionReason, waitingReason } from "./activity";
 import { Bot } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { TopBar } from "./shell";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
@@ -88,8 +88,18 @@ function layout(g: Graph, tasks: Map<string, BoardTask>) {
   };
 }
 
+const STATUSES: [BoardTask["status"], string][] = [
+  ["backlog", "Backlog"], ["todo", "Todo"], ["in_progress", "In progress"], ["in_review", "In review"],
+  ["blocked", "Needs human"], ["done", "Done"], ["cancelled", "Cancelled"],
+];
+const DAY = 86400000;
+
+const usePersisted = (key: string, initial: string) => {
+  const [value, set] = useState(() => localStorage.getItem(key) ?? initial);
+  return [value, (v: string) => { set(v); localStorage.setItem(key, v); }] as const;
+};
+
 export function Agents() {
-  const [view, setView] = useState<"Current" | "History" | "Graph">("Current");
   const [selected, inspect] = useState<string | null>(null);
   const [boardLive, setBoardLive] = useState(false);
   const [graph, setGraph] = useState<Graph | null>(null);
@@ -97,8 +107,11 @@ export function Agents() {
   const [connected, setConnected] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
-  const [active, setActive] = useState(() => localStorage.getItem("tt.project") ?? "");
-  const select = (id: string) => { setActive(id); localStorage.setItem("tt.project", id); };
+  const [active, setActive] = usePersisted("tt.project", "");
+  const [status, setStatus] = useState("");
+  const [historyOpen, setHistoryOpen] = usePersisted("tt.agents.history", "");
+  const [graphOpen, setGraphOpen] = usePersisted("tt.agents.graph", "");
+  const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
     fetch("/api/projects").then((r) => r.json()).then((ps) => { setProjects(ps); setProjectsLoaded(true); });
@@ -109,64 +122,88 @@ export function Agents() {
     board.onopen = () => setBoardLive(true);
     board.onerror = () => setBoardLive(false);
     board.onmessage = (e) => setTasks(new Map((JSON.parse(e.data) as BoardTask[]).map((t) => [t.id, t])));
-    return () => { es.close(); board.close(); };
+    const timer = setInterval(() => setNow(Date.now()), 60000);
+    return () => { es.close(); board.close(); clearInterval(timer); };
   }, []);
 
-  const lay = useMemo(() => (graph && view === "Graph" ? layout(graph, tasks) : null), [graph, tasks, view]);
   const title = (id: string) => tasks.get(id)?.title ?? id;
-  const nodes = graph?.nodes ?? [];
-  const session = nodes.find(n => n.id === selected);
-  const attention = (n: Node) => {
-    const t = tasks.get(n.task_id);
-    return t?.session?.id === n.id && attentionReason(t);
+  const matches = (t: BoardTask | undefined) => t
+    ? (!active || t.project_id === active) && (!status || t.status === status)
+    : !active && !status;
+  const filtering = Boolean(active || status);
+  const visibleTasks = [...tasks.values()].filter(matches)
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const sessions = [...(graph?.nodes ?? [])].reverse().filter(n => matches(tasks.get(n.task_id)));
+  const shown = useMemo(() => {
+    if (!graph) return null;
+    const ids = new Set(sessions.map(n => n.id));
+    return { nodes: graph.nodes.filter(n => ids.has(n.id)), edges: graph.edges.filter(e => ids.has(e.from) && ids.has(e.to)) };
+  }, [graph, tasks, active, status]);
+  const lay = useMemo(() => (shown && graphOpen ? layout(shown, tasks) : null), [shown, tasks, graphOpen]);
+  const session = graph?.nodes.find(n => n.id === selected);
+
+  const attention = visibleTasks.filter(attentionReason);
+  const waiting = visibleTasks.filter(t => !attentionReason(t) && waitingReason(t));
+  const running = sessions.filter(n => n.status !== "exited");
+  const failed = (n: Node) => n.status === "exited" && n.exit_code !== null && n.exit_code !== 0;
+  const failures = sessions.filter(n => failed(n) && n.ended_at && now - Date.parse(n.ended_at) < DAY);
+  const history = sessions.filter(n => n.status === "exited" && !failures.includes(n));
+
+  const row = (t: BoardTask | undefined, n: Node | undefined, note: ReactNode) => {
+    const current = Boolean(t && n && t.session?.id === n.id);
+    const update = t && (t.question || (t.poll?.status === "open" && t.poll.question) ||
+      (t.merge?.outcome === "failed" && t.merge.reason) || ((current || !n) && t.last_update));
+    const at = n ? new Date(n.ended_at ?? n.started_at) : t && new Date(t.updated_at);
+    return <article key={n?.id ?? t!.id}>
+      <div>{n ? <><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code><div style={{ color: colour(n) }}>{label(n)}</div></>
+        : <strong>{t?.assignee ?? "Unassigned"}</strong>}</div>
+      <div><strong>{title(n?.task_id ?? t!.id)}</strong>
+        <div>{n?.task_id ?? t!.id} {note && <>· {note}</>} {update && <>· {update}</>}</div>
+      </div>
+      <time>{n ? (n.ended_at ? "Ended" : "Started") : "Updated"} {at?.toLocaleString()}</time>
+      {n && <button onClick={() => inspect(n.id)}>Inspect</button>}
+    </article>;
   };
-  const recent = [...nodes].reverse();
-  const urgent = recent.filter(attention);
-  const running = recent.filter(n => n.status !== "exited" && !attention(n));
-  const history = recent.filter(n => n.status === "exited");
-  const section = (heading: string, rows: Node[]) => rows.length > 0 && (
-    <section className="agent-group">
+  const sessionRow = (n: Node) => {
+    const t = tasks.get(n.task_id);
+    return row(t, n, t?.session?.id === n.id && <>{t.status.replace("_", " ")}</>);
+  };
+  const section = (heading: string, rows: ReactNode[], empty?: string) => (
+    <section className="agent-group" aria-label={heading}>
       <h2>{heading} · {rows.length}</h2>
-      {rows.map(n => {
-        const t = tasks.get(n.task_id);
-        const current = t?.session?.id === n.id;
-        const reason = attention(n);
-        const update = current && (t.question || (t.poll?.status === "open" && t.poll.question) ||
-          (t.merge?.outcome === "failed" && t.merge.reason) || t.last_update);
-        return <article key={n.id}>
-          <div><strong>{AGENT_NAMES[n.agent]}</strong> <code>{n.id}</code>
-            <div style={{ color: colour(n) }}>{label(n)}</div>
-          </div>
-          <div><strong>{title(n.task_id)}</strong>
-            <div>{n.task_id} {reason ? <b style={{ color: "var(--warn)" }}>· {reason}</b> : current && <>· {t.status.replace("_", " ")}</>} {update && <>· {update}</>}</div>
-          </div>
-          <time>{n.ended_at ? "Ended" : "Started"} {new Date(n.ended_at ?? n.started_at).toLocaleString()}</time>
-          <button onClick={() => inspect(n.id)}>Inspect</button>
-        </article>;
-      })}
+      {rows.length ? rows : empty && <p>{empty}</p>}
     </section>
   );
+  const folded = (heading: string, count: number, open: string, set: (v: string) => void, body: ReactNode) => (
+    <details className="agent-group" open={Boolean(open)} onToggle={e => set(e.currentTarget.open ? "1" : "")}>
+      <summary><h2>{heading} · {count}</h2></summary>
+      {open && body}
+    </details>
+  );
 
+  const nodes = graph?.nodes ?? [];
   return (
     <>
-      <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={select} connected={connected && boardLive}
-        right={<span className="stat">{graph && `${nodes.filter(n => n.status === "running").length} running · ${urgent.length} need attention`}</span>} />
+      <TopBar page="agents" projects={projects} projectsLoaded={projectsLoaded} active={active} onSelect={setActive} connected={connected && boardLive}
+        right={<span className="stat">{graph && `${running.length} running · ${attention.length} need attention · ${waiting.length} waiting`}</span>} />
       {(!connected || !boardLive) && graph && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       {!graph ? <main className="graph" aria-busy><div className="graph-skeleton"><SkeletonLines n={4} /></div></main>
-        : !nodes.length ? <main className="graph"><EmptyState icon={<Bot />} title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
+        : !nodes.length && !attention.length && !waiting.length ? <main className="graph"><EmptyState icon={<Bot />} title="No agents yet" hint={<>Run an agent on a task from the <a href="/">board</a> and its session shows up here.</>} /></main>
         : <>
-        <nav className="agent-tabs" aria-label="Agent views">
-          {(["Current", "History", "Graph"] as const).map(v =>
-            <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}
+        <nav className="agent-tabs" aria-label="Agent filters">
+          <select className="input" aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value)}>
+            <option value="">All statuses</option>
+            {STATUSES.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+          </select>
+          {filtering && <button className="quiet" onClick={() => { setStatus(""); setActive(""); }}>Clear filters</button>}
         </nav>
-        <main className="graph" key={view}>
-          {view === "Current" && <>
-            {section("Needs attention", urgent)}
-            {section("Active sessions", running)}
-            {!urgent.length && !running.length && <EmptyState icon={<Bot />} title="No current sessions" hint="Open History to inspect past sessions." />}
-          </>}
-          {view === "History" && (history.length ? section("Exited sessions", history) : <p>No exited sessions yet.</p>)}
-          {lay && <svg width={lay.width} height={lay.height}>
+        <main className="graph">
+          {section("Needs attention", attention.map(t => row(t, nodes.find(n => n.id === t.session?.id), <b style={{ color: "var(--warn)" }}>{attentionReason(t)}</b>)), "Nothing needs a human right now.")}
+          {section("Waiting", waiting.map(t => row(t, undefined, waitingReason(t))), "No tasks are waiting to start.")}
+          {section("Active sessions", running.map(sessionRow), "No agent is running.")}
+          {section("Recent failures", failures.map(sessionRow), "No failed sessions in the last 24 hours.")}
+          {folded("Older history", history.length, historyOpen, setHistoryOpen, history.length ? history.map(sessionRow) : <p>No older sessions.</p>)}
+          {folded("Live graph", shown?.nodes.length ?? 0, graphOpen, setGraphOpen, lay && shown && <svg width={lay.width} height={lay.height}>
             <defs>
               <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                 <path d="M0 0L10 5L0 10z" fill="var(--muted)" />
@@ -178,16 +215,16 @@ export function Agents() {
                 {clip(title(gr.goal), 90)}
               </text>
             ))}
-            {graph.edges.map((e) => {
+            {shown.edges.map((e) => {
               const a = lay.pos.get(e.from), b = lay.pos.get(e.to);
               if (!a || !b) return null;
               const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, mx = (x1 + x2) / 2;
               return <path key={`${e.from}-${e.to}`} className="edge" d={`M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`} markerEnd="url(#arrow)" />;
             })}
-            {graph.nodes.map((n) => {
+            {shown.nodes.map((n) => {
               const p = lay.pos.get(n.id)!;
               return (
-                <g key={n.id} role="button" tabIndex={0} aria-label={`Inspect ${n.id} · ${title(n.task_id)}`}
+                <g key={n.id} role="button" tabIndex={0} aria-label={`Inspect ${n.id} · ${title(n.task_id)}`} aria-pressed={selected === n.id}
                   onClick={() => inspect(n.id)} onKeyDown={e => {
                     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); inspect(n.id); }
                   }} className={`node ${n.status}`} transform={`translate(${p.x} ${p.y})`}>
@@ -201,7 +238,7 @@ export function Agents() {
                 </g>
               );
             })}
-          </svg>}
+          </svg>)}
         </main>
         </>}
       {session && <dialog className="agent-inspector" aria-label="Session details" ref={el => { if (el && !el.open) el.showModal(); }} onClose={() => inspect(null)}>
