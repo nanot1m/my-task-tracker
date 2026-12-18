@@ -540,6 +540,9 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .composer-options { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .composer small { color: var(--muted); margin-right: auto; }
 .composer [role="alert"] { color: var(--danger); }
+.cleanup-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.cleanup-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.cleanup-list li small { flex-basis: 100%; margin: 0; }
 
 .lucide { width: 1em; height: 1em; flex: none; vertical-align: -.15em; }
 button .lucide, .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5); }

@@ -1,14 +1,11 @@
 import { summarizePr } from "../src/prstatus.js";
 import { checkReviews } from "../src/review.js";
-import { mkdtempSync, writeFileSync, existsSync, realpathSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AutoMerger, blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
+import { AutoMerger, blocker, type PrInfo } from "../src/merge.js";
 import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
-
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } }).toString().trim();
 
 const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefName: "task/abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
 
@@ -24,24 +21,6 @@ describe("blocker", () => {
     expect(blocker({ ...ready, state: "CLOSED" })).toMatch(/closed/);
     expect(blocker({ ...ready, state: "MERGED" })).toBe("already merged");
     expect(blocker({ ...ready, mergeStateStatus: "BLOCKED" })).toMatch(/branch protection/);
-  });
-});
-
-describe("cleanupBranch", () => {
-  it("removes the task worktree and branch, keeping the main checkout", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "tt-merge-"));
-    sh(repo, "init", "-q", "-b", "master");
-    writeFileSync(join(repo, "a.txt"), "1");
-    sh(repo, "add", "a.txt");
-    sh(repo, "commit", "-q", "-m", "first");
-    const wt = join(realpathSync(mkdtempSync(join(tmpdir(), "tt-wt-"))), "repo-abc");
-    sh(repo, "worktree", "add", "-q", "-b", "task/abc", wt);
-    writeFileSync(join(wt, "b.txt"), "dirty");
-    expect(await cleanupBranch(repo, "task/abc")).toEqual([`worktree ${wt}`, "branch task/abc"]);
-    expect(existsSync(wt)).toBe(false);
-    expect(sh(repo, "branch", "--list", "task/abc")).toBe("");
-    expect(sh(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("master");
-    expect(await cleanupBranch(repo, "task/abc")).toEqual([]);
   });
 });
 
