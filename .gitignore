@@ -8,6 +8,9 @@ web/dist
 .claude/settings.local.json
 
 web/.vite/
+site/dist
+site/.vite
 electron/node_modules
 electron/dist
 electron/release
+electron/server

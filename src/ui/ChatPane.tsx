@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Box, Text, useInput } from "ink";
 import type { LogLine } from "../log.js";
-import type { ConversationItem } from "../sessions.js";
+import type { ConversationItem } from "../sessions/index.js";
 import type { Poll } from "../store.js";
 import { usesColor, type UiTask } from "./board.js";
 import { Api, type Run } from "./client.js";

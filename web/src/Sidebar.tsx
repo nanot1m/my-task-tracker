@@ -1,6 +1,7 @@
-import { Activity, Plus } from "lucide-react";
+import { Activity, CircleHelp, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ErrorBanner, Skeleton } from "./ui";
+import "./Sidebar.css";
 
 export interface Project { id: string; name: string; path: string; auto_merge: boolean; auto_resolve: boolean; reserve_chat_slot: boolean; auto_update_main: boolean; update_command: string | null; codex_model: string | null }
 
@@ -67,6 +68,7 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
       ) : (
         <button className="quiet add" onClick={() => setAdding(true)}><Plus /> New project</button>
       )}
+      <a className="side-help" href="https://nanot1m.github.io/my-task-tracker/" target="_blank" rel="noreferrer"><CircleHelp /> About Task Tracker</a>
     </nav>
   );
 }

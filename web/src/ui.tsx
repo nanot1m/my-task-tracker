@@ -1,6 +1,7 @@
 import { CircleAlert, Info, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Popover } from "./popover";
+import "./ui.css";
 
 export function EmptyState({ icon, title, hint, action, compact }: { icon?: ReactNode; title: string; hint?: ReactNode; action?: ReactNode; compact?: boolean }) {
   return (

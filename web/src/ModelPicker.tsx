@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Project } from "./Sidebar";
+import "./ModelPicker.css";
 
 export function useModels() {
   const [ids, setIds] = useState<string[]>([]);

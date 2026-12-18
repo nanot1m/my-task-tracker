@@ -1,0 +1,6 @@
+.pending, .files { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); }
+.files { margin-top: var(--sp-2); }
+.file { display: inline-flex; align-items: center; gap: var(--sp-1-5); padding: 3px var(--sp-2); border-radius: var(--r-lg); background: var(--surface-2); border: 1px solid var(--line); font-size: var(--fs-sm); max-width: 100%; }
+.file img { width: 28px; height: 28px; object-fit: cover; border-radius: var(--r-xs); }
+.file .x { height: 18px; width: 18px; padding: 0; border: 0; background: transparent; color: var(--muted); font-size: var(--fs-base); line-height: 1; }
+.file .x:hover { color: var(--danger); background: transparent; }
