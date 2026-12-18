@@ -204,6 +204,36 @@ describe("SessionManager", () => {
     expect(store.get(t.id).last_update).toMatch(/exited with code 3/);
   });
 
+  it("releases a task whose session was lost while the server was down so Run succeeds", async () => {
+    const { store, cfg } = setup("sleep 5");
+    const goal = store.create("human:a", { title: "goal" });
+    const child = store.create("human:a", { title: "child", parent_id: goal.id });
+    store.setStatus("human:a", child.id, "done");
+    const leaf = store.create("human:a", { title: "leaf" });
+    const goalSession = store.createSession(goal.id, "/tmp");
+    store.claim(goalSession.actor, goal.id);
+    const leafSession = store.createSession(leaf.id, "/tmp");
+    store.claim(leafSession.actor, leaf.id);
+
+    const mgr = new SessionManager(store, cfg, () => {});
+    expect(store.getSession(goalSession.id)).toMatchObject({ status: "exited", exit_reason: "lost" });
+    expect(store.get(goal.id)).toMatchObject({ assignee: null, status: "backlog", last_update: "agent session was lost while the server was down" });
+    expect(store.get(leaf.id)).toMatchObject({ assignee: null, status: "backlog" });
+
+    expect(mgr.run("human:a", goal.id)).toMatchObject({ id: goal.id });
+    expect(mgr.run("human:a", leaf.id)).toMatchObject({ task_id: leaf.id, status: "running" });
+    await until(() => store.activeSessions().length === 2);
+
+    const stale = store.create("human:a", { title: "stale goal", assignee: "agent:gone" });
+    store.setStatus("human:a", store.create("human:a", { title: "stale child", parent_id: stale.id }).id, "done");
+    expect(mgr.run("human:a", stale.id)).toMatchObject({ id: stale.id });
+    const held = store.create("human:a", { title: "held goal", assignee: "human:tim" });
+    store.create("human:a", { title: "held child", parent_id: held.id });
+    expect(() => mgr.run("human:a", held.id)).toThrow(/assigned to human:tim/);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
   it("enforces caps and duplicate sessions", async () => {
     const { store, mgr } = setup(`sleep 5`, { maxSessions: 2, maxPerGoal: 1 });
     const g = store.create("human:a", { title: "g" });
