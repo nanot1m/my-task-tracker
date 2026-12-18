@@ -46,7 +46,7 @@ describe("SessionManager", () => {
 
     const busy = store.create("human:a", { title: "busy" });
     mgr.run("human:a", busy.id);
-    expect(mgr.pickupReason(store.get(ready.id))).toBe("waiting for slot");
+    expect(mgr.pickupReason(store.get(ready.id))).toBe("waiting for a slot, 1/1 running");
     const queued = store.create("human:a", { title: "queued" });
     store.setStatus("human:a", queued.id, "in_progress");
     expect(mgr.waiting()).toEqual([queued.id, ready.id]);
@@ -63,6 +63,40 @@ describe("SessionManager", () => {
     expect(mgr.pickupReason(store.get(busy.id))).toBe("ran before · move to Todo again to retry");
     store.setStatus("human:a", busy.id, "todo");
     expect(mgr.pickupReason(store.get(busy.id))).toBe("ready for automatic pickup");
+  });
+
+  it("applies cap changes live without stopping running sessions", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1, maxPerGoal: 1 });
+    const goal = store.create("human:a", { title: "goal" });
+    const first = store.create("human:a", { title: "first", parent_id: goal.id, status: "todo" });
+    const second = store.create("human:a", { title: "second", parent_id: goal.id, status: "todo" });
+    const other = store.create("human:a", { title: "other", status: "todo" });
+    expect(mgr.limits()).toEqual({ max_sessions: 1, max_per_goal: 1 });
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
+    expect(mgr.pickupReason(store.get(other.id))).toBe("waiting for a slot, 1/1 running");
+
+    expect(mgr.setLimits({ max_sessions: 3 })).toEqual({ max_sessions: 3, max_per_goal: 1 });
+    expect(store.activeSessions().map((s) => s.task_id)).toEqual([first.id, other.id]);
+    expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for a slot, 1/1 running under this parent task");
+    expect(mgr.slotReason(second.id)).toBe("waiting for a slot, 1/1 running under this parent task");
+
+    expect(() => mgr.setLimits({ max_per_goal: 0 })).toThrow(/between 1 and 20/);
+    expect(() => mgr.setLimits({ max_sessions: 21 })).toThrow(/between 1 and 20/);
+    expect(() => mgr.setLimits({ max_sessions: "2.5" })).toThrow(/between 1 and 20/);
+    mgr.setLimits({ max_per_goal: 2 });
+    expect(store.activeSessions().map((s) => s.task_id)).toEqual([first.id, other.id, second.id]);
+
+    mgr.setLimits({ max_sessions: 1 });
+    expect(store.activeSessions()).toHaveLength(3);
+    const late = store.create("human:a", { title: "late", status: "todo" });
+    expect(mgr.schedule()).toEqual([]);
+    expect(mgr.pickupReason(store.get(late.id))).toBe("waiting for a slot, 3/1 running");
+    expect(() => mgr.launch(late.id)).toThrow(/max 1 concurrent/);
+
+    const again = new SessionManager(store, { ...setup("true").cfg, dbPath: join(tmpdir(), "unused.db") }, () => {});
+    expect(again.limits()).toEqual({ max_sessions: 1, max_per_goal: 2 });
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
   });
 
   it("launches, logs stdout, and marks exit", async () => {

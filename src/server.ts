@@ -84,7 +84,7 @@ const agentClients = new Set<ServerResponse>();
 const board = () => {
   const waiting = new Set(sessions.waiting());
   const active = store.activeSessions();
-  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
+  return store.board().map((t) => ({ ...t, waiting: waiting.has(t.id), slot: waiting.has(t.id) ? sessions.slotReason(t.id, active) : null, pickup: waiting.has(t.id) ? null : sessions.pickupReason(t, active) }));
 };
 const broadcast = () => {
   const payload = `data: ${JSON.stringify(board())}\n\n`;
@@ -125,6 +125,11 @@ setInterval(() => {
 const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");
   if (req.method === "GET" && path === "/api/board") return json(res, 200, board());
+  if (req.method === "GET" && path === "/api/settings") return json(res, 200, sessions.limits());
+  if (req.method === "POST" && path === "/api/settings") {
+    const body = await readBody(req);
+    return json(res, 200, sessions.setLimits({ max_sessions: body.max_sessions, max_per_goal: body.max_per_goal }));
+  }
   if (req.method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (req.method === "POST" && path === "/api/projects") {
     const body = await readBody(req);

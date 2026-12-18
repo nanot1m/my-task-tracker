@@ -152,6 +152,10 @@ export interface BoardTask extends Task {
 
 export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;
 
+export interface Limits { max_sessions: number; max_per_goal: number }
+export const LIMIT_KEYS: (keyof Limits)[] = ["max_sessions", "max_per_goal"];
+export const LIMIT_RANGE = { min: 1, max: 20 };
+
 export class StoreError extends Error {}
 
 const SCHEMA = `
@@ -268,6 +272,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 );
 CREATE INDEX IF NOT EXISTS chat_messages_session ON chat_messages(project_id, session_id);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
@@ -398,6 +403,23 @@ export class Store {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET codex_model = ? WHERE id = ?").run(model?.trim() || null, id);
     return this.getProject(id);
+  }
+
+  // Persisted caps win over the server's defaults so a change applies without a restart.
+  limits(defaults: Limits): Limits {
+    const rows = this.db.prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+    const stored = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
+    return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal };
+  }
+
+  setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits {
+    for (const key of LIMIT_KEYS) {
+      if (patch[key] === undefined) continue;
+      const n = Number(patch[key]);
+      if (!Number.isInteger(n) || n < LIMIT_RANGE.min || n > LIMIT_RANGE.max) throw new StoreError(`${key} must be an integer between ${LIMIT_RANGE.min} and ${LIMIT_RANGE.max}`);
+      this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, String(n));
+    }
+    return this.limits(defaults);
   }
 
   resolveProject(ref: string): Project {
