@@ -6,7 +6,7 @@ import DOMPurify from "dompurify";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
-import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
+import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -157,6 +157,17 @@ const ago = (iso: string) => {
 };
 
 const actorName = (id: string) => { const [kind, name] = id.split(":", 2); return kind === "agent" ? `Agent ${name ?? id}` : name ?? id; };
+
+export const taskPath = (id: string) => "/tasks/" + id;
+export const taskIdFromPath = (pathname: string) => /^\/tasks\/([^/]+)$/.exec(pathname)?.[1] ?? null;
+
+function TaskLink({ id, onOpen, className, children }: { id: string; onOpen: (id: string) => void; className?: string; children: React.ReactNode }) {
+  return <a href={taskPath(id)} className={className} onClick={(e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    onOpen(id);
+  }}>{children}</a>;
+}
 
 function Actor({ id }: { id: string | null }) {
   if (!id) return <span className="actor unassigned">unassigned</span>;
@@ -422,6 +433,8 @@ function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; on
   const [launching, setLaunching] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [agent] = useProjectAgent(t.project_id);
+  const el = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
@@ -435,7 +448,7 @@ function NestedChild({ t, selected, onSelect }: { t: Task; selected: boolean; on
   };
   const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <li className={cls} draggable
+    <li className={cls} ref={el} draggable
       onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
       onDragEnd={(e) => { e.stopPropagation(); setDragging(false); }}>
       <div className="nested-row">
@@ -478,6 +491,8 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
   const [showLog, setShowLog] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const el = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
@@ -487,7 +502,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["card", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
   return (
-    <div className={cls} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+    <div className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       onDragStart={(e) => { e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
       onDragEnd={() => setDragging(false)}
       onKeyDown={(e) => {
@@ -612,7 +627,7 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
-function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void }) {
+function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void; onOpen: (id: string) => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
@@ -653,7 +668,10 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         <button className="quiet close" onClick={onClose} title="Close (Esc)"><X /></button>
       </div>
       <div className="detail-body">
-        <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>
+        <div className="parent">
+          {project?.name}{project && parent && " › "}
+          {parent && <TaskLink id={parent.id} onOpen={onOpen}>{parent.title}</TaskLink>}
+        </div>
         <h2><TaskTitle title={t.title} /></h2>
         <ChildProgress parent={t} tasks={children} />
         <div className="meta">
@@ -698,7 +716,14 @@ function TaskDetail({ t, parents, project, onClose }: { t: Task; parents: Map<st
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
-            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>{c.title} <small>{childReason(c)}</small></li>)}</ul>
+            <ul className="subtasks">{children.map((c) => <li key={c.id} className={c.status}>
+              <TaskLink id={c.id} onOpen={onOpen} className="title">{c.title}</TaskLink>
+              <span className={`status-pill ${c.status}`}>{COLUMNS.find((col) => col.status === c.status)?.title ?? c.status}</span>
+              <Actor id={c.assignee} />
+              {c.session && <span className={`agent-type ${c.session.agent}`}>{AGENT_NAMES[c.session.agent]}</span>}
+              <span className="detail-id">#{c.id}</span>
+              <small>{childReason(c)}</small>
+            </li>)}</ul>
           </div>
         )}
         <ol className="timeline">
@@ -882,7 +907,22 @@ export function App() {
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
   const layout = useLayout();
-  const { selectedId, closeTask } = layout;
+  const { selectedId, closeTask, show } = layout;
+  const routed = useRef(taskIdFromPath(location.pathname));
+  useEffect(() => {
+    if (routed.current) show("detail", routed.current);
+    routed.current = null;
+    const on = () => {
+      const id = taskIdFromPath(location.pathname);
+      if (id) show("detail", id); else closeTask();
+    };
+    window.addEventListener("popstate", on);
+    return () => window.removeEventListener("popstate", on);
+  }, [show, closeTask]);
+  const closeDetail = useCallback(() => {
+    if (taskIdFromPath(location.pathname)) history.pushState(null, "", "/");
+    closeTask();
+  }, [closeTask]);
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [draggingCard, setDraggingCard] = useState(false);
@@ -892,10 +932,10 @@ export function App() {
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
   useEffect(() => {
     if (!taskVisible || !selectedId) return;
-    const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeTask(); };
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeDetail(); };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
-  }, [selectedId, taskVisible, closeTask]);
+  }, [selectedId, taskVisible, closeDetail]);
 
   const onCreated = (p: Project) => {
     setProjects((ps) => [...ps, p].sort((a, b) => a.name.localeCompare(b.name)));
@@ -978,6 +1018,12 @@ export function App() {
     counts.set(key, c);
   }
 
+  const openTask = (id: string) => {
+    location.hash = "";
+    if (active && parents.get(id)?.project_id !== active.id) setFilter("");
+    if (location.pathname !== taskPath(id)) history.pushState(null, "", taskPath(id));
+    layout.show("detail", id);
+  };
   const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
@@ -991,12 +1037,7 @@ export function App() {
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
-          <ActivityOverview tasks={all} openTask={id => {
-            location.hash = "";
-            resetFilters();
-            if (active && parents.get(id)?.project_id !== active.id) setFilter("");
-            layout.show("detail", id);
-          }} />
+          <ActivityOverview tasks={all} openTask={(id) => { resetFilters(); openTask(id); }} />
           {running > 0 && <button className="danger" onClick={() => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); }}>Stop all</button>}
           <button className={`quiet toggle ${!taskVisible ? "" : "on"}`} onClick={() => layout.show("detail", undefined, true)} title="Toggle task details (⌘I)" aria-pressed={taskVisible}><PanelRight /></button>
           <button className={`quiet toggle ${!chatVisible ? "" : "on"}`} onClick={() => layout.show("chat", undefined, true)} title="Toggle chat (⌘J)" aria-pressed={chatVisible}><MessagesSquare /></button>
@@ -1113,7 +1154,7 @@ export function App() {
                     </h3>}
                     {(() => { const { roots, children } = nestTasks(members, parents); return roots.map((t) => <Fragment key={t.id}>
                       {line === t.id && <div className="drop-line" aria-hidden />}
-                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={(id) => layout.show("detail", id)} onReorder={group ? undefined : reorder} />
+                      <Card task={t} parents={parents} nested={children.get(t.id)} selectedId={selectedId} project={!active && projects.length > 1 && t.project_id ? byId.get(t.project_id) : undefined} selected={t.id === selectedId} onSelect={openTask} onReorder={group ? undefined : reorder} />
                     </Fragment>); })()}
                   </Fragment>
                 ))}
@@ -1133,7 +1174,7 @@ export function App() {
             <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
           </div>
           {taskVisible && (selected
-            ? <TaskDetail key={selected.id} t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeTask} />
+            ? <TaskDetail key={selected.id} t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
             <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
