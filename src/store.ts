@@ -17,6 +17,7 @@ export interface Project {
   path: string;
   auto_merge: boolean;
   auto_resolve: boolean;
+  reserve_chat_slot: boolean;
   codex_model: string | null;
   created_at: string;
 }
@@ -271,8 +272,8 @@ CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NO
 `;
 
 const now = () => new Date().toISOString();
-type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve"> & { auto_merge: number; auto_resolve: number };
-const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1 });
+type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve" | "reserve_chat_slot"> & { auto_merge: number; auto_resolve: number; reserve_chat_slot: number };
+const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1, reserve_chat_slot: r.reserve_chat_slot === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
 type Artifact = { label: string | null; url: string };
 const parseArtifact = (body: string): Artifact => {
@@ -319,6 +320,7 @@ export class Store {
     const columns = (table: string) => (this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
     if (!columns("projects").includes("auto_merge")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_merge INTEGER NOT NULL DEFAULT 0");
     if (!columns("projects").includes("auto_resolve")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_resolve INTEGER NOT NULL DEFAULT 1");
+    if (!columns("projects").includes("reserve_chat_slot")) this.db.exec("ALTER TABLE projects ADD COLUMN reserve_chat_slot INTEGER NOT NULL DEFAULT 0");
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
@@ -391,6 +393,12 @@ export class Store {
   setAutoResolve(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET auto_resolve = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setReserveChatSlot(id: string, on: boolean): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET reserve_chat_slot = ? WHERE id = ?").run(on ? 1 : 0, id);
     return this.getProject(id);
   }
 

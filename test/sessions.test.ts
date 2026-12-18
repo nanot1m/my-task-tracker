@@ -503,6 +503,56 @@ describe("SessionManager", () => {
     await until(() => store.getSession(s.id).status === "exited", 6000);
   });
 
+  it("queues a chat message for the next slot ahead of Todo pickups and records the wait", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
+    const busy = store.create("human:a", { title: "busy" });
+    mgr.run("human:a", busy.id);
+    const todo = store.create("human:a", { title: "todo", status: "todo" });
+    const chat = store.create("human:a", { title: "chat" });
+    expect(mgr.waiting()).toEqual([todo.id]);
+
+    const r = mgr.message(chat.id, "what is the status?", "human:a");
+    expect(r).toEqual({ session: null, queued: true });
+    expect(mgr.chatWaiting()).toEqual([chat.id]);
+    expect(mgr.pendingMessages(chat.id)).toEqual(["what is the status?"]);
+    expect(mgr.conversation(chat.id).at(-1)).toMatchObject({ role: "queued", kind: "next_in_line", text: "what is the status?" });
+    expect(store.get(chat.id).last_update).toBe("Waiting for a slot, next in line");
+    expect(mgr.schedule()).toEqual([]);
+    expect(store.get(todo.id).status).toBe("todo");
+
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+    expect(mgr.schedule()).toEqual([]);
+    const active = store.activeSessions();
+    expect(active.map((s) => s.task_id)).toEqual([chat.id]);
+    expect(mgr.chatWaiting()).toEqual([]);
+    expect(mgr.pendingMessages(chat.id)).toEqual([]);
+    expect(store.get(todo.id).status).toBe("todo");
+    expect(store.events(chat.id).map((e) => e.body)).toContain(`resumed Claude Code as session ${active[0]!.id} with a message`);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
+  it("keeps one slot free for chat when a project reserves it", async () => {
+    const { store, mgr } = setup("sleep 5", { maxSessions: 2 });
+    const project = store.addProject("p", tmpdir());
+    store.setReserveChatSlot(project.id, true);
+    expect(store.getProject(project.id).reserve_chat_slot).toBe(true);
+    const first = store.create("human:a", { title: "first", status: "todo" });
+    const second = store.create("human:a", { title: "second", status: "todo" });
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([first.id]);
+    expect(mgr.schedule()).toEqual([]);
+    expect(mgr.pickupReason(store.get(second.id))).toBe("waiting for slot");
+
+    const chat = store.create("human:a", { title: "chat" });
+    const r = mgr.message(chat.id, "hello", "human:a");
+    expect(r.queued).toBe(false);
+    expect(store.activeSessions().map((s) => s.task_id).sort()).toEqual([first.id, chat.id].sort());
+    expect(mgr.message(store.create("human:a", { title: "late" }).id, "hi", "human:a").queued).toBe(true);
+    mgr.stopAll();
+    await until(() => !store.activeSessions().length);
+  });
+
   it("messages resume the same conversation and actor, and queue while a run is live", async () => {
     const { dir, store, mgr } = setup("true");
     const argsFile = join(dir, "args.txt");
