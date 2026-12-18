@@ -11,14 +11,14 @@ export type ActionId =
 export interface ActionDef { key: string; label: string; destructive?: boolean }
 
 export const ACTIONS: Record<ActionId, ActionDef> = {
-  run: { key: "r", label: "Run" },
-  stop: { key: "s", label: "Stop", destructive: true },
+  run: { key: "R", label: "Run" },
+  stop: { key: "X", label: "Stop", destructive: true },
   take: { key: "t", label: "Take" },
   unassign: { key: "u", label: "Unassign" },
   ready: { key: "m", label: "Ready" },
   backlog: { key: "m", label: "Back to backlog" },
   done: { key: "d", label: "Done" },
-  merge: { key: "g", label: "Merge PR", destructive: true },
+  merge: { key: "M", label: "Merge PR", destructive: true },
   resolve: { key: "v", label: "Resolve conflicts" },
   cancel: { key: "x", label: "Cancel", destructive: true },
   reopen: { key: "o", label: "Reopen" },

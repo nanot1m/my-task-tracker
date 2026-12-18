@@ -76,10 +76,10 @@ test("reorder actions depend on the position within the column", () => {
 
 test("help bar lists one entry per key in order and keys resolve to actions", () => {
   const ids = availableActions(task());
-  expect(helpBar(ids)).toBe("n New task  N New subtask  r Run  m Ready  t Take  d Done  x Cancel  > Move right");
-  expect(actionForKey("r", ids)).toBe("run");
+  expect(helpBar(ids)).toBe("n New task  N New subtask  R Run  m Ready  t Take  d Done  x Cancel  > Move right");
+  expect(actionForKey("R", ids)).toBe("run");
   expect(actionForKey("m", availableActions(task({ status: "todo" })))).toBe("backlog");
-  expect(actionForKey("g", ids)).toBeNull();
+  expect(actionForKey("M", ids)).toBeNull();
   expect(ACTIONS.ready.key).toBe(ACTIONS.backlog.key);
 });
 
