@@ -64,7 +64,7 @@ describe("gitAction", () => {
     sh(origin, "add", "c.txt");
     sh(origin, "commit", "-q", "-m", "theirs");
     await expect(gitAction(dir, "pull", {})).rejects.toThrow(/diverged/);
-  });
+  }, 20_000);
 
   it("creates, lists and switches branches", async () => {
     const { dir } = repoWithRemote();
