@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { blocker, type PrInfo } from "../../src/merge.js";
+import { CHECKS_GRACE_MS, blocker, type PrInfo } from "../../src/merge.js";
 import { AutoMerger } from "../../src/watchers/automerge.js";
 import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../../src/store.js";
 
@@ -12,7 +12,17 @@ const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", m
 
 describe("blocker", () => {
   it("accepts a green, conflict-free PR", () => expect(blocker(ready)).toBeNull());
-  it("accepts a PR without checks", () => expect(blocker({ ...ready, statusCheckRollup: null })).toBeNull());
+  it("accepts a PR without checks once the grace period has passed", () => {
+    expect(blocker({ ...ready, statusCheckRollup: null })).toBeNull();
+    const createdAt = "2026-12-18T12:00:00Z";
+    expect(blocker({ ...ready, statusCheckRollup: [], createdAt }, Date.parse(createdAt) + CHECKS_GRACE_MS)).toBeNull();
+  });
+  it("waits for checks to register on a fresh PR", () => {
+    const createdAt = "2026-12-18T12:00:00Z";
+    const why = blocker({ ...ready, statusCheckRollup: [], createdAt }, Date.parse(createdAt) + 5_000);
+    expect(why).toBe("checks not reported yet");
+    expect(isWaiting({ outcome: "skipped", auto: true, reason: why!, url: "u" })).toBe(true);
+  });
   it("names failing checks", () => expect(blocker({ ...ready, statusCheckRollup: [{ name: "lint", status: "COMPLETED", conclusion: "FAILURE" }] })).toMatch(/checks failed: lint/));
   it("waits for running checks", () => expect(blocker({ ...ready, statusCheckRollup: [{ name: "ci", status: "IN_PROGRESS", conclusion: null }] })).toMatch(/still running: ci/));
   it("handles commit statuses", () => expect(blocker({ ...ready, statusCheckRollup: [{ context: "build", state: "FAILURE" }] })).toMatch(/checks failed: build/));
