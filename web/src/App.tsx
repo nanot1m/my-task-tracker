@@ -1,5 +1,5 @@
 import { ModelPicker, useModels } from "./ModelPicker";
-import { AgentIcon, AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
+import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -322,12 +322,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
         {live && !card && <button className="danger" onClick={() => session(s.id, "stop")}>Stop</button>}
         {!live && (t.status !== "done" || pr?.conflicts) && t.status !== "cancelled" && (
           <div className="launch">
-            <span className="split">
-              <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-                <AgentIcon agent={agent} /> {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
-              </button>
-              <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
-            </span>
+            <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
+              {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+            </button>
+            <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
           </div>
         )}
         {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>

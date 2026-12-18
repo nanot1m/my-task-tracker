@@ -3,7 +3,7 @@ import { useId, useRef, useState } from "react";
 
 export type Agent = "claude" | "codex";
 export const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
-export const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
+const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
 export function AgentIcon({ agent }: { agent: Agent }) {
   return agent === "claude" ? <Asterisk /> : <SquareTerminal />;
@@ -27,53 +27,38 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const listId = useId();
-  const close = () => {
-    setOpen(false);
-    trigger.current?.focus();
-  };
-  const groups = (["claude", "codex"] as const).map(a => {
-    const ids = a === "claude" ? claudeModels : codexModels;
-    return { agent: a, ids: a === agent && model && !ids.includes(model) ? [model, ...ids] : ids };
-  });
+  const panelId = useId();
+  const ids = agent === "claude" ? claudeModels : codexModels;
+  const prefix = label.replace(/\s*agent and model$/i, "");
+  const name = (field: string) => prefix ? `${prefix} ${field.toLowerCase()}` : field;
   return (
     <span className={`agent-model${className ? " " + className : ""}`}
       onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={e => {
-        if (!open) return;
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>("[role=option]"));
-          const index = items.indexOf(document.activeElement as HTMLButtonElement);
-          const next = e.key === "ArrowDown" ? index + 1 : (index <= 0 ? items.length : index) - 1;
-          items[next % items.length]?.focus();
-        }
-        if (e.key === "Escape") {
+        if (open && e.key === "Escape") {
           e.stopPropagation();
-          close();
+          setOpen(false);
+          trigger.current?.focus();
         }
       }}>
-      <button ref={trigger} type="button" className="agent-model-trigger" aria-label={label} aria-haspopup="listbox"
-        aria-expanded={open} aria-controls={open ? listId : undefined} disabled={disabled}
+      <button ref={trigger} type="button" className="agent-model-trigger" aria-label={label} aria-haspopup="dialog"
+        aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
         title={`${AGENT_NAMES[agent]} · ${model || "default"}`}
         onClick={e => { e.currentTarget.focus(); setOpen(!open); }}>
         <AgentIcon agent={agent} /> {shortLabel(agent, model)} <ChevronDown />
       </button>
-      {open && <div id={listId} role="listbox" aria-label={label} className="agent-model-options"
-        ref={el => { el?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); el?.querySelector<HTMLButtonElement>("[aria-selected=true]")?.focus(); }}
-        onMouseDown={e => e.preventDefault()}>
-        {groups.map(group => <div key={group.agent} role="group" aria-labelledby={`${listId}-${group.agent}`}>
-          <div id={`${listId}-${group.agent}`} className="agent-model-head">{AGENT_NAMES[group.agent]}</div>
-          {["", ...group.ids].map(id => {
-            const selected = group.agent === agent && id === model;
-            return <button key={id} type="button" role="option" aria-selected={selected} data-value={`${group.agent}|${id}`}
-              onClick={() => { onChange(group.agent, id); close(); }}>
-              <AgentIcon agent={group.agent} /> {id || "Default"}
-            </button>;
-          })}
-          {group.agent === "codex" && !codexModels.length && codexStatus &&
-            <div className="agent-model-note">{codexStatus === "loading" ? "Loading models…" : "No models returned by Codex CLI"}</div>}
-        </div>)}
+      {open && <div id={panelId} role="dialog" aria-label={label} className="agent-model-panel"
+        ref={el => { el?.scrollIntoView?.({ block: "nearest", inline: "nearest" }); el?.querySelector("select")?.focus(); }}>
+        <select className="input" aria-label={name("Agent")} value={agent} onChange={e => onChange(e.target.value as Agent, "")}>
+          {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
+        </select>
+        <select className="input" aria-label={name("Model")} value={model} onChange={e => onChange(agent, e.target.value)}>
+          <option value="">Default</option>
+          {model && !ids.includes(model) && <option value={model}>{model}</option>}
+          {ids.map(id => <option key={id} value={id}>{id}</option>)}
+          {agent === "codex" && !codexModels.length && codexStatus &&
+            <option disabled>{codexStatus === "loading" ? "Loading models…" : "No models returned by Codex CLI"}</option>}
+        </select>
       </div>}
     </span>
   );
