@@ -1,5 +1,5 @@
 import { ModelPicker, useModels } from "./ModelPicker";
-import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
+import { AgentModelPicker, type Agent, AGENT_NAMES, shortLabel } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -7,7 +7,9 @@ import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, Brush, ChartColumn, Chec
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, orderChildren, pickupHint, readyToggle, siblingsOf } from "./board";
 import { backlogCandidates, boxFrom, bulkMovePlan, bulkStatusPlan, cancelCandidates, deleteCandidates, extendByArrow, marqueeSelect, rangeSelect, readyCandidates, runCandidates, takeCandidates, toggleOne } from "./selection";
-import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, type Ref, type RefObject, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
+import { CommandPalette } from "./CommandPalette";
+import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -399,7 +401,7 @@ function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0, onDel
   const waitingOnChildren = pendingSubtasks > 0 && (t.status === "backlog" || t.status === "todo");
   const toggle = live || waitingOnChildren ? null : readyToggle(t);
   const reviewWithPr = t.status === "in_review" && Boolean(canMerge);
-  const showRun = !live && !waitingOnChildren && t.status !== "cancelled" && (t.status === "done" ? Boolean(pr?.conflicts) : !(card && reviewWithPr));
+  const showRun = !live && !t.waiting && !waitingOnChildren && t.status !== "cancelled" && (t.status === "done" ? Boolean(pr?.conflicts) : !(card && reviewWithPr));
   const [deleting, setDeleting] = useState(false);
   const row: ReactNode[] = [];
   if (live && !card && s.status === "running") row.push(<button key="pause" onClick={() => session(s.id, "pause")}>Pause</button>);
@@ -529,6 +531,17 @@ function TaskTitle({ title }: { title: string }) {
   </>;
 }
 
+function QueuedBadge({ t }: { t: Task }) {
+  const [error, setError] = useState<string | null>(null);
+  if (!t.waiting) return null;
+  const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
+  return <>
+    <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> Queued, {t.slot ?? "waiting for a slot"}</span>
+    <button className="quiet" title="Remove this task from the launch queue" onClick={cancel}>Cancel queue</button>
+    {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
+  </>;
+}
+
 function PickupBadge({ t }: { t: Task }) {
   const hint = pickupHint(t);
   if (!hint) return null;
@@ -574,7 +587,7 @@ function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: 
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         {live ? <RunState session={s} /> : <span className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</span>}
         <Avatar id={t.assignee} />
-        {!live && t.status !== "done" && t.status !== "cancelled" &&
+        {!live && !t.waiting && t.status !== "done" && t.status !== "cancelled" &&
           <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={run}>{launching ? "Starting…" : "Run"}</button>}
         {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
       </div>
@@ -614,6 +627,8 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
   const [showChat, setShowChat] = useState(false);
   const [dragging, setDragging] = useState(false);
   const el = useRef<HTMLDivElement>(null);
+  const titleEl = useRef<HTMLButtonElement>(null);
+  const titleTip = useTooltip();
   useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
@@ -648,12 +663,14 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           requestAnimationFrame(() => el.current?.focus());
           return;
         }
+        if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onSelect(t.id); return; }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
         if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
       }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
-        <button className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} title="Open details"><TaskTitle title={t.title} /></button>
+        <button ref={titleEl} className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} {...titleTip.handlers}><TaskTitle title={t.title} /></button>
+        {titleTip.shown && <Tooltip anchor={titleEl}>Open details</Tooltip>}
         <Avatar id={t.assignee} />
         <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
@@ -663,7 +680,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
           {live && <RunState session={s} />}
           {s && !live && s.exit_reason !== "completed" && s.exit_code !== 0 && <span className="session exited" title={`exit code ${s.exit_code ?? "none"}`}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           {needsAnswer && <span className="badge warn"><CircleHelp /> needs answer</span>}
         </div>
@@ -855,7 +872,7 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {live && s && <span className="badge">{s.model || "default"}</span>}
           {s && <span className={`session ${s.status}`} title={s.status === "exited" ? `exit code ${s.exit_code ?? "none"}` : undefined}>{outcome(s).text}</span>}
           {t.next_in_line ? <span className="session waiting" title="A chat message is queued; it takes the next slot that frees"><Hourglass /> Waiting for a slot, next in line</span>
-            : t.waiting && <span className="session waiting" title="Agent starts when a concurrency slot frees up"><Hourglass /> {t.slot ?? "waiting for slot"}</span>}
+            : <QueuedBadge t={t} />}
           <PickupBadge t={t} />
           <AutoMergeToggle t={t} />
           <span className="time" title={t.updated_at}>{ago(t.updated_at)}</span>
@@ -1102,7 +1119,10 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
   </label>;
 }
 
-function TaskComposer({ active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+export interface ComposerHandle { open: () => void }
+
+function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+  ref?: Ref<ComposerHandle>;
   active?: Project;
   projects: Project[];
   models: ReturnType<typeof useModels>;
@@ -1121,12 +1141,15 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const open = () => {
+    if (dialog.current?.open) return;
+    dialog.current?.showModal();
+    title.current?.focus();
+  };
+  useImperativeHandle(ref, () => ({ open }));
 
   return <>
-    <button className="primary" onClick={() => {
-      dialog.current?.showModal();
-      title.current?.focus();
-    }}><Plus /> New task</button>
+    <button className="primary" onClick={open}><Plus /> New task</button>
     <dialog className="composer" ref={dialog} aria-labelledby="composer-heading"
       onCancel={e => { if (saving) e.preventDefault(); }}
       onClose={() => { if (title.current) title.current.value = ""; const description = dialog.current?.querySelector("textarea"); if (description) description.value = ""; setError(null); }}>
@@ -1204,8 +1227,20 @@ function TaskComposer({ active, projects, models, limits, saveLimits, toggleAuto
   </>;
 }
 
-function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
-  tasks: Task[]; project: Project | null; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
+const union = (rects: DOMRect[]) => {
+  if (!rects.length) return null;
+  const left = Math.min(...rects.map(r => r.left)), top = Math.min(...rects.map(r => r.top));
+  const right = Math.max(...rects.map(r => r.right)), bottom = Math.max(...rects.map(r => r.bottom));
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+};
+
+const selectionBox = (board: HTMLElement | null) =>
+  union([...(board?.querySelectorAll<HTMLElement>(".card.picked") ?? [])].map(el => el.getBoundingClientRect()));
+
+type BulkItem = { key: string; bar: ReactNode; menu: ReactNode };
+
+function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onDelete, onRun, onClear }: {
+  tasks: Task[]; project: Project | null; board: RefObject<HTMLDivElement | null>; onMove: (status: Status) => void; onStatus: (items: Task[], status: Status) => void;
   onCancel: () => void; onDelete: () => void; onRun: (steps: { id: string; action: string; body: object }[]) => void; onClear: () => void;
 }) {
   const [agent, pickAgent] = useProjectAgent(project?.id);
@@ -1215,25 +1250,80 @@ function BulkBar({ tasks, project, onMove, onStatus, onCancel, onDelete, onRun, 
   const pickModel = (next: Agent, id: string) => { localStorage.setItem(`tt.model.${scope}.${next}`, id); pickAgent(next); };
   const ready = readyCandidates(tasks), backlog = backlogCandidates(tasks), take = takeCandidates(tasks), run = runCandidates(tasks), cancel = cancelCandidates(tasks), remove = deleteCandidates(tasks);
   const n = (items: Task[]) => items.length < tasks.length ? ` (${items.length})` : "";
-  return (
-    <div className="bulk-bar" role="toolbar" aria-label="Selected tasks">
-      <span className="badge accent selection-count">{tasks.length} selected</span>
-      <select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
-        <option value="">Move to…</option>
-        {COLUMNS.filter(c => DROPPABLE.includes(c.status)).map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
-      </select>
-      {ready.length > 0 && <button onClick={() => onStatus(ready, "todo")}><ArrowRight /> Ready{n(ready)}</button>}
-      {backlog.length > 0 && <button onClick={() => onStatus(backlog, "backlog")}><ArrowLeft /> Back to backlog{n(backlog)}</button>}
-      {take.length > 0 && <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>}
-      {run.length > 0 && <span className="launch">
-        <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`}
-          onClick={() => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })))}>Run{n(run)}</button>
+  const ids = tasks.map(t => t.id).join(",");
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const el = board.current;
+    if (!el || typeof MutationObserver === "undefined") return;
+    const mo = new MutationObserver(() => setLayoutTick(t => t + 1));
+    mo.observe(el, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+    return () => mo.disconnect();
+  }, [board]);
+  const [collapsed, setCollapsed] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const runEl = useRef<HTMLButtonElement>(null);
+  const runTip = useTooltip();
+  const menu = useRef<HTMLDivElement>(null);
+  const launch = () => onRun(run.map(t => ({ id: t.id, action: "launch", body: { agent, model: model || undefined } })));
+  const moveSelect = (<select className="input" aria-label="Move selected to" value="" onChange={e => { if (e.target.value) onMove(e.target.value as Status); }}>
+    <option value="">Move to…</option>
+    {COLUMNS.filter(c => DROPPABLE.includes(c.status)).map(c => <option key={c.status} value={c.status}>{c.title}</option>)}
+  </select>);
+  const items: BulkItem[] = [
+    { key: "move", bar: moveSelect, menu: <div className="row">{moveSelect}</div> },
+    ...ready.length ? [{ key: "ready", bar: <button onClick={() => onStatus(ready, "todo")}><ArrowRight /> Ready{n(ready)}</button>,
+      menu: <button onClick={() => onStatus(ready, "todo")}><span className="icon"><ArrowRight /></span><span className="label">Ready{n(ready)}</span></button> }] : [],
+    ...backlog.length ? [{ key: "backlog", bar: <button onClick={() => onStatus(backlog, "backlog")}><ArrowLeft /> Back to backlog{n(backlog)}</button>,
+      menu: <button onClick={() => onStatus(backlog, "backlog")}><span className="icon"><ArrowLeft /></span><span className="label">Back to backlog{n(backlog)}</span></button> }] : [],
+    ...take.length ? [{ key: "take", bar: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}>Take{n(take)}</button>,
+      menu: <button onClick={() => onRun(take.map(t => ({ id: t.id, action: "claim", body: {} })))}><span className="icon"><UserPlus /></span><span className="label">Take{n(take)}</span></button> }] : [],
+    ...run.length ? [{ key: "run", bar: <span className="launch">
+        <button ref={runEl} className="primary" onClick={launch} {...runTip.handlers}>Run{n(run)}</button>
+        {runTip.shown && <Tooltip anchor={runEl}>Run with {AGENT_NAMES[agent]} · {model || "default"}</Tooltip>}
         <AgentModelPicker label="Agent and model for selection" agent={agent} model={model} codexModels={models} onChange={pickModel} />
-      </span>}
-      {cancel.length > 0 && <button className="danger" onClick={onCancel}>Cancel{n(cancel)}</button>}
-      {remove.length > 0 && <button className="danger" title="Permanently delete the selected tasks with their subtasks" onClick={onDelete}><Trash2 /> Delete{n(remove)}</button>}
-      <button className="quiet" onClick={onClear} aria-label="Clear selection"><X /> Clear</button>
-    </div>
+      </span>,
+      menu: <button onClick={launch}><span className="icon"><Zap /></span><span className="label">Run{n(run)}</span><span className="hint">{shortLabel(agent, model)}</span></button> }] : [],
+  ];
+  const shown = items.slice(0, Math.max(0, items.length - collapsed));
+  const overflow = items.slice(shown.length);
+  // Shrink one item at a time until the row fits the board; a resize or a new selection starts over from the full row.
+  useEffect(() => { setCollapsed(0); }, [ids]);
+  useEffect(() => {
+    const reset = () => setCollapsed(0);
+    window.addEventListener("resize", reset);
+    return () => window.removeEventListener("resize", reset);
+  }, []);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const limit = (board.current?.getBoundingClientRect().width || window.innerWidth) - 16;
+    if (el.scrollWidth > limit && collapsed < items.length) setCollapsed(collapsed + 1);
+  });
+  const closeMenu = () => { setMenuOpen(false); more.current?.focus(); };
+  return (
+    <Popover anchor={() => selectionBox(board.current)} align="center" side="top" bounds={board} deps={[ids, tasks, layoutTick]}
+      className="bulk-bar" role="toolbar" aria-label="Selected tasks" ref={bar}>
+      <span className="badge accent selection-count">{tasks.length} selected</span>
+      {shown.map(i => <Fragment key={i.key}>{i.bar}</Fragment>)}
+      <span className="bulk-more"
+        onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !menu.current?.contains(e.relatedTarget)) setMenuOpen(false); }}
+        onKeyDown={e => { if (menuOpen && e.key === "Escape") { e.stopPropagation(); closeMenu(); } }}>
+        <button ref={more} className="quiet" aria-label="More actions for selection" aria-haspopup="menu" aria-expanded={menuOpen}
+          onClick={e => { e.currentTarget.focus(); setMenuOpen(!menuOpen); }}><Ellipsis /></button>
+        {menuOpen && <Popover anchor={more} align="end" className="card-options bulk-menu" role="menu" ref={menu}
+          onMouseDown={e => { if ((e.target as Element).tagName !== "SELECT") e.preventDefault(); }}
+          onClick={e => { if ((e.target as Element).closest("button")) closeMenu(); }}>
+          {overflow.length > 0 && <div className="group">{overflow.map(i => <Fragment key={i.key}>{i.menu}</Fragment>)}</div>}
+          {(cancel.length > 0 || remove.length > 0) && <div className="group">
+            {cancel.length > 0 && <button className="danger" onClick={onCancel}><span className="icon"><Ban /></span><span className="label">Cancel{n(cancel)}</span></button>}
+            {remove.length > 0 && <button className="danger" onClick={onDelete}><span className="icon"><Trash2 /></span><span className="label">Delete{n(remove)}</span><span className="hint">with subtasks</span></button>}
+          </div>}
+          <div className="group"><button onClick={onClear}><span className="icon"><X /></span><span className="label">Clear selection</span><span className="hint">Esc</span></button></div>
+        </Popover>}
+      </span>
+    </Popover>
   );
 }
 
@@ -1307,7 +1397,6 @@ export function App() {
   const [hideEmpty, setHideEmpty] = useState(false);
   const [collapsed, setCollapsed] = useState<Status[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
-  const searchEl = useRef<HTMLInputElement>(null);
   const cleanup = useProjectCleanup(projects.find((p) => p.id === filter));
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
@@ -1315,6 +1404,35 @@ export function App() {
   const anchor = useRef<string | null>(null);
   const [marquee, setMarquee] = useState<{ left: number; top: number; right: number; bottom: number } | null>(null);
   const boardEl = useRef<HTMLDivElement>(null);
+  const composer = useRef<ComposerHandle>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const focusSearch = () => {
+    setSearchOpen(true);
+    search.current?.focus();
+    search.current?.select();
+    requestAnimationFrame(() => { if (document.activeElement !== search.current) search.current?.focus(); });
+  };
+  const [palette, setPalette] = useState(false);
+  const focusCard = (direction: -1 | 1) => {
+    const cards = [...(boardEl.current?.querySelectorAll<HTMLElement>(".card[data-task-id]") ?? [])];
+    const current = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>(".card[data-task-id]")?.dataset.taskId ?? null : null;
+    const next = stepFocus(cards.map(c => c.dataset.taskId!), current, direction);
+    cards.find(c => c.dataset.taskId === next)?.focus();
+  };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const shortcut = shortcutFor(e, isTyping(e.target));
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut === "palette") setPalette(v => !v);
+      else if (shortcut === "create") composer.current?.open();
+      else if (shortcut === "search") focusSearch();
+      else focusCard(shortcut === "next" ? 1 : -1);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
   useEffect(() => {
     if (!picked.size) return;
     const on = (e: KeyboardEvent) => { if (e.key === "Escape") setPicked(new Set()); };
@@ -1514,6 +1632,26 @@ export function App() {
     }
     setPicked(new Set());
   };
+  const commands: Command[] = [
+    { id: "create", label: "New task", hint: "C", run: () => composer.current?.open() },
+    { id: "search", label: "Search tasks", hint: "/", run: focusSearch },
+    { id: "sidebar", label: `${layout.sidebarOpen ? "Hide" : "Show"} projects sidebar`, hint: "⌘B", run: layout.toggleSidebar },
+    { id: "chat", label: `${chatVisible ? "Hide" : "Show"} project chat`, hint: "⌘J", run: () => layout.show("chat", undefined, true) },
+    { id: "detail", label: `${taskVisible ? "Hide" : "Show"} task details`, hint: "⌘I", run: () => layout.show("detail", undefined, true) },
+    { id: "attention", label: `${attention ? "Show all tasks" : "Show only tasks that need attention"} (${flagged.length})`, run: () => setAttention(!attention) },
+    { id: "hide-empty", label: `${hideEmpty ? "Show" : "Hide"} empty columns`, run: () => setHideEmpty(!hideEmpty) },
+    { id: "reset", label: "Reset view", run: () => { resetFilters(); setGroup(""); setHideEmpty(false); setCollapsed([]); } },
+    ...(running > 0 ? [{ id: "stop-all", label: `Stop all running agents (${running})`, run: () => { if (confirm("Stop all running agents?")) post("/api/sessions/stop-all"); } }] : []),
+    { id: "page-board", label: "Board", group: "Go to", run: () => { location.hash = ""; } },
+    { id: "page-agents", label: "Agents", group: "Go to", run: () => { location.href = "/agents"; } },
+    ...(active ? [
+      { id: "page-git", label: "Git", group: "Go to", run: () => { location.hash = `#/git/${active.id}`; } },
+      { id: "page-canvas", label: "Canvas", group: "Go to", run: () => { location.hash = `#/canvas/${active.id}`; } },
+    ] : []),
+    { id: "project-all", label: "All projects", group: "Project", run: () => setFilter("") },
+    ...projects.map(p => ({ id: `project-${p.id}`, label: p.name, group: "Project", run: () => setFilter(p.id) })),
+    ...scoped.filter(t => t.status !== "done" && t.status !== "cancelled").map(t => ({ id: `task-${t.id}`, label: `${t.title} · #${t.id}`, group: "Open task", run: () => openTask(t.id) })),
+  ];
   const columns = COLUMNS.flatMap((col) => {
     const items = tasks.filter((t) => t.status === col.status);
     const droppable = DROPPABLE.includes(col.status);
@@ -1545,13 +1683,13 @@ export function App() {
       : <main className="board-page">
         <div className="toolbar">
           <div className="toolbar-row">
-            <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
+            <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
               models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
             <div className={`board-search ${searchOpen || query ? "open" : ""}`}>
               <button type="button" className="quiet icon-btn search-toggle" aria-label="Search tasks" title="Search tasks"
-                onClick={() => { setSearchOpen(true); requestAnimationFrame(() => searchEl.current?.focus()); }}><Search /></button>
+                onClick={focusSearch}><Search /></button>
               <Search className="search-icon" aria-hidden />
-              <input id="board-search" ref={searchEl} className="input" type="search" aria-label="Search tasks"
+              <input id="board-search" ref={search} className="input" type="search" aria-label="Search tasks"
                 placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} onBlur={() => setSearchOpen(false)} />
             </div>
             <MenuButton label="Filter" icon={<Filter />} align="start" className="filter-menu" badge={[statusFilter, assignment, group].filter(Boolean).length}>
@@ -1607,10 +1745,10 @@ export function App() {
               </MenuButton>
             </div>
           </div>
-          {pickedTasks.length > 0 && <BulkBar tasks={pickedTasks} project={active ?? null} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
-            onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
           {cleanup.dialog}
         </div>
+        {pickedTasks.length > 1 && <BulkBar tasks={pickedTasks} project={active ?? null} board={boardEl} onMove={(status) => bulkMove(pickedTasks.map(t => t.id), status)}
+          onStatus={bulkStatus} onCancel={bulkCancel} onDelete={bulkDelete} onRun={runSteps} onClear={() => setPicked(new Set())} />}
         {filtered && !tasks.length ? <EmptyState icon={<Columns3 />} title="No matching tasks" hint="Change your search or filters, or choose Reset view." /> : attention && !tasks.length ? <EmptyState icon={<Check />} title="No tasks need attention" hint="Turn off Needs attention to see all tasks." /> : tasks.length === 0 ? (
           <EmptyState icon={<Columns3 />} title={active ? `No tasks in ${active.name}` : projects.length === 0 ? "No projects yet" : "No tasks yet"}
             hint={projects.length === 0 ? "Add a project from the sidebar to start tracking work." : "Choose + New task or ask the planner in chat to break down a goal."} />
@@ -1703,6 +1841,7 @@ export function App() {
       {layout.overlay && (layout.sidebarOpen || layout.open) && (
         <div className="scrim" onClick={layout.dismiss} />
       )}
+      {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
       </div>
     </CodexModels.Provider>
   );
