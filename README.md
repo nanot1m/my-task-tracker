@@ -10,7 +10,7 @@ npm run build
 npm link        # exposes `tt` and `tt-mcp`
 ```
 
-Data lives in `~/.my-task-tracker/tasks.db`. Override with `TT_DB`.
+Data lives in `~/.my-task-tracker/tasks.db`. Override with `TT_DB`. See [Data and external tools](#data-and-external-tools).
 
 ## Projects
 
@@ -27,6 +27,12 @@ New tasks start in **Backlog** (`tt create --ready`, the "Ready for pickup" box 
 Each launch picks an agent: Claude Code (default) or OpenAI Codex CLI (`TT_CODEX_BIN` overrides the executable, otherwise prefer the ChatGPT app’s bundled CLI on macOS and fall back to `codex` on PATH; extra flags via `TT_CODEX_ARGS`). The picker lists models from that CLI’s `debug models` command and accepts custom IDs. No model is forced: set one per project in the board header ("Codex model") or globally with `TT_CODEX_MODEL`; otherwise the Codex CLI default applies. A session that exits non-zero within 15 seconds posts its last error line to the task card. When an agent is launched on a task, the tracker creates a git worktree for that session under `~/.my-task-tracker/worktrees/` on branch `task/<id>` and runs the agent there, so parallel agents and your own checkout never collide. Worktrees are kept after the session ends; clean up with `git worktree prune` after deleting them.
 
 **Delete** (task detail view or card menu, `D` in `tt ui`, `tt delete <id>`, `DELETE /api/tasks/:id`, `delete_task` MCP tool) permanently removes a task, unlike Cancel which keeps the card. Subtasks are deleted with their parent; the confirmation dialog says how many. Deletion is refused while an agent session is running on the task or any subtask, naming the session and where it runs; stop it first. The task's worktree under `~/.my-task-tracker/worktrees/` and its local `task/<id>` branch are removed when present (a worktree created elsewhere, and a branch still checked out there, are kept); the GitHub PR is left untouched. Each deletion is recorded in the project's git events (`GET /api/projects/:id/git/events`, shown on the Git page) with the actor, the deleted ids and the git cleanup performed.
+
+## Data and external tools
+
+The SQLite database is `~/.my-task-tracker/tasks.db` (`TT_DB` overrides the path; a relative path is resolved from the working directory). Session logs, planner chats and agent worktrees sit next to it under `~/.my-task-tracker/`. The server, CLI, MCP server and the desktop app all read the same file, so pointing another copy at an existing database is just `TT_DB=/path/to/tasks.db`; the desktop app also accepts `TT_DB` from its environment, or a symlink from the default location to the existing file. The store uses Node's built-in `node:sqlite`, so there is no native module to rebuild for Electron; a packaged app needs Electron ≥ 36 (Node 22.13+, where `node:sqlite` is unflagged).
+
+External tools are resolved from `PATH` at startup and before each launch: `git` and `claude` are required, `gh` (PR status, merging) and `codex` are optional. `GET /api/tools` reports each tool's resolved path, purpose and install hint, and the board shows a banner listing missing required tools. A launch whose executable is missing fails immediately with the same hint on the task card instead of a bare `spawn ENOENT`. On macOS an app started from Finder or the Dock inherits only `/usr/bin:/bin:/usr/sbin:/sbin`; the server then reads the login shell's `PATH` (`$SHELL -ilc`) and prepends it, so Homebrew, nvm and `~/.local/bin` installs are found. The same happens whenever the process runs inside Electron. Agents inherit the fixed `PATH`. Inside Electron the `tasks` MCP server is spawned from the app binary with `ELECTRON_RUN_AS_NODE=1`. Packaging notes for the Electron shell are in [docs/packaging.md](docs/packaging.md).
 
 ## Develop
 

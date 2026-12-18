@@ -4,6 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, readdirSync, realpathSync, st
 import { dirname, join } from "node:path";
 import { MAX_AUTO_RESOLVE_ATTEMPTS, Store, type Limits, StoreError, normalizeUrl, type Agent, type AgentGraph, type Event, type Poll, type Project, type Session, type Task } from "./store.js";
 import { mcpCommand } from "./config.js";
+import { missingToolMessage } from "./tools.js";
 import { readSessionLog, sessionLogPath, type LogLine } from "./log.js";
 
 export interface SessionConfig {
@@ -527,7 +528,8 @@ Post evidence via post_update including revision, commands, results and coverage
       this.flushPending(task.id);
     };
     child.on("error", (e) => {
-      log.write(JSON.stringify({ type: "stderr", text: `spawn failed: ${e.message}` }) + "\n");
+      const code = (e as NodeJS.ErrnoException).code;
+      log.write(JSON.stringify({ type: "stderr", text: code === "ENOENT" ? missingToolMessage(bin) : `spawn failed: ${e.message}` }) + "\n");
       if (!child.pid) finish(1);
     });
     child.on("exit", finish);
@@ -597,7 +599,7 @@ Post evidence via post_update including revision, commands, results and coverage
       "-p", task,
       ...(model ? ["--model", model] : []),
       "--output-format", "stream-json", "--verbose",
-      "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env } } }), "--strict-mcp-config",
+      "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env: { ...mcp.env, ...env } } } }), "--strict-mcp-config",
       "--permission-mode", "auto",
       ...(conversationId ? [resume ? "--resume" : "--session-id", conversationId] : []),
       ...this.cfg.extraArgs,
