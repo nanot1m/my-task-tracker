@@ -2,8 +2,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, realpathSync, lstatSync, readlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { StoreError, type Project, type Task } from "../store.js";
+import { depsStatus, type DepsStatus } from "./deps.js";
 
-export interface Checkout { cwd: string; branch: string | null; resumed: boolean }
+// deps is null for non-Node projects.
+export interface Checkout { cwd: string; branch: string | null; resumed: boolean; deps: DepsStatus | null }
 
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe" }).toString().trim();
 
@@ -35,7 +37,7 @@ export const prepareWorktree = (task: Task, project: Project | null, o: { worktr
   if (!existsSync(rawRepo)) throw new StoreError(`project path ${rawRepo} does not exist`);
   const repo = realpathSync(rawRepo);
   const branch = isGitRepo(repo) ? `task/${task.id}` : null;
-  if (!branch || !project) return { cwd: repo, branch, resumed: false };
+  if (!branch || !project) return { cwd: repo, branch, resumed: false, deps: null };
   let cwd: string;
   let resumed = false;
   const existing = worktreeFor(repo, branch);
@@ -58,5 +60,5 @@ export const prepareWorktree = (task: Task, project: Project | null, o: { worktr
   const mods = join(cwd, "node_modules");
   if (lstatSync(mods, { throwIfNoEntry: false })?.isSymbolicLink() &&
       readlinkSync(mods) === join(repo, "node_modules")) unlinkSync(mods);
-  return { cwd, branch, resumed };
+  return { cwd, branch, resumed, deps: depsStatus(cwd) };
 };
