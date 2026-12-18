@@ -35,6 +35,21 @@ export function useBoardData() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const toggleAutoUpdateMain = async (p: Project, enabled: boolean) => {
+    const r = await updateProject(p.id, "auto-update-main", { enabled });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) return alert(body.error);
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
+  const setUpdateCommand = async (p: Project, command: string) => {
+    if ((command.trim() || null) === p.update_command) return;
+    const r = await updateProject(p.id, "update-command", { command });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) throw new Error(body.error || "Try again.");
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const setCodexModel = async (p: Project, model: string) => {
     if ((model.trim() || null) === p.codex_model) return;
     const r = await updateProject(p.id, "codex-model", { model });
@@ -65,7 +80,7 @@ export function useBoardData() {
     return () => es.close();
   }, []);
 
-  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel, saveLimits };
+  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, saveLimits };
 }
 
 export type BoardData = ReturnType<typeof useBoardData>;

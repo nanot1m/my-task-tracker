@@ -1,6 +1,7 @@
 import { StoreError } from "../store.js";
 import { GIT_ACTIONS, LOG_PAGE, gitAction, type GitAction } from "../git.js";
 import { json, notAllowed, notFound, readBody, type Resource } from "./context.js";
+import { UPDATE_ACTION } from "../autoupdate.js";
 
 export const git: Resource = async ({ req, res, method, path, url, ctx }) => {
   const { store, gitCache, actor } = ctx;
@@ -13,6 +14,11 @@ export const git: Resource = async ({ req, res, method, path, url, ctx }) => {
   if (method === "GET" && action === "events") return json(res, 200, store.gitEvents(project.id));
   if (method === "GET" && action === "log") return json(res, 200, await gitCache.log(project.path, Number(url.searchParams.get("skip") ?? 0), Number(url.searchParams.get("limit") ?? LOG_PAGE)));
   if (method !== "POST") return notAllowed(res);
+  if (action === UPDATE_ACTION) {
+    await ctx.mainUpdater.start(project.id, actor);
+    const last = store.gitEvents(project.id, 1)[0];
+    return json(res, 200, { output: last?.body ?? "", ok: last?.ok ?? true, info: await gitCache.info(project.path, true), events: store.gitEvents(project.id) });
+  }
   if (!GIT_ACTIONS.includes(action as GitAction)) return notFound(res);
   const body = await readBody(req);
   const input = { branch: typeof body.branch === "string" ? body.branch : undefined, path: typeof body.path === "string" ? body.path : undefined, message: typeof body.message === "string" ? body.message : undefined };

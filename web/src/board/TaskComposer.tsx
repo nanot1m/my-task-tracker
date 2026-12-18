@@ -26,7 +26,7 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
 
 export interface ComposerHandle { open: () => void }
 
-export function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel }: {
+export function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel }: {
   ref?: Ref<ComposerHandle>;
   active?: Project;
   projects: Project[];
@@ -36,6 +36,8 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
   toggleAutoMerge: (project: Project, enabled: boolean) => Promise<void>;
   toggleAutoResolve: (project: Project, enabled: boolean) => Promise<void>;
   toggleReserveChatSlot: (project: Project, enabled: boolean) => Promise<void>;
+  toggleAutoUpdateMain: (project: Project, enabled: boolean) => Promise<void>;
+  setUpdateCommand: (project: Project, command: string) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
@@ -112,6 +114,13 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
               <span className={`badge auto-merge-state ${project.reserve_chat_slot ? "ok" : ""}`} aria-live="polite">{project.reserve_chat_slot ? "On" : "Off"}</span>
             </label>
           )}
+          {project && (
+            <label className="auto-merge" title="After a task's PR merges, fetch origin and fast-forward master in the project checkout; skipped when master is not checked out, the tree is dirty or the branch has diverged">
+              <input type="checkbox" checked={project.auto_update_main} onChange={(e) => toggleAutoUpdateMain(project, e.target.checked).catch(() => alert("Could not save auto-update"))} /> Auto-update main after merge
+              <span className={`badge auto-merge-state ${project.auto_update_main ? "ok" : ""}`} aria-live="polite">{project.auto_update_main ? "On" : "Off"}</span>
+            </label>
+          )}
+          {project && <UpdateCommandInput key={`cmd-${project.id}`} project={project} save={setUpdateCommand} />}
           {!active && projects.length > 1 && project &&
             <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>
@@ -130,4 +139,18 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
       </form>
     </dialog>
   </>;
+}
+
+function UpdateCommandInput({ project, save }: { project: Project; save: (p: Project, command: string) => Promise<void> }) {
+  const [value, setValue] = useState(project.update_command ?? "");
+  const [error, setError] = useState("");
+  const commit = () => save(project, value).then(() => setError(""), (e: Error) => setError(e.message));
+  return (
+    <label className="update-command" title="Shell command run in the project checkout after master is fast-forwarded, e.g. npm ci && npm run build; output shows on the Git page">
+      After update, run
+      <input className="input" value={value} placeholder="npm ci && npm run build" aria-label="Command to run after master is updated" disabled={!project.auto_update_main}
+        onChange={(e) => setValue(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />
+      {error && <small role="alert">{error}</small>}
+    </label>
+  );
 }

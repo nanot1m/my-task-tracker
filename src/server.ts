@@ -79,13 +79,13 @@ const broadcast = () => { push(boardClients, board()); broadcastAgents(); };
 // Log activity does not change the database, so live sessions refresh on a timer.
 setInterval(() => { if (store.activeSessions().length) broadcastAgents(); }, ms("TT_AGENT_REFRESH_MS", 5000)).unref();
 
-const { autoMerger, cleaner, prStatus } = startWatchers(store, sessions, {
+const { autoMerger, cleaner, prStatus, mainUpdater, onMerged } = startWatchers(store, sessions, {
   patchDir: PATCH_DIR,
   prPollMs: ms("TT_PR_POLL_MS", 60_000),
   reviewPollMs: ms("TT_REVIEW_POLL_MS", 60_000),
   autoMergePollMs: ms("TT_AUTO_MERGE_POLL_MS", 60_000),
   cleanupMs: ms("TT_CLEANUP_MS", 24 * 60 * 60 * 1000),
-}, broadcast);
+}, broadcast, (projectId) => gitCache.invalidate(store.getProject(projectId).path));
 
 let lastVersion = store.dataVersion();
 setInterval(() => {
@@ -94,7 +94,7 @@ setInterval(() => {
   if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); cleaner.tick(); broadcast(); }
 }, 500).unref();
 
-const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
+const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
 
 const vite = DEV
   ? await (await import("vite")).createServer({ root: WEB_ROOT, configFile: join(WEB_ROOT, "vite.config.ts"), server: { middlewareMode: true, hmr: { port: PORT + 1 } } })

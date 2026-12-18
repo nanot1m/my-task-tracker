@@ -79,7 +79,7 @@ export const tasks: Resource = async ({ req, res, method, path, ctx }) => {
       if (!s) throw new StoreError(`task ${id} has no running session`);
       return json(res, 200, sessions.signal(s.id, "stop"));
     }
-    case "merge": { const task = await mergeTaskPr(store, actor, id); void prStatus.refreshTask(id); return json(res, 200, task); }
+    case "merge": { const task = await mergeTaskPr(store, actor, id, { onMerged: ctx.onMerged }); void prStatus.refreshTask(id); return json(res, 200, task); }
     case "retry-resolve": { store.requestResolveRetry(actor, id); sessions.schedule(); return json(res, 200, current()); }
     case "pr-refresh": await prStatus.refreshTask(id); return json(res, 200, current());
     case "claim": return json(res, 200, store.claim(actor, id));

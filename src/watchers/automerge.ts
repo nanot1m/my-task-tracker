@@ -7,7 +7,7 @@ export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
 
-  constructor(private store: Store, private onChange: (taskId: string) => void) {
+  constructor(private store: Store, private onChange: (taskId: string) => void, private onMerged?: (taskId: string) => void) {
     this.last = store.lastEventId();
   }
 
@@ -35,7 +35,7 @@ export class AutoMerger {
 
   private start(taskId: string, url: string, retry = false) {
     this.busy.add(taskId);
-    mergeTaskPr(this.store, "system", taskId, { auto: true, retry })
+    mergeTaskPr(this.store, "system", taskId, { auto: true, retry, onMerged: this.onMerged })
       .catch((err) => !this.store.manuallyDone(taskId) && this.store.recordMerge("system", taskId, { outcome: "failed", auto: true, reason: err instanceof Error ? err.message : String(err), url }))
       .finally(() => { this.busy.delete(taskId); this.onChange(taskId); });
   }

@@ -36,3 +36,5 @@
   .git-head { flex-wrap: wrap; }
   .git td.muted:last-child { display: none; }
 }
+.git-update-banner { margin-bottom: var(--sp-2-5); }
+.git-event-body pre { margin: 0; font: inherit; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }

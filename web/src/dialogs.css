@@ -21,3 +21,5 @@
 .activity { width: min(580px, 94vw); max-height: 80vh; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .activity p, .activity span { color: var(--muted); }
 .activity button:not([aria-label]) { display: grid; justify-content: stretch; gap: 5px; width: 100%; height: auto; padding: 12px; text-align: left; white-space: normal; overflow-wrap: anywhere; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.update-command { display: flex; flex-direction: column; gap: var(--sp-1); }
+.update-command input { font-family: var(--font-mono); font-size: var(--fs-sm); }

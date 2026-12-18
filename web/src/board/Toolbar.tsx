@@ -168,14 +168,14 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
   composer: Ref<ComposerHandle>; search: RefObject<HTMLInputElement | null>; active: Project | undefined; data: BoardData;
   models: ReturnType<typeof useModels>; view: BoardView; flagged: number; focusSearch: () => void;
 }) {
-  const { projects, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, setCodexModel } = data;
+  const { projects, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel } = data;
   const { query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, group, setGroup, attention, setAttention, hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetView } = view;
   const cleanup = useProjectCleanup(active);
   return (
     <div className="toolbar">
       <div className="toolbar-row">
         <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
-          models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} setCodexModel={setCodexModel} />
+          models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} toggleAutoUpdateMain={toggleAutoUpdateMain} setUpdateCommand={setUpdateCommand} setCodexModel={setCodexModel} />
         <div className={`board-search ${searchOpen || query ? "open" : ""}`}>
           <button type="button" className="quiet icon-btn search-toggle" aria-label="Search tasks" title="Search tasks"
             onClick={focusSearch}><Search /></button>
