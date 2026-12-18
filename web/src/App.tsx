@@ -13,6 +13,8 @@ import { TaskDetail } from "./board/TaskDetail";
 import { filterTasks } from "./board/tasks";
 import { Toolbar } from "./board/Toolbar";
 import { ChatPanel } from "./chat/ChatPanel";
+import { OpenTaskContext, RepoContext } from "./markdown/Markdown";
+import { repoOf } from "./markdown/render";
 import { CommandPalette } from "./CommandPalette";
 import { useDesktopBadge } from "./desktop";
 import { GitPage } from "./GitPage";
@@ -186,8 +188,10 @@ export function App() {
     ...projects.map(p => ({ id: `project-${p.id}`, label: p.name, group: "Project", run: () => setFilter(p.id) })),
     ...scoped.filter(t => t.status !== "done" && t.status !== "cancelled").map(t => ({ id: `task-${t.id}`, label: `${t.title} · #${t.id}`, group: "Open task", run: () => openTask(t.id) })),
   ];
+  const repo = repoOf(all.filter((t) => !active || t.project_id === active.id));
   return (
     <CodexModels.Provider value={models.ids}>
+    <RepoContext.Provider value={repo}><OpenTaskContext.Provider value={openTask}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
         left={<button className={`quiet toggle ${!layout.sidebarOpen ? "" : "on"}`} onClick={() => layout.toggleSidebar()} title="Toggle projects (⌘B)" aria-pressed={layout.sidebarOpen}><PanelLeft /></button>}
         right={<>
@@ -239,6 +243,7 @@ export function App() {
       {palette && <CommandPalette commands={commands} onClose={() => setPalette(false)} />}
       <Toasts toast={toast} onClose={closeToast} />
       </div>
+    </OpenTaskContext.Provider></RepoContext.Provider>
     </CodexModels.Provider>
   );
 }
