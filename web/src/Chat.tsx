@@ -1,4 +1,5 @@
 import { Paperclip, SquarePen, Wrench, X } from "lucide-react";
+import { QueuedMessage } from "./QueuedMessage";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWindow } from "./virtual";
 import { AGENT_NAMES, AgentModelPicker, type Agent } from "./AgentModelPicker";
@@ -208,7 +209,11 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     if (!r.ok) { const err = (await r.json()) as { error: string }; setArrival((n) => n + 1); setEvents((p) => [...p, { type: "error", text: err.error }]); }
   };
 
-  const unqueue = (id: string) => fetch(`${base}/queue/${id}`, { method: "DELETE" });
+  const unqueue = async (id: string) => {
+    setQueue((q) => q.filter((x) => x.id !== id));
+    const r = await fetch(`${base}/queue/${id}`, { method: "DELETE" });
+    if (!r.ok) setQueue(await (await fetch(`${base}/queue`)).json());
+  };
 
   const reset = async () => {
     if (!base || busy || !confirm(`Start a new chat for ${project!.name}? The board is unaffected.`)) return;
@@ -238,15 +243,11 @@ export function Chat({ project }: { project: { id: string; name: string } | null
         {win.padBottom > 0 && <div className="pad" style={{ height: win.padBottom }} />}
         {busy && <div key="thinking" className="msg bot thinking" aria-label="Working"><i /><i /><i /></div>}
         {queue.map((q) => (
-          <div key={q.id} className="msg user queued">
+          <QueuedMessage key={q.id} className="msg user" onRemove={() => unqueue(q.id)}>
             {q.text}
             {q.files && <div className="files">{q.files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div>}
-            <span className="queue-meta">
-              <i className="clock" aria-hidden />
-              Queued
-              <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue" onClick={() => unqueue(q.id)}><X /></button>
-            </span>
-          </div>
+            <span className="queue-meta"><i className="clock" aria-hidden />Queued</span>
+          </QueuedMessage>
         ))}
       </div>
       {unread && <button className="chat-jump" onClick={() => jump("instant")}>New messages ↓</button>}

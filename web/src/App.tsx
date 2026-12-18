@@ -12,6 +12,7 @@ import { Fragment, type HTMLAttributes, type ReactNode, type Ref, type RefObject
 import { CommandPalette } from "./CommandPalette";
 import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
 import { Chat } from "./Chat";
+import { QueuedMessage } from "./QueuedMessage";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
@@ -61,7 +62,7 @@ interface PrStatus {
 }
 interface Artifact { conflicts?: boolean; label: string | null; url: string; pr: PrStatus | null }
 interface LogLine { kind: "text" | "tool" | "result" | "stderr"; text: string }
-interface ConversationItem { kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
+interface ConversationItem { id?: string; kind?: string; role: "user" | "agent" | "tool" | "system" | "queued"; text: string; at: string; actor: string; poll?: Poll }
 interface Poll {
   id: string;
   task_id: string;
@@ -312,6 +313,12 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
     const h = setInterval(tick, live ? 2000 : 5000);
     return () => { stop = true; clearInterval(h); };
   }, [id, live]);
+  const unqueue = async (mid: string) => {
+    setItems((list) => list && list.filter((it) => it.id !== mid));
+    await fetch(`/api/tasks/${id}/queue/${mid}`, { method: "DELETE" });
+    const r = await fetch(`/api/tasks/${id}/conversation`);
+    if (r.ok) setItems(await r.json());
+  };
   useEffect(() => { bottom.current?.scrollIntoView({ block: "nearest" }); }, [items?.length]);
   return (
     <div className="task-chat">
@@ -320,6 +327,11 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
           : items.length === 0 ? <EmptyState compact icon={<MessageCircle />} title="No activity yet" hint="A message here starts an agent on this task." />
           : items.map((it, i) => it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
+            : it.role === "queued" && it.id
+            ? <QueuedMessage key={it.id} className="tc" onRemove={() => unqueue(it.id!)}>
+                <span className="who">{it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued"}</span>
+                {it.text}
+              </QueuedMessage>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
                 {it.role === "tool" && <Wrench />}
                 {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
@@ -993,6 +1005,8 @@ function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; 
           {win.padTop > 0 && <li className="pad" style={{ height: win.padTop }} aria-hidden />}
           {activity?.items.slice(win.start, win.end).map((item, k) => <li key={win.start + k} ref={win.measure(win.start + k)}>
             <strong>{item.role === "queued" ? "Queued" : actorName(item.actor)}</strong>
+            {item.role === "queued" && item.id && <button type="button" className="x" title="Remove from queue" aria-label="Remove from queue"
+              onClick={async () => { setActivity((a) => a && { ...a, items: a.items.filter((it) => it.id !== item.id) }); await fetch(`/api/tasks/${t.id}/queue/${item.id}`, { method: "DELETE" }); }}><X /></button>}
             {item.kind && <span> · {item.kind.replace("_", " ")}</span>}
             {item.at && <time dateTime={item.at}>{new Date(item.at).toLocaleString()}</time>}
             {item.poll && item.poll.id !== t.poll?.id ? <PollView poll={item.poll} /> : <Markdown text={item.text} />}

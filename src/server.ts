@@ -286,6 +286,8 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
     if (req.method === "POST" && (action === "pause" || action === "resume" || action === "stop")) return json(res, 200, sessions.signal(sid, action));
     return json(res, 404, { error: "not found" });
   }
+  const qm = /^\/api\/tasks\/([^/]+)\/queue\/([^/]+)$/.exec(path);
+  if (qm && req.method === "DELETE") { sessions.removePending(qm[1]!, qm[2]!); return json(res, 200, { ok: true }); }
   const m = /^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/.exec(path);
   if (!m) return json(res, 404, { error: "not found" });
   const [, id = "", action] = m;

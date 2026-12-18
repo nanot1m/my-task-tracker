@@ -810,6 +810,32 @@ describe("SessionManager", () => {
     void third;
   });
 
+  it("removes a queued message so only the rest is delivered, leaving no trace in the conversation", async () => {
+    const { dir, store, mgr } = setup("true");
+    const argsFile = join(dir, "args.txt");
+    fakeClaude(dir, `sleep 0.6; printf '%s\\n' "$@" >> ${argsFile}`);
+    const t = store.create("human:a", { title: "x" });
+    mgr.message(t.id, "start", "human:a");
+    mgr.message(t.id, "withdrawn-one", "human:a");
+    mgr.message(t.id, "second", "human:a");
+    const [first, second] = mgr.pendingQueue(t.id);
+    expect([first!.text, second!.text]).toEqual(["withdrawn-one", "second"]);
+    expect(mgr.conversation(t.id).filter((c) => c.role === "queued").map((c) => c.id)).toEqual([first!.id, second!.id]);
+
+    mgr.removePending(t.id, first!.id);
+    expect(mgr.pendingMessages(t.id)).toEqual(["second"]);
+    expect(() => mgr.removePending(t.id, first!.id)).toThrow(/no queued message/);
+    expect(store.events(t.id).filter((e) => e.kind === "message").map((e) => e.body)).toEqual(["start", "second"]);
+    expect(mgr.conversation(t.id).some((c) => c.text === "withdrawn-one")).toBe(false);
+
+    await until(() => store.sessionsForTask(t.id).length === 2, 6000);
+    await until(() => store.sessionsForTask(t.id).every((x) => x.status === "exited"), 6000);
+    const out = readFileSync(argsFile, "utf8");
+    expect(out).toContain(JSON.stringify([{ text: "second", human: true }]));
+    expect(out).not.toContain("withdrawn-one");
+    expect(mgr.pendingMessages(t.id)).toEqual([]);
+  });
+
   it("allows explicit human PR requests on Codex follow-up but not agent or poll instructions", async () => {
     const { dir, store, mgr } = setup("true");
     const file = join(dir, "args.txt");
