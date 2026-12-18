@@ -703,17 +703,20 @@ export class Store {
     return { count, lastBase };
   }
 
-  // Tasks whose latest merge event is an auto-merge skip that only waited on GitHub.
-  pendingAutoMerges(): string[] {
-    const rows = this.db.prepare(`SELECT task_id, body FROM events m
-      WHERE m.id IN (SELECT MAX(id) FROM events WHERE kind = 'merge' GROUP BY task_id)
-        AND NOT EXISTS (
-          SELECT 1 FROM events s WHERE s.task_id = m.task_id AND s.id > m.id
-            AND s.kind = 'status' AND s.actor LIKE 'human:%' AND s.body LIKE 'done%'
-        )
-      ORDER BY m.id`)
-      .all() as unknown as { task_id: string; body: string }[];
-    return rows.filter((r) => { const d = parseMerge(r.body); return d && d.auto && isWaiting(d) && !this.manuallyDone(r.task_id); }).map((r) => r.task_id);
+  autoMergeCandidates(): { task: Task; url: string }[] {
+    const out: { task: Task; url: string }[] = [];
+    for (const task of this.list()) {
+      if (!["in_review", "done"].includes(task.status) || !this.autoMerge(task) || this.manuallyDone(task.id)) continue;
+      const url = this.pullRequest(task.id);
+      if (!url || !this.awaitingMerge(task.id)) continue;
+      out.push({ task, url });
+    }
+    return out;
+  }
+
+  lastMerge(id: string): MergeDecision | null {
+    const last = this.db.prepare("SELECT body FROM events WHERE task_id = ? AND kind = 'merge' ORDER BY id DESC LIMIT 1").get(id);
+    return last ? parseMerge(String(last.body)) : null;
   }
 
   // Reopening clears the override. A late agent "done" must not re-enable auto-merge.

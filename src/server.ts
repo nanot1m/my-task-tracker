@@ -113,7 +113,7 @@ sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
 setInterval(() => void prStatus.tick(), Number(process.env.TT_PR_POLL_MS ?? 60_000)).unref();
 setTimeout(() => void prStatus.tick(), 2000).unref();
 setInterval(() => checkReviews(store, broadcast), Number(process.env.TT_REVIEW_POLL_MS ?? 60_000)).unref();
-setInterval(() => autoMerger.retry(), Number(process.env.TT_AUTO_MERGE_POLL_MS ?? 60_000)).unref();
+setInterval(() => autoMerger.poll(), Number(process.env.TT_AUTO_MERGE_POLL_MS ?? 60_000)).unref();
 setTimeout(() => checkReviews(store, broadcast), 3000).unref();
 
 setInterval(() => {

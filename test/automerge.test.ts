@@ -112,9 +112,57 @@ describe("per-task auto-merge", () => {
     s.recordMerge("system", waiting.id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
     s.setAutoMerge(p.id, true);
     s.setTaskAutoMerge("human:a", waiting.id, false);
-    expect(s.pendingAutoMerges()).toEqual([waiting.id]);
-    merger.retry();
+    expect(s.autoMergeCandidates()).toEqual([]);
+    merger.poll();
     await settle(merger);
     expect(merged(calls)).toBe(1);
+  });
+
+  it("merges a green PR on the next poll without any human or agent event", async () => {
+    const p = s.addProject("p", "/tmp/p");
+    const t = s.create("human:a", { title: "green", auto_merge: true, project_id: p.id });
+    s.addArtifact("agent:1", t.id, url);
+    s.setStatus("agent:1", t.id, "in_review");
+    pr = { ...pr, reviewDecision: "REVIEW_REQUIRED" };
+    const merger = new AutoMerger(s, () => {});
+    merger.poll();
+    await settle(merger);
+    expect(merged(calls)).toBe(1);
+    expect(s.get(t.id).status).toBe("done");
+    expect(s.events(t.id).map((e) => e.body)).toContain(`auto-merged ${url}`);
+    expect(s.events(t.id).some((e) => e.kind === "status" && e.actor.startsWith("human:"))).toBe(false);
+  });
+
+  it("names branch protection as the only reason it waits, and records it once", async () => {
+    const p = s.addProject("p", "/tmp/p");
+    const t = s.create("human:a", { title: "protected", auto_merge: true, project_id: p.id });
+    s.addArtifact("agent:1", t.id, url);
+    s.setStatus("agent:1", t.id, "in_review");
+    pr = { ...pr, mergeStateStatus: "BLOCKED" };
+    const merger = new AutoMerger(s, () => {});
+    merger.poll(); await settle(merger);
+    merger.poll(); await settle(merger);
+    pr = { ...pr, mergeStateStatus: "CLEAN" };
+    expect(merged(calls)).toBe(0);
+    expect(s.get(t.id).last_update).toBe(`auto-merge skipped: blocked by branch protection (GitHub reports blocked) (${url})`);
+    expect(s.events(t.id).filter((e) => e.kind === "merge")).toHaveLength(1);
+    merger.poll(); await settle(merger);
+    expect(merged(calls)).toBe(1);
+  });
+
+  it("honours a checkbox ticked in the backlog once the PR is opened", async () => {
+    const p = s.addProject("p", "/tmp/p");
+    const t = s.create("human:a", { title: "early", project_id: p.id });
+    s.setTaskAutoMerge("human:a", t.id, true);
+    const merger = new AutoMerger(s, () => {});
+    merger.tick(); merger.poll(); await settle(merger);
+    expect(merged(calls)).toBe(0);
+    s.setStatus("agent:1", t.id, "in_progress");
+    s.addArtifact("agent:1", t.id, url);
+    s.setStatus("agent:1", t.id, "in_review");
+    merger.tick();
+    await settle(merger);
+    expect(merged(calls)).toBe(1);
+    expect(s.get(t.id).status).toBe("done");
   });
 });
