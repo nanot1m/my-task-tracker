@@ -31,11 +31,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 async function mount() {
-  const { Chat } = await import("../web/src/Chat");
+  const { ChatPanel } = await import("../web/src/chat/ChatPanel");
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<Chat project={{ id: "p1", name: "Demo" }} />));
+  await act(async () => root.render(<ChatPanel project={{ id: "p1", name: "Demo" }} />));
   return { host, unmount: () => act(() => root.unmount()) };
 }
 

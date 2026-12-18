@@ -1,0 +1,5 @@
+/* Scoped under .card-options so these win over the shared menu rules regardless of stylesheet order. */
+.card-options.access-menu { min-width: 260px; }
+.card-options.access-menu button { display: grid; gap: var(--sp-0-5); white-space: normal; }
+.card-options.access-menu button[aria-checked=true] .label { color: var(--accent); }
+.card-options.access-menu .description { font-size: var(--fs-sm); color: var(--muted); line-height: var(--lh-snug); }

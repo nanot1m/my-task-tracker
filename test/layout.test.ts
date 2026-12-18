@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 
-const css = readFileSync(new URL("../web/src/styles.css", import.meta.url), "utf8");
+const css = ["global", "board"].map((f) => readFileSync(new URL(`../web/src/${f}.css`, import.meta.url), "utf8")).join("\n");
 const rule = (selector: string) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return [...css.matchAll(new RegExp(`^${escaped} \\{([^}]*)\\}`, "gm"))].map((m) => m[1]).join(" ");

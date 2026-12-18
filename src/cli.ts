@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { dataDir, defaultActor, defaultDbPath, serverUrl } from "./config.js";
 import { deleteTask } from "./delete.js";
-import { fmtSize, planSweep, runSweep } from "./cleanup.js";
+import { fmtSize, planSweep, runSweep } from "./sessions/cleanup.js";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
 

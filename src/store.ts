@@ -18,6 +18,8 @@ export interface Project {
   auto_merge: boolean;
   auto_resolve: boolean;
   reserve_chat_slot: boolean;
+  auto_update_main: boolean;
+  update_command: string | null;
   codex_model: string | null;
   created_at: string;
 }
@@ -286,8 +288,8 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
 const now = () => new Date().toISOString();
-type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve" | "reserve_chat_slot"> & { auto_merge: number; auto_resolve: number; reserve_chat_slot: number };
-const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1, reserve_chat_slot: r.reserve_chat_slot === 1 });
+type ProjectRow = Omit<Project, "auto_merge" | "auto_resolve" | "reserve_chat_slot" | "auto_update_main"> & { auto_merge: number; auto_resolve: number; reserve_chat_slot: number; auto_update_main: number };
+const hydrateProject = (r: ProjectRow): Project => ({ ...r, auto_merge: r.auto_merge === 1, auto_resolve: r.auto_resolve === 1, reserve_chat_slot: r.reserve_chat_slot === 1, auto_update_main: r.auto_update_main === 1 });
 type TaskRow = Omit<Task, "auto_merge"> & { auto_merge: number | null };
 const hydrateTask = (r: TaskRow): Task => ({ ...r, auto_merge: r.auto_merge === null ? null : r.auto_merge === 1 });
 export const normalizeUrl = (url: string) => url.trim().replace(/\/+$/, "").replace(/^https?:\/\/[^/]+/i, (h) => h.toLowerCase());
@@ -339,6 +341,8 @@ export class Store {
     if (!columns("projects").includes("reserve_chat_slot")) this.db.exec("ALTER TABLE projects ADD COLUMN reserve_chat_slot INTEGER NOT NULL DEFAULT 0");
     if (!columns("chat_sessions").includes("planner")) this.db.exec("ALTER TABLE chat_sessions ADD COLUMN planner TEXT");
     if (!columns("projects").includes("codex_model")) this.db.exec("ALTER TABLE projects ADD COLUMN codex_model TEXT");
+    if (!columns("projects").includes("auto_update_main")) this.db.exec("ALTER TABLE projects ADD COLUMN auto_update_main INTEGER NOT NULL DEFAULT 1");
+    if (!columns("projects").includes("update_command")) this.db.exec("ALTER TABLE projects ADD COLUMN update_command TEXT");
     if (!columns("tasks").includes("project_id")) this.db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
     if (!columns("tasks").includes("auto_merge")) this.db.exec("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER");
     if (!columns("sessions").includes("parent_id")) this.db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
@@ -417,6 +421,18 @@ export class Store {
   setReserveChatSlot(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET reserve_chat_slot = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setAutoUpdateMain(id: string, on: boolean): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET auto_update_main = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setUpdateCommand(id: string, command: string | null): Project {
+    this.getProject(id);
+    this.db.prepare("UPDATE projects SET update_command = ? WHERE id = ?").run(command?.trim() || null, id);
     return this.getProject(id);
   }
 

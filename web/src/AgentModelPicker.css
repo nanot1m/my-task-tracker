@@ -1,0 +1,5 @@
+.agent-model { display: inline-flex; min-width: 0; }
+.agent-model-trigger { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; max-width: 100%; white-space: nowrap; background: var(--surface-2); }
+.agent-model-trigger .lucide:last-child { width: var(--sp-3); height: var(--sp-3); color: var(--muted); }
+.agent-model-panel { display: grid; gap: var(--sp-2); min-width: 220px; padding: var(--sp-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.agent-model-panel select { height: var(--control-h); font-size: var(--fs-sm); }

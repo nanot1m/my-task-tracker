@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Popover } from "./popover";
+import "./QueuedMessage.css";
 
 export function QueuedMessage({ className, onRemove, children }: { className: string; onRemove: () => void; children: ReactNode }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);

@@ -1,4 +1,5 @@
 import { ArrowLeft } from "lucide-react";
+import { fetchCanvas, openCanvasStream, saveCanvas } from "./api/canvas";
 import { useEffect, useRef, useState } from "react";
 import { Excalidraw, getSceneVersion } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
@@ -6,6 +7,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { Project } from "./Sidebar";
 import { useTheme } from "./theme";
 import { ErrorBanner, SkeletonLines } from "./ui";
+import "./CanvasPage.css";
 
 type Elements = Parameters<typeof getSceneVersion>[0];
 type AppState = Parameters<NonNullable<React.ComponentProps<typeof Excalidraw>["onChange"]>>[1];
@@ -31,7 +33,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
     let stop = false;
     setDoc(null);
     setError("");
-    fetch(`/api/projects/${project.id}/canvas`).then(async (r) => {
+    fetchCanvas(project.id).then(async (r) => {
       const body = await r.json().catch(() => ({ error: r.statusText }));
       if (stop) return;
       if (!r.ok) return setError(body.error);
@@ -43,7 +45,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
   }, [project.id, reload]);
 
   useEffect(() => {
-    const es = new EventSource(`/api/projects/${project.id}/canvas/stream`);
+    const es = openCanvasStream(project.id);
     es.onmessage = (e) => {
       const d = (JSON.parse(e.data) as { document: Document }).document;
       const a = api.current;
@@ -63,7 +65,7 @@ export function CanvasPage({ project, onBack }: { project: Project; onBack: () =
     const body: Document = { type: "excalidraw", version: 2, elements, appState: { viewBackgroundColor, gridSize }, files: a.getFiles() };
     setSave("saving");
     try {
-      const r = await fetch(`/api/projects/${project.id}/canvas`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+      const r = await saveCanvas(project.id, body);
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? r.statusText);
       setSave((s) => (s === "saving" ? "saved" : s));
     } catch {

@@ -19,6 +19,7 @@ it("picks a board access mode from a compact chip with descriptions and keyboard
     expect(chip().getAttribute("aria-expanded")).toBe("true");
     expect(items().map(i => i.getAttribute("aria-checked"))).toEqual(["false", "false", "true", "false"]);
     expect(items()[2]!.textContent).toContain("Can create tasks, post updates and edit canvases.");
+    expect(items()[3]!.textContent).toContain("Manage board & agents");
     expect(document.activeElement).toBe(items()[2]);
 
     await act(async () => { key(items()[2]!, "ArrowDown"); });
