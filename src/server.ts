@@ -272,6 +272,7 @@ const api = async (req: IncomingMessage, res: ServerResponse, path: string) => {
   }
   if (req.method === "GET" && action === "conversation") return json(res, 200, sessions.conversation(id));
   if (req.method === "GET" && action === "polls") return json(res, 200, store.polls(id));
+  if (req.method === "DELETE" && !action) return json(res, 200, store.delete(actor, id));
   if (req.method !== "POST") return json(res, 405, { error: "method not allowed" });
   const body = await readBody(req);
   const message = typeof body.message === "string" ? body.message : undefined;
@@ -354,7 +355,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await api(req, res, path);
-      if (req.method === "POST") { sessions.schedule(); broadcast(); }
+      if (req.method === "POST" || req.method === "DELETE") { sessions.schedule(); broadcast(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(res, path);
   } catch (e) {

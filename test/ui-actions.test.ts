@@ -59,7 +59,7 @@ test("in review with an open PR offers merge and resolve when conflicted", () =>
 });
 
 test("done card offers reopen; resolve only when its PR has conflicts", () => {
-  expect(availableActions(task({ status: "done" }))).toEqual(["new", "subtask", "reopen"]);
+  expect(availableActions(task({ status: "done" }))).toEqual(["new", "subtask", "reopen", "delete"]);
   expect(availableActions(task({ status: "done", artifacts: [pr("open", true)] }))).toContain("resolve");
 });
 
@@ -76,7 +76,7 @@ test("reorder actions depend on the position within the column", () => {
 
 test("help bar lists one entry per key in order and keys resolve to actions", () => {
   const ids = availableActions(task());
-  expect(helpBar(ids)).toBe("n New task  N New subtask  R Run  m Ready  t Take  d Done  x Cancel  > Move right");
+  expect(helpBar(ids)).toBe("n New task  N New subtask  R Run  m Ready  t Take  d Done  x Cancel  D Delete  > Move right");
   expect(actionForKey("R", ids)).toBe("run");
   expect(actionForKey("m", availableActions(task({ status: "todo" })))).toBe("backlog");
   expect(actionForKey("M", ids)).toBeNull();
@@ -85,6 +85,7 @@ test("help bar lists one entry per key in order and keys resolve to actions", ()
 
 test("destructive actions ask for confirmation", () => {
   expect(confirmMessage("cancel", task())).toMatch(/Cancel task t1/);
+  expect(confirmMessage("delete", task())).toMatch(/Delete task t1 .*cannot be undone/);
   expect(confirmMessage("stop", task({ session: session("running") }))).toMatch(/Stop the claude session/);
   expect(confirmMessage("merge", task({ artifacts: [pr("open")] }))).toBe("Squash-merge o/r/pull/7 and delete its branch?");
   expect(confirmMessage("done", task({ status: "in_review", artifacts: [pr("open")] }))).toMatch(/without merging PR #7/);

@@ -156,6 +156,12 @@ server.registerTool("agent_log", {
   return { session: s, lines: lines.slice(-(tail ?? 40)) };
 }));
 
+if (manage) server.registerTool("delete_task", {
+  annotations: { destructiveHint: true },
+  description: "Permanently delete a task together with its subtasks, event log, polls and session records. Fails while any of them has a running session. Prefer set_status cancelled unless the task was created by mistake.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => run(() => store.delete(actor, id)));
+
 if (manage) server.registerTool("unassign_task", {
   description: "Clear a task's assignee so it can be taken or launched again. Use when the assignee's session is dead.",
   inputSchema: { id: z.string() },

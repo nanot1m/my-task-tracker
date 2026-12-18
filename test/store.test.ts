@@ -275,6 +275,28 @@ describe("sessions", () => {
   });
 });
 
+describe("delete", () => {
+  it("removes the subtree with its history and refuses while a session runs", () => {
+    const s = new Store(":memory:");
+    const root = s.create(human, { title: "root" });
+    const child = s.create(human, { title: "child", parent_id: root.id });
+    const grandchild = s.create(human, { title: "grandchild", parent_id: child.id });
+    const other = s.create(human, { title: "other", depends_on: [root.id] });
+    const poll = s.createPoll(agent, child.id, "which?", ["a", "b"]);
+    s.vote(human, poll.id, [0]);
+    const session = s.createSession(grandchild.id, "/tmp");
+    expect(() => s.delete(human, root.id)).toThrow(/running session/);
+    expect(s.get(root.id)).toBeTruthy();
+    s.setSessionStatus(session.id, "exited", 0, "completed");
+    expect(s.delete(human, root.id).deleted.sort()).toEqual([root.id, child.id, grandchild.id].sort());
+    for (const id of [root.id, child.id, grandchild.id]) expect(() => s.get(id)).toThrow(StoreError);
+    expect(s.findSession(session.id)).toBeNull();
+    expect(() => s.getPoll(poll.id)).toThrow(StoreError);
+    expect(s.unmetDependencies(other.id)).toEqual([]);
+    expect(() => s.delete(human, root.id)).toThrow(/not found/);
+  });
+});
+
 describe("projects", () => {
   it("root tasks take the only project, inherit from parent, and require one when ambiguous", () => {
     const s = new Store(":memory:");
