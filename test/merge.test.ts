@@ -1,14 +1,11 @@
 import { summarizePr } from "../src/prstatus.js";
 import { checkReviews } from "../src/review.js";
-import { mkdtempSync, writeFileSync, existsSync, realpathSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { AutoMerger, blocker, cleanupBranch, type PrInfo } from "../src/merge.js";
+import { AutoMerger, blocker, type PrInfo } from "../src/merge.js";
 import { Store, isWaiting, mergeBody, parseMerge, type MergeDecision } from "../src/store.js";
-
-const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_AUTHOR_NAME: "Ann", GIT_AUTHOR_EMAIL: "a@x", GIT_COMMITTER_NAME: "Ann", GIT_COMMITTER_EMAIL: "a@x" } }).toString().trim();
 
 const ready: PrInfo = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", headRefName: "task/abc", statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] };
 
@@ -24,24 +21,6 @@ describe("blocker", () => {
     expect(blocker({ ...ready, state: "CLOSED" })).toMatch(/closed/);
     expect(blocker({ ...ready, state: "MERGED" })).toBe("already merged");
     expect(blocker({ ...ready, mergeStateStatus: "BLOCKED" })).toMatch(/branch protection/);
-  });
-});
-
-describe("cleanupBranch", () => {
-  it("removes the task worktree and branch, keeping the main checkout", async () => {
-    const repo = mkdtempSync(join(tmpdir(), "tt-merge-"));
-    sh(repo, "init", "-q", "-b", "master");
-    writeFileSync(join(repo, "a.txt"), "1");
-    sh(repo, "add", "a.txt");
-    sh(repo, "commit", "-q", "-m", "first");
-    const wt = join(realpathSync(mkdtempSync(join(tmpdir(), "tt-wt-"))), "repo-abc");
-    sh(repo, "worktree", "add", "-q", "-b", "task/abc", wt);
-    writeFileSync(join(wt, "b.txt"), "dirty");
-    expect(await cleanupBranch(repo, "task/abc")).toEqual([`worktree ${wt}`, "branch task/abc"]);
-    expect(existsSync(wt)).toBe(false);
-    expect(sh(repo, "branch", "--list", "task/abc")).toBe("");
-    expect(sh(repo, "rev-parse", "--abbrev-ref", "HEAD")).toBe("master");
-    expect(await cleanupBranch(repo, "task/abc")).toEqual([]);
   });
 });
 
@@ -92,25 +71,25 @@ describe("merge decisions", () => {
   });
 });
 
-describe("pendingAutoMerges", () => {
+describe("autoMergeCandidates", () => {
   const url = "https://github.com/o/r/pull/7";
-  it("lists tasks whose latest merge event is an auto skip waiting on GitHub", () => {
+  it("lists open auto-merge tasks with an unmerged PR, whatever their last merge event", () => {
     const s = new Store(":memory:");
-    s.addProject("p", "/tmp/p");
-    const waiting = s.create("human:a", { title: "w" });
-    const settled = s.create("human:a", { title: "s" });
-    const manual = s.create("human:a", { title: "m" });
-    const draft = s.create("human:a", { title: "d" });
-    s.recordMerge("system", waiting.id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
-    s.recordMerge("system", settled.id, { outcome: "skipped", auto: true, reason: "GitHub has not computed mergeability yet", url });
-    s.recordMerge("system", settled.id, { outcome: "merged", auto: true, reason: null, url });
-    s.recordMerge("human:a", manual.id, { outcome: "skipped", auto: false, reason: "checks still running: ci", url });
-    s.recordMerge("system", draft.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
-    expect(s.pendingAutoMerges()).toEqual([waiting.id]);
-    expect(s.pendingAutoMerges().every((id) => isWaiting(parseMerge(s.get(id).last_update!)!))).toBe(true);
-    s.addArtifact("agent:1", waiting.id, url);
-    s.setStatus("human:a", waiting.id, "done", "Marked Done manually, PR unchanged");
-    expect(s.pendingAutoMerges()).toEqual([]);
+    const p = s.addProject("p", "/tmp/p");
+    const fresh = s.create("human:a", { title: "fresh", auto_merge: true, project_id: p.id });
+    const skipped = s.create("human:a", { title: "skipped", auto_merge: true, project_id: p.id });
+    const merged = s.create("human:a", { title: "merged", auto_merge: true, project_id: p.id });
+    const off = s.create("human:a", { title: "off", auto_merge: false, project_id: p.id });
+    const noPr = s.create("human:a", { title: "no pr", auto_merge: true, project_id: p.id });
+    const manual = s.create("human:a", { title: "manual", auto_merge: true, project_id: p.id });
+    for (const t of [fresh, skipped, merged, off, manual]) { s.addArtifact("agent:1", t.id, url); s.setStatus("agent:1", t.id, "in_review"); }
+    s.setStatus("agent:1", noPr.id, "in_review");
+    s.recordMerge("system", skipped.id, { outcome: "skipped", auto: true, reason: "PR is a draft", url });
+    s.recordMerge("system", merged.id, { outcome: "merged", auto: true, reason: null, url });
+    s.setStatus("human:a", manual.id, "done");
+    expect(s.autoMergeCandidates().map((c) => c.task.id)).toEqual([fresh.id, skipped.id]);
+    expect(s.lastMerge(skipped.id)?.reason).toBe("PR is a draft");
+    expect(s.lastMerge(fresh.id)).toBeNull();
   });
 });
 
@@ -122,9 +101,10 @@ it.each(["CLOSED", "OPEN", "MERGED"] as const)("keeps manual completion separate
   s.setAutoMerge(project.id, true);
   const { id } = s.create("human:a", { title: "review", project_id: project.id });
   s.addArtifact("agent:1", id, url);
+  s.setStatus("agent:1", id, "in_review");
   s.putPrStatus(url, summarizePr({ ...ready, state }));
   s.recordMerge("system", id, { outcome: "skipped", auto: true, reason: "checks still running: ci", url });
-  expect(s.pendingAutoMerges()).toEqual([id]);
+  expect(s.autoMergeCandidates().map((c) => c.task.id)).toEqual(state === "MERGED" ? [] : [id]);
   s.setStatus("human:a", id, "done");
   expect(s.events(id).at(-1)).toMatchObject({ actor: "human:a", kind: "manual_done" });
   s.close();
@@ -139,9 +119,9 @@ it.each(["CLOSED", "OPEN", "MERGED"] as const)("keeps manual completion separate
   const merger = new AutoMerger(s, () => { throw Error("unexpected merge"); });
   s.setStatus("agent:1", id, "done");
   merger.tick();
-  merger.retry();
+  merger.poll();
   expect(merger["busy"].size).toBe(0);
-  expect(s.pendingAutoMerges()).toEqual([]);
+  expect(s.autoMergeCandidates()).toEqual([]);
   s.setStatus("human:a", id, "todo");
   expect(s.manuallyDone(id)).toBe(false);
   s.close();

@@ -87,3 +87,73 @@ test("cards reorder by positional drop with an indicator and by alt+arrow keys",
     vi.unstubAllGlobals();
   }
 });
+
+test("nested subtask rows take positional drops and alt+arrow keys among their siblings", async () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const { App } = await import("../web/src/App");
+  HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let stream: EventSource;
+  vi.stubGlobal("EventSource", class {
+    constructor(url: string) { if (url === "/api/stream") stream = this as unknown as EventSource; }
+    close() {}
+  });
+  const posts: { url: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      posts.push({ url, body: JSON.parse(String(init.body)) });
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    }
+    return new Promise(() => {});
+  });
+  localStorage.clear();
+  const base = { session: null, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
+    assignee: null, waiting: false, pickup: null, position: 0, updated_at: new Date().toISOString() };
+  const tasks = [
+    { ...base, id: "goal", title: "Goal", status: "todo", position: 1 },
+    { ...base, id: "x", title: "X", status: "todo", position: 2, parent_id: "goal" },
+    { ...base, id: "y", title: "Y", status: "todo", position: 3, parent_id: "goal" },
+    { ...base, id: "z", title: "Z", status: "todo", position: 4, parent_id: "goal" },
+  ];
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  // Every row with a task id is stacked 100px apart in document order.
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    const ids = [...host.querySelectorAll(".column.todo [data-task-id]")];
+    const i = ids.indexOf(this);
+    return { top: i * 100, height: 80, bottom: i * 100 + 80, left: 0, right: 200, width: 200, x: 0, y: i * 100, toJSON() {} } as DOMRect;
+  };
+  const fire = (el: Element, type: string, clientY: number, id: string) => {
+    const e = new MouseEvent(type, { bubbles: true, cancelable: true, clientY }) as MouseEvent & { dataTransfer: unknown };
+    e.dataTransfer = { getData: () => id, setData() {}, types: ["text/task-id"], dropEffect: "move" };
+    el.dispatchEvent(e);
+  };
+  try {
+    await act(async () => root.render(<App />));
+    act(() => stream.onmessage!(new MessageEvent("message", { data: JSON.stringify(tasks) })));
+    const todo = host.querySelector(".column.todo")!;
+    expect([...todo.querySelectorAll("[data-task-id]")].map(el => el.getAttribute("data-task-id"))).toEqual(["goal", "x", "y", "z"]);
+
+    // Hover the lower half of X: the line sits inside the nested list before Y.
+    await act(async () => fire(todo.querySelector(".cards")!, "dragover", 170, "z"));
+    expect([...todo.querySelector(".nested-list")!.children].map(el => el.className.split(" ")[0])).toEqual(["nested-child", "drop-line", "nested-child", "nested-child"]);
+    expect(todo.querySelectorAll(".drop-line").length).toBe(1);
+    await act(async () => fire(todo, "drop", 170, "z"));
+    expect(posts.pop()).toEqual({ url: "/api/tasks/z/move", body: { before: "y" } });
+
+    // Keyboard: alt+down on X puts it after Y; alt+down on Z and alt+up on X are no-ops.
+    const x = todo.querySelector<HTMLElement>('li[data-task-id="x"]')!;
+    expect(x.tabIndex).toBe(0);
+    await act(async () => { x.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })); });
+    expect(posts.pop()).toEqual({ url: "/api/tasks/x/move", body: { before: "z" } });
+    const z = todo.querySelector<HTMLElement>('li[data-task-id="z"]')!;
+    await act(async () => { z.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true })); });
+    await act(async () => { x.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true })); });
+    expect(posts).toEqual([]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

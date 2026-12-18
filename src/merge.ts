@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
-import { Store, StoreError, isWaiting, type Task } from "./store.js";
+import { Store, StoreError, isPullRequest, isWaiting, type Task } from "./store.js";
 
 const run = promisify(execFile);
 
@@ -13,10 +13,11 @@ export interface PrInfo {
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | "" | null;
   headRefName: string;
   baseRefOid?: string;
+  createdAt?: string;
   statusCheckRollup: { name?: string; context?: string; conclusion?: string | null; state?: string | null; status?: string | null }[] | null;
 }
 
-const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,statusCheckRollup";
+const PR_FIELDS = "state,isDraft,mergeable,mergeStateStatus,reviewDecision,headRefName,baseRefOid,createdAt,statusCheckRollup";
 
 const gh = async (args: string[], cwd?: string) => {
   try {
@@ -27,8 +28,6 @@ const gh = async (args: string[], cwd?: string) => {
     throw new StoreError((err.stderr?.trim() || err.stdout?.trim() || String(e)).split("\n").filter(Boolean).at(-1) ?? "gh failed");
   }
 };
-
-const git = async (cwd: string, args: string[]) => (await run("git", args, { cwd })).stdout.trim();
 
 export const prInfo = async (url: string): Promise<PrInfo> => JSON.parse(await gh(["pr", "view", url, "--json", PR_FIELDS])) as PrInfo;
 
@@ -47,27 +46,8 @@ export const blocker = (pr: PrInfo): string | null => {
     return r && !["SUCCESS", "NEUTRAL", "SKIPPED"].includes(r);
   });
   if (failed.length) return `checks failed: ${failed.map((c) => c.name ?? c.context ?? "?").join(", ")}`;
-  if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `branch protection reports ${pr.mergeStateStatus.toLowerCase()}`;
+  if (["BLOCKED", "BEHIND", "DIRTY", "UNSTABLE"].includes(pr.mergeStateStatus)) return `blocked by branch protection (GitHub reports ${pr.mergeStateStatus.toLowerCase()})`;
   return null;
-};
-
-const worktreeFor = async (repo: string, branch: string): Promise<string | null> => {
-  let path: string | null = null;
-  for (const line of (await git(repo, ["worktree", "list", "--porcelain"])).split("\n")) {
-    if (line.startsWith("worktree ")) path = line.slice(9);
-    else if (line === `branch refs/heads/${branch}` && path && path !== repo) return path;
-  }
-  return null;
-};
-
-export const cleanupBranch = async (repo: string, branch: string): Promise<string[]> => {
-  const done: string[] = [];
-  const wt = await worktreeFor(repo, branch);
-  if (wt && existsSync(wt)) { await git(repo, ["worktree", "remove", "--force", wt]); done.push(`worktree ${wt}`); }
-  await git(repo, ["worktree", "prune"]);
-  const exists = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
-  if (exists) { await git(repo, ["branch", "-D", branch]); done.push(`branch ${branch}`); }
-  return done;
 };
 
 export interface MergeOptions { auto?: boolean; retry?: boolean }
@@ -88,7 +68,8 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
   }
   if (why && (auto || pr.state !== "OPEN" || pr.mergeable === "CONFLICTING")) {
     const decision = { outcome: "skipped" as const, auto, reason: why, url };
-    return opts.retry && isWaiting(decision) ? task : store.recordMerge(actor, taskId, decision);
+    const repeat = opts.retry && (isWaiting(decision) || store.lastMerge(taskId)?.reason === why);
+    return repeat ? task : store.recordMerge(actor, taskId, decision);
   }
   const repo = task.project_id ? store.getProject(task.project_id).path : undefined;
   try {
@@ -97,20 +78,11 @@ export const mergeTaskPr = async (store: Store, actor: string, taskId: string, o
     return store.recordMerge(actor, taskId, { outcome: "failed", auto, reason: e instanceof Error ? e.message : String(e), url });
   }
   store.recordMerge(actor, taskId, { outcome: "merged", auto, reason: null, url });
-  store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
-  if (repo && existsSync(repo)) {
-    try {
-      const cleaned = await cleanupBranch(repo, pr.headRefName);
-      if (cleaned.length) store.update(actor, taskId, `cleaned up ${cleaned.join(" and ")}`);
-    } catch (e) {
-      store.update(actor, taskId, `merged, but cleanup failed: ${(e as { stderr?: string }).stderr?.trim() || (e instanceof Error ? e.message : String(e))}`);
-    }
-  }
-  return store.get(taskId);
+  return store.setStatus(actor, taskId, "done", `PR merged (squash): ${url}`, "merge");
 };
 
-// Auto-merge fires once per "done" status event posted by an agent on a project that opted in,
-// then re-polls PRs it skipped only because GitHub was still computing checks or mergeability.
+// Auto-merge needs no human event: it fires as soon as a PR is attached, an agent posts "done" or the checkbox
+// is turned on, and poll() keeps retrying every open auto-merge PR until GitHub lets it merge.
 export class AutoMerger {
   private last: number;
   private busy = new Set<string>();
@@ -124,21 +96,20 @@ export class AutoMerger {
     if (!events.length) return;
     this.last = events.at(-1)!.id;
     for (const e of events) {
-      if (e.kind !== "status" || !e.body.startsWith("done") || !e.actor.startsWith("agent:") || this.busy.has(e.task_id)) continue;
+      const agentDone = e.kind === "status" && e.body.startsWith("done") && e.actor.startsWith("agent:");
+      const enabled = e.kind === "update" && e.body === "auto-merge on";
+      const prAdded = e.kind === "artifact" && isPullRequest(e.body.slice(e.body.lastIndexOf(" ") + 1));
+      if (!(agentDone || enabled || prAdded) || this.busy.has(e.task_id)) continue;
       const task = this.store.get(e.task_id);
       const url = this.store.pullRequest(task.id);
-      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
+      if ((enabled && task.status !== "done") || this.store.manuallyDone(task.id) || !this.store.autoMerge(task) || !url) continue;
       this.start(task.id, url);
     }
   }
 
-  retry() {
-    for (const id of this.store.pendingAutoMerges()) {
-      if (this.busy.has(id)) continue;
-      const task = this.store.get(id);
-      const url = this.store.pullRequest(id);
-      if (this.store.manuallyDone(task.id) || !task.project_id || !this.store.getProject(task.project_id).auto_merge || !url) continue;
-      this.start(id, url, true);
+  poll() {
+    for (const { task, url } of this.store.autoMergeCandidates()) {
+      if (!this.busy.has(task.id)) this.start(task.id, url, true);
     }
   }
 
