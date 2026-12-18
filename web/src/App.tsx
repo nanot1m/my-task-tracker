@@ -3,10 +3,10 @@ import { AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CheckCheck, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, RotateCcw, ScrollText, Square, ThumbsUp, TriangleAlert, User, UserMinus, UserPlus, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, nestTasks, pickupHint, readyToggle } from "./board";
-import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useCallback, useEffect, useRef, useState } from "react";
 import { Chat } from "./Chat";
 import { Sidebar, type Project } from "./Sidebar";
 import { GitPage } from "./GitPage";
@@ -183,25 +183,41 @@ function Avatar({ id }: { id: string | null }) {
   return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? <Bot /> : name.slice(0, 2).toUpperCase()}</span>;
 }
 
-export function Log({ id, live }: { id: string; live: boolean }) {
+export function useSessionLog(id: string, live: boolean) {
   const [lines, setLines] = useState<LogLine[]>([]);
+  const [stale, setStale] = useState(false);
   useEffect(() => {
     setLines([]);
+    setStale(false);
     let next = 0;
     let stop = false;
     const tick = async () => {
-      const r = await fetch(`/api/sessions/${id}/log?after=${next}`);
-      if (!r.ok || stop) return;
-      const d = (await r.json()) as { lines: LogLine[]; next: number };
-      next = d.next;
-      if (d.lines.length) setLines((l) => [...l, ...d.lines].slice(-200));
+      try {
+        const r = await fetch(`/api/sessions/${id}/log?after=${next}`);
+        if (!r.ok) throw new Error(r.statusText);
+        const d = (await r.json()) as { lines: LogLine[]; next: number };
+        if (stop) return;
+        next = d.next;
+        setStale(false);
+        if (d.lines.length) setLines((l) => [...l, ...d.lines].slice(-200));
+      } catch {
+        if (!stop) setStale(true);
+      }
     };
     tick();
-    const h = live ? setInterval(tick, 2000) : undefined;
-    return () => { stop = true; if (h) clearInterval(h); };
+    const h = setInterval(tick, live ? 2000 : 8000);
+    return () => { stop = true; clearInterval(h); };
   }, [id, live]);
+  return { lines, stale };
+}
+
+export function Log({ id, live }: { id: string; live: boolean }) {
+  const { lines, stale } = useSessionLog(id, live);
   return (
-    <pre className="log">{lines.length ? lines.map((l, i) => <div key={i} className={l.kind}>{l.text}</div>) : "no output yet"}</pre>
+    <pre className="log" aria-live={live ? "polite" : undefined}>
+      {stale && <div className="stderr">log unavailable · retrying…</div>}
+      {lines.length ? lines.map((l, i) => <div key={i} className={l.kind}>{l.text}</div>) : !stale && "no output yet"}
+    </pre>
   );
 }
 
@@ -238,20 +254,19 @@ function TaskChat({ id, live }: { id: string; live: boolean }) {
   );
 }
 
-function SecondaryActions({ t }: { t: Task }) {
+function SecondaryActions({ t, menu = false }: { t: Task; menu?: boolean }) {
+  const item = (label: string, hint: string, icon: ReactNode) => menu ? <><span className="icon">{icon}</span><span className="label">{label}</span><span className="hint">{hint}</span></> : label;
   return <>
-    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>Take</button>}
-    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>Unassign</button>}
-    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>Done</button>}
+    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>{item("Take", "assign to me", <UserPlus />)}</button>}
+    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>{item("Unassign", "clear assignee", <UserMinus />)}</button>}
+    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>{item("Mark done", "without merging PR", <CheckCheck />)}</button>}
     {t.status !== "done" && t.status !== "cancelled" && (
-      <button className="quiet" onClick={() => task(t.id, "status", { status: "cancelled" })}>Cancel</button>
+      <button className={menu ? "danger" : "quiet"} onClick={() => task(t.id, "status", { status: "cancelled" })}>{item("Cancel task", "", <Ban />)}</button>
     )}
   </>;
 }
 
-function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
-  t: Task; chat: boolean; log: boolean; toggleChat: () => void; toggleLog: () => void;
-}) {
+function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleLog: () => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -259,6 +274,12 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
     setOpen(false);
     trigger.current?.focus();
   };
+  const live = t.session && t.session.status !== "exited";
+  const groups: ReactNode[] = [];
+  if (live) groups.push(<button key="stop" className="danger" onClick={() => session(t.session!.id, "stop")}><span className="icon"><Square /></span><span className="label">Stop agent</span></button>);
+  if (t.session) groups.push(<button key="log" onClick={toggleLog}><span className="icon"><ScrollText /></span><span className="label">{log ? "Hide log" : "Show log"}</span><span className="hint">agent output</span></button>);
+  if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
+  const secondary = t.status === "backlog" || t.status === "todo" || live;
   return (
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
@@ -275,20 +296,33 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
           close();
         }
       }}>
-      <button ref={trigger} className="quiet" aria-label={`More actions for ${t.title}`} aria-expanded={open}
+      <button ref={trigger} className="quiet" title="More actions" aria-label={`More actions for ${t.title}`} aria-expanded={open}
         onClick={(e) => { e.currentTarget.focus(); setOpen(!open); }}><Ellipsis /></button>
       {open && (
-        <Popover anchor={trigger} align="end" className="card-options" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
-          {t.session && t.session.status !== "exited" &&
-            <button className="danger" onClick={() => session(t.session!.id, "stop")}>Stop</button>}
-          {(t.status === "backlog" || t.status === "todo" || (t.session && t.session.status !== "exited")) && <SecondaryActions t={t} />}
-          {t.status !== "cancelled" && <button onClick={toggleChat}>{chat ? "Hide chat" : "Chat"}</button>}
-          {t.session && <button onClick={toggleLog}>{log ? "Hide log" : "Log"}</button>}
-          {(t.status === "done" || t.status === "cancelled") &&
-            <button onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>}
+        <Popover anchor={trigger} align="end" className="card-options" role="menu" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
+          {groups.length > 0 && <div className="group">{groups}</div>}
+          {secondary && <div className="group"><SecondaryActions t={t} menu /></div>}
         </Popover>
       )}
     </div>
+  );
+}
+
+function ChatButton({ t, open, toggle }: { t: Task; open: boolean; toggle: () => void }) {
+  const key = `tt.chatSeen.${t.id}`;
+  const seen = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(key));
+  const pending = t.question !== null || (t.poll !== null && t.poll.status === "open");
+  const unread = !open && (pending || (t.last_update !== null && seen !== t.last_update));
+  useEffect(() => {
+    if (!open || t.last_update === null || seen === t.last_update) return;
+    localStorage.setItem(key, t.last_update);
+    window.dispatchEvent(new Event("agent-change"));
+  }, [open, key, seen, t.last_update]);
+  const tip = pending ? "Chat · the agent is waiting for an answer" : unread ? "Chat · new activity" : open ? "Hide chat" : "Chat with the task agent";
+  return (
+    <button className={`quiet chat-toggle ${open ? "on" : ""}`} title={tip} aria-pressed={open} onClick={toggle}>
+      <MessageCircle /> Chat{unread && <span className={`dot ${pending ? "pending" : ""}`} aria-label={pending ? "waiting for your answer" : "new activity"} />}
+    </button>
   );
 }
 
@@ -519,7 +553,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       <div className="card-head">
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><TaskTitle title={t.title} /></button>
         <Avatar id={t.assignee} />
-        <CardMenu t={t} chat={showChat} log={showLog} toggleChat={() => setShowChat((v) => !v)} toggleLog={() => setShowLog((v) => !v)} />
+        <CardMenu t={t} log={showLog} toggleLog={() => setShowLog((v) => !v)} />
       </div>
       {(s || t.waiting || needsAnswer || pickupHint(t)) && (
         <div className="badges">
@@ -548,6 +582,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       <Question t={t} />
       <div className="card-foot">
         {(t.status === "backlog" || t.status === "todo") && <TaskActions t={t} card />}
+        {t.status !== "cancelled" && <ChatButton t={t} open={showChat} toggle={() => setShowChat((v) => !v)} />}
         <div className="artifacts">
           {chips.map((a) => prNumber(a.url)
             ? <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className="pr-artifact" title={a.url}><PrStatusChip pr={a.pr} url={a.url} /><span>#{prNumber(a.url)}</span></a>
@@ -602,9 +637,9 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
 interface Run { id: string; agent: Agent; status: string; started_at: string }
 interface Changes { branch: string; url: string | null; base?: string; diff?: string; error?: string }
 
-function RunLog({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
-  return <details onToggle={e => setOpen(e.currentTarget.open)}>
+function RunLog({ run, focused }: { run: Run; focused: boolean }) {
+  const [open, setOpen] = useState(focused);
+  return <details open={open} onToggle={e => setOpen(e.currentTarget.open)} ref={el => { if (focused) el?.scrollIntoView({ block: "nearest" }); }}>
     <summary>{AGENT_NAMES[run.agent]} · {run.id} · {run.status} · {new Date(run.started_at).toLocaleString()}</summary>
     {open && <><small>Latest 200 lines</small><Log id={run.id} live={run.status !== "exited"} /></>}
   </details>;
@@ -627,13 +662,15 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
-function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void; onOpen: (id: string) => void }) {
+export interface DetailFocus { id: string; tab: "Activity" | "Logs"; run?: string }
+
+function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; focus?: DetailFocus; onClose: () => void; onOpen: (id: string) => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const children = [...parents.values()].filter((c) => c.parent_id === t.id);
   const col = COLUMNS.find((c) => c.status === t.status);
-  const [tab, select] = useState("Activity");
+  const [tab, select] = useState<string>(focus?.tab ?? "Activity");
   const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
@@ -711,7 +748,7 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
         {error && <p role="alert">{error}</p>}
         {tab === "Changes" ? <Diff changes={changes} /> : tab === "Logs" ?
           !activity ? <SkeletonLines n={2} /> : activity.runs.length ?
-            activity.runs.map(run => <RunLog key={run.id} run={run} />) : <p>No sessions yet.</p>
+            activity.runs.map(run => <RunLog key={run.id} run={run} focused={run.id === focus?.run} />) : <p>No sessions yet.</p>
           : <>
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
@@ -881,6 +918,14 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, toggleAutoRes
   </>;
 }
 
+export const taskLink = (id: string, run?: string) => run ? `/#/task/${id}/logs/${run}` : `/#/task/${id}`;
+
+export function parseTaskLink(hash: string): DetailFocus | null {
+  const m = /^#\/task\/([^/]+)(?:\/logs(?:\/([^/]+))?)?$/.exec(hash);
+  if (!m) return null;
+  return { id: m[1]!, tab: m[0].includes("/logs") ? "Logs" : "Activity", run: m[2] };
+}
+
 export function App() {
   const models = useModels();
   const [all, setAll] = useState<Task[] | null>(null);
@@ -928,6 +973,20 @@ export function App() {
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
+  const [focus, setFocus] = useState<DetailFocus>();
+  useEffect(() => {
+    const link = parseTaskLink(page0);
+    if (!link || !all) return;
+    const known = all.some((t) => t.id === link.id);
+    if (known) {
+      resetFilters();
+      if (filter && all.find((t) => t.id === link.id)?.project_id !== filter) setFilter("");
+      setFocus(link);
+      layout.show("detail", link.id);
+    }
+    history.replaceState(null, "", known ? taskPath(link.id) : location.pathname);
+    setPage("");
+  }, [page0, all === null]);
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
   useEffect(() => {
@@ -1175,7 +1234,7 @@ export function App() {
             <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
           </div>
           {taskVisible && (selected
-            ? <TaskDetail key={selected.id} t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
+            ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
             <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
