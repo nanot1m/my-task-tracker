@@ -181,7 +181,7 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 
 /* board */
 .board { display: flex; gap: var(--sp-4); padding: var(--sp-4); overflow-x: auto; overflow-y: hidden; align-items: stretch; }
-.column { flex: 1 1 0; min-width: min(320px, 100%); max-width: 424px; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.column { flex: 1 1 0; min-width: min(320px, 100%); max-width: var(--col-max); display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .column:first-child { margin-left: auto; }
 .column:last-child { margin-right: auto; }
 .hide-empty { display: flex; align-items: center; gap: var(--sp-1); cursor: pointer; }
