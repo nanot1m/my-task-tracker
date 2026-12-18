@@ -26,7 +26,7 @@ it.each(["read", "plan", "manage"])("limits board tools in %s mode", async acces
     const { tools } = await client.listTools();
     const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name).sort();
     if (access === "read") expect(writes).toEqual([]);
-    if (access === "plan") expect(writes).toEqual(["create_task", "post_update", "write_canvas"]);
+    if (access === "plan") expect(writes).toEqual(["create_task", "move_task", "post_update", "write_canvas"]);
     if (access === "manage") expect(writes).toContain("launch_agent");
     else {
       const result = await client.callTool({ name: "launch_agent", arguments: { id: "fake" } })

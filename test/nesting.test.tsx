@@ -63,7 +63,7 @@ test("same-column subtasks nest under the parent card, drag alone, and collapse 
       drop.dataTransfer = dataTransfer;
       host.querySelector(".column.backlog")!.dispatchEvent(drop);
     });
-    expect(posts).toEqual([{ url: "/api/tasks/a/status", body: { status: "backlog" } }]);
+    expect(posts).toEqual([{ url: "/api/tasks/a/move", body: { status: "backlog", before: null } }]);
 
     act(() => todo.querySelector<HTMLButtonElement>(".nested-toggle")!.click());
     expect(todo.querySelector(".nested-list")).toBeNull();
