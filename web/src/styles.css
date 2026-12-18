@@ -205,6 +205,11 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .card::before { content: ""; position: absolute; left: 0; top: var(--sp-2-5); bottom: var(--sp-2-5); width: 3px; border-radius: 3px; background: transparent; }
 .card:hover { border-color: var(--line-strong); }
 .card.dragging { opacity: .45; transform: scale(.98); }
+.card.picked { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft), inset 0 0 0 1px var(--accent); background: color-mix(in srgb, var(--accent-soft) 40%, var(--surface)); }
+.marquee { position: fixed; z-index: 5; pointer-events: none; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 2px; }
+body.marquee-active { user-select: none; cursor: crosshair; }
+.bulk-bar { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; flex-basis: 100%; padding-top: var(--sp-2); border-top: 1px dashed var(--line); }
+.bulk-bar .launch { display: inline-flex; gap: var(--sp-1); }
 .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .drop-line { flex-shrink: 0; height: 2px; margin: calc(var(--sp-2) / -2 - 1px) 0; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .card.in_progress::before { background: var(--accent); }
