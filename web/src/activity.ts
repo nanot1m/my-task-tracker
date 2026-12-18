@@ -1,4 +1,5 @@
 import type { Task } from "./App";
+import { pickupHint } from "./board";
 
 export function activity(t: Task, now: number) {
   const s = t.session;
@@ -34,6 +35,13 @@ export function attentionReason(t: Task) {
 
 export function needsAttention(t: Task) {
   return attentionReason(t) !== null;
+}
+
+export function waitingReason(t: Task) {
+  if (t.status === "done" || t.status === "cancelled") return null;
+  if (t.waiting) return "waiting for slot";
+  const hint = pickupHint(t);
+  return hint?.tone === "waiting" ? hint.text : null;
 }
 
 export type Tone = "ok" | "warn" | "danger" | "muted";
