@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ChartColumn, CircleHelp, MessageCircle } from "lucide-react";
 import { fetchConversation, pollAction, post, removeQueued, task, type PollResponse } from "../api/tasks";
 import { actorName, ago } from "../format";
+import { useDraft } from "../persist";
 import type { ConversationItem, Poll, Task } from "../types";
 import { ToolActivity, splitToolText, type ToolCall } from "../ToolActivity";
 import { EmptyState, SkeletonLines } from "../ui";
@@ -45,7 +46,7 @@ export function TaskChat({ id, live }: { id: string; live: boolean }) {
         {items === null ? <SkeletonLines n={3} />
           : items.length === 0 ? <EmptyState compact icon={<MessageCircle />} title="No activity yet" hint="A message here starts an agent on this task." />
           : groupConversation(items).map((it, i, rows) => "calls" in it
-            ? <div key={i} className="tc tool"><ToolActivity calls={it.calls} live={live && i === rows.length - 1} /></div>
+            ? <div key={i} className="tc tool"><ToolActivity id={`${id}:${i}`} calls={it.calls} live={live && i === rows.length - 1} /></div>
             : it.poll
             ? <div key={i} className="tc agent has-poll"><PollView poll={it.poll} /></div>
             : it.role === "queued" && it.id
@@ -65,7 +66,7 @@ export function TaskChat({ id, live }: { id: string; live: boolean }) {
 }
 
 export function FollowUp({ id, live }: { id: string; live: boolean }) {
-  const [text, setText] = useState("");
+  const [text, setText, clearDraft] = useDraft(`task:${id}`);
   const [sending, setSending] = useState(false);
   const send = async () => {
     const m = text.trim();
@@ -74,7 +75,7 @@ export function FollowUp({ id, live }: { id: string; live: boolean }) {
     const err = await post(`/api/tasks/${id}/message`, { message: m });
     setSending(false);
     if (err) return alert(err);
-    setText("");
+    clearDraft();
   };
   return (
       <form className="task-chat-input" onSubmit={(e) => { e.preventDefault(); send(); }}>

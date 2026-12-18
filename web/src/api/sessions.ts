@@ -6,4 +6,3 @@ export const fetchSessionLog = (id: string, after: number) => fetch(`/api/sessio
 
 export const stopAllSessions = () => post("/api/sessions/stop-all");
 
-export const openTaskStream = () => new EventSource("/api/stream");

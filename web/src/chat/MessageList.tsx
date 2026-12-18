@@ -1,10 +1,13 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { readPersisted, writePersisted } from "../persist";
 import { useWindow } from "../virtual";
 import { groupRows, MessageBubble, QueuedBubble, Thinking } from "./MessageBubble";
 import type { ChatEvent, Queued } from "./useChatStream";
 import "./MessageList.css";
 
 export interface MessageListHandle { jump: (behavior: ScrollBehavior) => void }
+type Saved = { bottom: true } | { bottom: false; top: number };
+const scrollKey = (channel: string | null) => `tt.chat-scroll.${channel ?? ""}`;
 
 interface Props {
   ref?: Ref<MessageListHandle>;
@@ -22,16 +25,28 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
   const following = useRef(true);
   const lastTop = useRef(0);
   const animating = useRef(false);
+  // A scroll position saved before a reload is applied once history arrives, instead of jumping to the bottom.
+  const restoreTop = useRef<number | null>(null);
   const [unread, setUnread] = useState(false);
   const messages = useMemo(() => groupRows(events), [events]);
   const win = useWindow(log, log, messages.length, 56);
 
   useLayoutEffect(() => {
-    following.current = true;
+    const saved = channel ? readPersisted<Saved>(scrollKey(channel), { bottom: true }, "session") : { bottom: true as const };
+    following.current = saved.bottom;
+    restoreTop.current = saved.bottom ? null : saved.top;
     animating.current = false;
     lastTop.current = 0;
     setUnread(false);
   }, [channel]);
+  const restore = () => {
+    const el = log.current;
+    if (!el || restoreTop.current === null || !el.clientHeight) return;
+    el.scrollTo({ top: restoreTop.current, behavior: "instant" });
+    lastTop.current = restoreTop.current;
+    restoreTop.current = null;
+    win.update();
+  };
 
   const jump = (behavior: ScrollBehavior) => {
     const el = log.current!;
@@ -53,13 +68,14 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
 
   useLayoutEffect(() => {
     if (following.current) jump("instant");
+    else restore();
   }, [snapshot]);
 
   // The pane keeps the chat mounted while hidden, where the log has no height to scroll; re-pin once it is laid out.
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => { if (following.current && el.clientHeight) jump("instant"); });
+    const ro = new ResizeObserver(() => { if (following.current && el.clientHeight) jump("instant"); else restore(); });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -78,6 +94,7 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
     lastTop.current = el.scrollTop;
     following.current = nearBottom || animating.current;
     if (nearBottom) setUnread(false);
+    if (channel) writePersisted(scrollKey(channel), following.current ? { bottom: true } : { bottom: false, top: el.scrollTop }, "session");
   };
 
   return (
@@ -86,7 +103,7 @@ export function MessageList({ ref, channel, events, queue, busy, snapshot, arriv
         {!channel && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
         {channel && events.length === 0 && <div className="hint">Describe a goal and it will be broken into tasks and started. Or ask what is going on.</div>}
         {win.padTop > 0 && <div className="pad" style={{ height: win.padTop }} />}
-        {messages.slice(win.start, win.end).map((e, k) => <MessageBubble key={win.start + k} e={e} live={busy && win.start + k === messages.length - 1} measure={win.measure(win.start + k)} />)}
+        {messages.slice(win.start, win.end).map((e, k) => <MessageBubble key={win.start + k} id={`${channel}:${win.start + k}`} e={e} live={busy && win.start + k === messages.length - 1} measure={win.measure(win.start + k)} />)}
         {win.padBottom > 0 && <div className="pad" style={{ height: win.padBottom }} />}
         {busy && <Thinking key="thinking" />}
         {queue.map((q) => <QueuedBubble key={q.id} q={q} onRemove={onUnqueue} />)}

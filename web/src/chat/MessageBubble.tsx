@@ -34,7 +34,7 @@ export const groupRows = (events: ChatEvent[]): Row[] => {
 const Files = ({ files }: { files?: string[] }) =>
   files ? <div className="files">{files.map((f) => <span key={f} className="file"><Paperclip /> {f}</span>)}</div> : null;
 
-export const MessageBubble = memo(function MessageBubble({ e, live, measure }: { e: Row; live: boolean; measure: (el: HTMLElement | null) => void }) {
+export const MessageBubble = memo(function MessageBubble({ id, e, live, measure }: { id: string; e: Row; live: boolean; measure: (el: HTMLElement | null) => void }) {
   return e.type === "user" ? (
     <div ref={measure} className="msg user">
       {e.text}
@@ -42,7 +42,7 @@ export const MessageBubble = memo(function MessageBubble({ e, live, measure }: {
     </div>
   )
   : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? plannerLabel(e.planner) : "Claude Code"}</small>{e.text}</div>
-  : e.type === "tools" ? <div ref={measure} className="msg tool"><ToolActivity calls={e.calls} live={live} /></div>
+  : e.type === "tools" ? <div ref={measure} className="msg tool"><ToolActivity id={id} calls={e.calls} live={live} /></div>
   : <div ref={measure} className="msg error">{e.text}</div>;
 });
 

@@ -18,7 +18,7 @@
 
 .connection .lucide { width: var(--sp-3-5); height: var(--sp-3-5); }
 .connection.on { color: var(--ok); }
-.connection.off { color: var(--danger); }
+.connection.off { color: var(--danger); display: inline-flex; align-items: center; gap: var(--sp-1); font-size: 0.8em; }
 .activity-counts { white-space: nowrap; }
 
 @media (max-width: 900px) {

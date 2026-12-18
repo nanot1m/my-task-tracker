@@ -123,3 +123,23 @@ test("consecutive planner tool events render as one collapsible row with a label
   expect([...host.querySelectorAll(".tool-calls li .tool-name")].map((n) => n.textContent)).toEqual(["create_task", "tool"]);
   await unmount();
 });
+
+test("a saved scroll position is restored instead of jumping to the bottom, and following state is saved", async () => {
+  const { flushPersisted } = await import("../web/src/persist");
+  sessionStorage.setItem("tt.chat-scroll./api/projects/p1/chat", JSON.stringify({ bottom: false, top: 120 }));
+  const { host, unmount } = await mount();
+  const log = host.querySelector(".chat-log") as HTMLElement;
+  Object.defineProperty(log, "clientHeight", { value: 400, configurable: true });
+  await act(async () => observers.forEach((o) => o.cb([])));
+  const tops = (HTMLElement.prototype.scrollTo as ReturnType<typeof vi.fn>).mock.calls.map(([o]) => (o as ScrollToOptions).top);
+  expect(tops).toContain(120);
+  expect(behaviors().every((b) => b === "instant")).toBe(true);
+
+  Object.defineProperty(log, "scrollHeight", { value: 400, configurable: true });
+  Object.defineProperty(log, "scrollTop", { value: 0, configurable: true });
+  await act(async () => log.dispatchEvent(new Event("scroll")));
+  flushPersisted();
+  expect(JSON.parse(sessionStorage.getItem("tt.chat-scroll./api/projects/p1/chat")!)).toEqual({ bottom: true });
+  sessionStorage.clear();
+  await unmount();
+});
