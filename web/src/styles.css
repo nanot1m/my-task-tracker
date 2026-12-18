@@ -213,8 +213,21 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 .card.blocked::before, .card.needs-answer::before { background: var(--warn); }
 .card-menu { position: relative; flex: none; }
 .card-menu > button { width: 26px; padding: 0; margin: -3px -4px 0 0; }
-.card-options { position: absolute; top: 100%; right: 0; z-index: 2; display: grid; min-width: 132px; padding: var(--sp-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
-.card-options button { white-space: nowrap; justify-content: flex-start; }
+.card-options { position: absolute; top: 100%; right: 0; z-index: 2; display: grid; min-width: 220px; padding: var(--sp-1); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.card-options .group { display: grid; }
+.card-options .group + .group { margin-top: var(--sp-1); padding-top: var(--sp-1); border-top: 1px solid var(--line); }
+.card-options button { display: flex; align-items: center; gap: var(--sp-2); height: auto; min-height: var(--control-h); padding: var(--sp-1) var(--sp-2); border-color: transparent; background: transparent; color: var(--text); white-space: nowrap; text-align: left; }
+.card-options button:hover:not(:disabled), .card-options button:focus-visible { background: var(--surface-2); border-color: transparent; }
+.card-options button.danger { color: var(--danger); }
+.card-options button.danger:hover:not(:disabled), .card-options button.danger:focus-visible { background: var(--danger-soft); }
+.card-options .icon { display: inline-flex; flex: none; color: var(--muted); }
+.card-options button.danger .icon { color: inherit; }
+.card-options .label { font-weight: 500; }
+.card-options .hint { margin-left: auto; padding-left: var(--sp-2); font-size: var(--fs-sm); font-weight: 400; color: var(--muted); }
+.card-options .hint:empty { display: none; }
+.chat-toggle { position: relative; flex: none; display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); }
+.chat-toggle .dot { position: absolute; top: 2px; right: 2px; width: 7px; height: 7px; border-radius: var(--r-pill); background: var(--accent); box-shadow: 0 0 0 2px var(--surface); }
+.chat-toggle .dot.pending { background: var(--warn); }
 .card .session.exited { color: var(--danger); background: var(--danger-soft); }
 .card-head .title { min-width: 0; overflow-wrap: anywhere; }
 .card.cancelled { opacity: .5; }
