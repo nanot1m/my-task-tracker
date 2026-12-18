@@ -7,6 +7,7 @@ import type { ConversationItem, Poll, Task } from "../types";
 import { ToolActivity, splitToolText, type ToolCall } from "../ToolActivity";
 import { EmptyState, SkeletonLines } from "../ui";
 import { QueuedMessage } from "../QueuedMessage";
+import { Markdown } from "../markdown/Markdown";
 import "../detail.css";
 
 export const groupConversation = (items: ConversationItem[]) => {
@@ -52,11 +53,11 @@ export function TaskChat({ id, live }: { id: string; live: boolean }) {
             : it.role === "queued" && it.id
             ? <QueuedMessage key={it.id} className="tc" onRemove={() => unqueue(it.id!)}>
                 <span className="who">{it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued"}</span>
-                {it.text}
+                <Markdown text={it.text} />
               </QueuedMessage>
             : <div key={i} className={`tc ${it.role}`} title={it.at || undefined}>
                 {(it.role === "user" || it.role === "agent" || it.role === "queued") && <span className="who">{it.role === "queued" ? it.kind === "next_in_line" ? "Waiting for a slot, next in line" : "Queued" : actorName(it.actor)}{it.at && <span className="at"> · {ago(it.at)}</span>}</span>}
-                {it.text}
+                {it.role === "system" ? it.text : <Markdown text={it.text} />}
               </div>)}
         <div ref={bottom} />
       </div>
@@ -64,6 +65,8 @@ export function TaskChat({ id, live }: { id: string; live: boolean }) {
     </div>
   );
 }
+
+export const FormatHint = () => <small className="format-hint">Enter to send · Shift+Enter for a new line · Markdown supported</small>;
 
 export function FollowUp({ id, live }: { id: string; live: boolean }) {
   const [text, setText, clearDraft] = useDraft(`task:${id}`);
@@ -89,6 +92,7 @@ export function FollowUp({ id, live }: { id: string; live: boolean }) {
             }
           }} />
         <button className="primary" type="submit" disabled={sending || !text.trim()}>Send</button>
+        <FormatHint />
       </form>
   );
 }

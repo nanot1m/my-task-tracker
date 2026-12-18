@@ -114,13 +114,8 @@
 .timeline time { display: inline-block; margin-left: var(--sp-2); }
 .timeline > li > .x { height: 18px; width: 18px; margin-left: var(--sp-1); padding: 0; border: 0; background: transparent; color: var(--muted); vertical-align: middle; }
 .timeline > li > .x:hover { color: var(--danger); background: transparent; }
-.task-md { font-size: var(--fs-base); line-height: 1.55; overflow-x: auto; }
-.task-md > * { margin-block: var(--sp-2); }
-.task-md a { color: var(--accent); text-decoration: underline; }
-.task-md blockquote { margin-inline: 0; border-left: 3px solid var(--line-strong); padding-left: var(--sp-3); }
-.task-md :is(td, th) { padding: var(--sp-1); border: 1px solid var(--line); }
-.task-md code, .detail details pre, .task-md pre { background: var(--surface-2); font-family: var(--font-mono); }
-.detail details pre, .task-md pre { overflow: auto; padding: var(--sp-2); font-size: var(--fs-sm); }
+.detail details pre { background: var(--surface-2); font-family: var(--font-mono); }
+.detail details pre { overflow: auto; padding: var(--sp-2); font-size: var(--fs-sm); }
 .detail summary { cursor: pointer; padding: var(--sp-2); font-weight: var(--semibold); }
 .detail details { border-bottom: 1px solid var(--line); }
 .detail .added { background: var(--diff-added); }
@@ -131,3 +126,5 @@
   .detail .removed { color: var(--danger); }
   .tc.user :focus-visible { outline-color: var(--on-accent); }
 }
+.task-chat-input { flex-wrap: wrap; }
+.task-chat-input .format-hint { flex-basis: 100%; }

@@ -4,7 +4,7 @@ import { artifactFileUrl } from "../api/tasks";
 import { tokenize } from "../highlight";
 import { SkeletonLines } from "../ui";
 import { fileName, previewMode } from "./artifacts";
-import { Markdown } from "./Markdown";
+import { Markdown } from "../markdown/Markdown";
 
 const MAX_INLINE = 1 << 20;
 

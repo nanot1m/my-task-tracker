@@ -3,6 +3,7 @@ import { QueuedMessage } from "../QueuedMessage";
 import { memo } from "react";
 import { AGENT_NAMES } from "../AgentModelPicker";
 import { ToolActivity, type ToolCall } from "../ToolActivity";
+import { Markdown } from "../markdown/Markdown";
 import { isMessage, type ChatEvent, type Message, type Planner, type Queued } from "./useChatStream";
 import "./attachments.css";
 import "./MessageBubble.css";
@@ -37,11 +38,11 @@ const Files = ({ files }: { files?: string[] }) =>
 export const MessageBubble = memo(function MessageBubble({ id, e, live, measure }: { id: string; e: Row; live: boolean; measure: (el: HTMLElement | null) => void }) {
   return e.type === "user" ? (
     <div ref={measure} className="msg user">
-      {e.text}
+      <Markdown text={e.text} />
       <Files files={e.files} />
     </div>
   )
-  : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? plannerLabel(e.planner) : "Claude Code"}</small>{e.text}</div>
+  : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? plannerLabel(e.planner) : "Claude Code"}</small><Markdown text={e.text} /></div>
   : e.type === "tools" ? <div ref={measure} className="msg tool"><ToolActivity id={id} calls={e.calls} live={live} /></div>
   : <div ref={measure} className="msg error">{e.text}</div>;
 });
@@ -49,7 +50,7 @@ export const MessageBubble = memo(function MessageBubble({ id, e, live, measure 
 export function QueuedBubble({ q, onRemove }: { q: Queued; onRemove: (id: string) => void }) {
   return (
     <QueuedMessage className="msg user" onRemove={() => onRemove(q.id)}>
-      {q.text}
+      <Markdown text={q.text} />
       <Files files={q.files} />
       <span className="queue-meta"><i className="clock" aria-hidden />Queued</span>
     </QueuedMessage>

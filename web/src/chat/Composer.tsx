@@ -1,6 +1,7 @@
 import { Paperclip, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { useDraft } from "../persist";
+import { FormatHint } from "../board/TaskChat";
 import type { Attachment } from "./useChatStream";
 import "./attachments.css";
 import "./Composer.css";
@@ -77,6 +78,7 @@ export function Composer({ project, busy, saving, onSend }: Props) {
         />
         <button className="primary" type="submit" disabled={!project || saving || (!input.trim() && files.length === 0)}>Send</button>
       </div>
+      {project && <FormatHint />}
     </form>
   );
 }
