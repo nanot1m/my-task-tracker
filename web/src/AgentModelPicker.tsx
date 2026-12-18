@@ -1,6 +1,7 @@
 import { Asterisk, ChevronDown, SquareTerminal } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Popover } from "./popover";
+import "./AgentModelPicker.css";
 
 export type Agent = "claude" | "codex";
 export const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;

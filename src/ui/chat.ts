@@ -1,5 +1,5 @@
 import type { ChatEvent, QueuedMessage } from "../chat.js";
-import type { ConversationItem } from "../sessions.js";
+import type { ConversationItem } from "../sessions/index.js";
 import type { Poll } from "../store.js";
 
 export interface Span { text: string; bold?: boolean; italic?: boolean; code?: boolean }

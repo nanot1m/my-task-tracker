@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Task Tracker: a board for humans and coding agents</title>
+    <meta name="description" content="A local task tracker where people and Claude Code agents share one board. Agents pick up ready tasks, work in their own git worktrees and open pull requests." />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#3b5bdb" />
+    <meta property="og:title" content="Task Tracker: a board for humans and coding agents" />
+    <meta property="og:description" content="Describe a goal in the planner chat, watch agents pick up tasks, review their pull requests. Local-only, SQLite, open source." />
+    <meta property="og:image" content="./shots/board-light.png" />
+    <script>
+      try { var t = localStorage.getItem("tt.theme"); document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch {}
+    </script>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top">
+      <div class="wrap">
+        <a class="brand" href="#"><img src="./icon.svg" alt="" width="28" height="28" /><span>Task Tracker</span></a>
+        <nav aria-label="Site">
+          <a href="#features">Features</a>
+          <a href="#install">Install</a>
+          <a href="https://github.com/nanot1m/my-task-tracker#readme">Docs</a>
+          <a href="https://github.com/nanot1m/my-task-tracker">GitHub</a>
+          <button class="toggle" type="button" data-theme-toggle aria-pressed="false" aria-label="Switch to dark theme">
+            <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+            <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap">
+        <img src="./icon.svg" alt="Task Tracker icon: three white bars on a blue square" width="88" height="88" />
+        <h1>One board for your team and your coding agents</h1>
+        <p class="pitch">Describe a goal, let Claude Code or Codex break it into tasks and pick them up, then review the pull requests. Local-only, SQLite, no accounts.</p>
+        <div class="cta">
+          <a class="btn primary" href="#install">Get started</a>
+          <a class="btn" href="https://github.com/nanot1m/my-task-tracker">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.7 1.7.3 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
+            View on GitHub
+          </a>
+        </div>
+        <figure class="shot">
+          <img class="light" src="./shots/board-light.png" width="2880" height="1800" alt="The board in light theme with Backlog, Todo, In progress and In review columns. Cards show agent sessions running, a task queued for a slot and a pull request waiting for review." fetchpriority="high" />
+          <img class="dark" src="./shots/board-dark.png" width="2880" height="1800" alt="The board in dark theme with Backlog, Todo, In progress and In review columns. Cards show agent sessions running, a task queued for a slot and a pull request waiting for review." loading="lazy" />
+        </figure>
+      </section>
+
+      <section id="features" class="features wrap" aria-labelledby="features-title">
+        <h2 id="features-title" class="visually-hidden">Features</h2>
+
+        <article class="feature">
+          <div class="copy">
+            <span class="eyebrow">Board</span>
+            <h2>Move a card to Todo and an agent picks it up</h2>
+            <p>Backlog is parked work. Todo is ready work: the scheduler starts an agent in its own git worktree as soon as a slot is free, and the card says why it is waiting when there is none.</p>
+            <ul>
+              <li>Subtasks run in dependency order, parents wait for a final verification pass</li>
+              <li>Concurrency caps per board and per goal</li>
+              <li>Chat with the agent that worked a task, pause or stop it from the card</li>
+            </ul>
+          </div>
+          <figure class="shot">
+            <img class="light" src="./shots/board-light.png" width="2880" height="1800" alt="Board columns in light theme. A Todo card reads Queued, waiting for a slot, three of three running. In-progress cards show Claude Code sessions with their latest update." loading="lazy" />
+            <img class="dark" src="./shots/board-dark.png" width="2880" height="1800" alt="Board columns in dark theme. A Todo card reads Queued, waiting for a slot, three of three running. In-progress cards show Claude Code sessions with their latest update." loading="lazy" />
+          </figure>
+        </article>
+
+        <article class="feature">
+          <div class="copy">
+            <span class="eyebrow">Planner chat</span>
+            <h2>Describe the goal, get a task tree</h2>
+            <p>Each project has one planner conversation with only the tracker's tools. It splits a goal into tasks with dependencies, answers questions about what is going on and can start agents when you say so.</p>
+            <ul>
+              <li>Pick the planner agent and model per project</li>
+              <li>Board access levels: read, plan or manage</li>
+              <li>Queue messages while the planner is busy</li>
+            </ul>
+          </div>
+          <figure class="shot">
+            <img class="light" src="./shots/chat-light.png" width="2880" height="1800" alt="The project chat panel beside the board. A person asks for offline sync to be broken down; Claude Code replies with a plan and four create_task tool calls." loading="lazy" />
+            <img class="dark" src="./shots/chat-dark.png" width="2880" height="1800" alt="The project chat panel beside the board in dark theme. A person asks for offline sync to be broken down; Claude Code replies with a plan and four create_task tool calls." loading="lazy" />
+          </figure>
+        </article>
+
+        <article class="feature">
+          <div class="copy">
+            <span class="eyebrow">Agents</span>
+            <h2>See every session and what needs a person</h2>
+            <p>The Agents page leads with questions, open polls, paused or failed sessions and review problems, then tasks waiting for a slot, then live sessions with elapsed time. A graph shows which agent launched which.</p>
+            <ul>
+              <li>Exit reasons recorded: completed, failed, stopped, lost</li>
+              <li>Inspect a session log while it streams</li>
+              <li>Filter by project and status</li>
+            </ul>
+          </div>
+          <figure class="shot">
+            <img class="light" src="./shots/agents-light.png" width="2880" height="1800" alt="The Agents page listing sessions that need attention: an open poll, a question, a failed run, a pull request in review and a paused session, followed by tasks waiting for a slot." loading="lazy" />
+            <img class="dark" src="./shots/agents-dark.png" width="2880" height="1800" alt="The Agents page in dark theme listing sessions that need attention: an open poll, a question, a failed run, a pull request in review and a paused session, followed by tasks waiting for a slot." loading="lazy" />
+          </figure>
+        </article>
+
+        <article class="feature wide">
+          <div class="copy">
+            <span class="eyebrow">Canvas and Git</span>
+            <h2>A whiteboard agents can draw on, and a git page for the repo</h2>
+            <p>Every project has an Excalidraw canvas. Agents read it as a summary and draw on it through the <code>write_canvas</code> tool. The Git page shows status, history, branches and every git action the tracker took on your behalf: merges, cleanups, stash conflicts.</p>
+          </div>
+          <div class="pair">
+            <figure class="shot">
+              <img class="light" src="./shots/canvas-light.png" width="2880" height="1800" alt="The canvas page with a hand-drawn diagram: Editor, Sync queue, an Online? decision, Notes API and a Conflict banner connected by labelled arrows." loading="lazy" />
+              <img class="dark" src="./shots/canvas-dark.png" width="2880" height="1800" alt="The canvas page in dark theme with a hand-drawn diagram: Editor, Sync queue, an Online? decision, Notes API and a Conflict banner connected by labelled arrows." loading="lazy" />
+            </figure>
+            <figure class="shot">
+              <img class="light" src="./shots/git-light.png" width="2880" height="1800" alt="The Git page showing the master branch with a modified README, fetch, stash and branch controls, recent commits and a log of tracker git actions including a failed stash pop." loading="lazy" />
+              <img class="dark" src="./shots/git-dark.png" width="2880" height="1800" alt="The Git page in dark theme showing the master branch with a modified README, fetch, stash and branch controls, recent commits and a log of tracker git actions including a failed stash pop." loading="lazy" />
+            </figure>
+          </div>
+        </article>
+
+        <article class="feature wide">
+          <div class="copy">
+            <span class="eyebrow">Terminal</span>
+            <h2>The same board in your terminal</h2>
+            <p><code>tt ui</code> follows the server's event stream, so cards move as agents work. Run, stop, take, merge, chat with an agent or open the planner without leaving the shell.</p>
+          </div>
+          <div class="term" role="img" aria-label="The terminal board showing Backlog, Todo, In progress and In review columns with the same cards as the web board, and a key hint line at the bottom.">
+            <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i> tt ui</div>
+            <pre id="tui-frame" aria-hidden="true"></pre>
+          </div>
+        </article>
+      </section>
+
+      <section id="install" class="install wrap" aria-labelledby="install-title">
+        <h2 id="install-title">Quick start</h2>
+        <p class="lead">Node 24 or newer. Everything stays on your machine in <code>~/.my-task-tracker</code>.</p>
+        <div class="steps">
+          <div class="card">
+            <h3>1. Install</h3>
+            <p>Clone, build and link the <code>tt</code> commands.</p>
+            <pre><button class="copy-btn" type="button" data-copy aria-label="Copy install commands">Copy</button><code>git clone https://github.com/nanot1m/my-task-tracker.git
+cd my-task-tracker
+npm install
+npm run build &amp;&amp; npm run build:web
+npm link</code></pre>
+          </div>
+          <div class="card">
+            <h3>2. Serve the board</h3>
+            <p>Register a repository as a project and start the server.</p>
+            <pre><button class="copy-btn" type="button" data-copy aria-label="Copy serve commands">Copy</button><code>tt project add my-app ~/dev/my-app
+tt-serve
+<span class="cm"># board: http://localhost:4747</span></code></pre>
+          </div>
+          <div class="card">
+            <h3>3. Work from the terminal</h3>
+            <p>Open the terminal board, or wire the MCP server into another Claude Code project.</p>
+            <pre><button class="copy-btn" type="button" data-copy aria-label="Copy terminal commands">Copy</button><code>tt ui
+tt create "Add dark mode" -P my-app --ready
+claude mcp add tasks -- tt-mcp</code></pre>
+          </div>
+          <div class="card">
+            <h3>Desktop app</h3>
+            <p>Builds for macOS, Windows and Linux are published on GitHub Releases.</p>
+            <div class="downloads">
+              <a class="btn" href="https://github.com/nanot1m/my-task-tracker/releases/latest">Download latest release</a>
+              <a class="btn" href="https://github.com/nanot1m/my-task-tracker/releases">All releases</a>
+            </div>
+            <p class="note">Until a release is published the links lead to the releases page.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap">
+        <span>Task Tracker</span>
+        <a href="https://github.com/nanot1m/my-task-tracker">Repository</a>
+        <a href="https://github.com/nanot1m/my-task-tracker#readme">Documentation</a>
+        <a href="https://github.com/nanot1m/my-task-tracker/issues">Issues</a>
+        <span class="spacer"></span>
+        <span>Screenshots use fictional demo data.</span>
+      </div>
+    </footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

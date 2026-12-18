@@ -1,0 +1,19 @@
+.sidebar { display: flex; flex-direction: column; gap: var(--sp-0-5); padding: var(--sp-3-5) var(--sp-2-5); background: var(--surface); border-right: 1px solid var(--line); overflow: auto; }
+.side-head { font-size: var(--fs-sm); font-weight: var(--semibold); text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); padding: 0 var(--sp-2-5) var(--sp-2); }
+.proj { display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-2); height: auto; text-align: left; padding: 7px var(--sp-2-5); border: 0; border-radius: var(--r-lg); background: transparent; font-size: inherit; font-weight: inherit; }
+.proj:hover { background: var(--surface-2); }
+.proj.on { background: var(--accent-soft); color: var(--accent); }
+.proj .name { font-weight: 550; }
+.proj .sub { grid-column: 1 / -1; font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj.on .sub { color: var(--accent); opacity: 1; }
+.proj .badge { padding: 0; border: 0; background: transparent; align-self: center; font-variant-numeric: tabular-nums; }
+.proj.on .badge { color: var(--accent); }
+.badge .run { color: var(--ok); }
+.add { display: block; height: auto; text-align: left; margin-top: var(--sp-2); padding: 7px var(--sp-2-5); border: 0; border-radius: var(--r-lg); background: transparent; color: var(--muted); font-size: inherit; font-weight: inherit; }
+.side-help { display: flex; align-items: center; gap: var(--sp-1); margin-top: auto; padding: 7px var(--sp-2-5); color: var(--muted); font-size: var(--fs-sm); text-decoration: none; }
+.side-help:hover { color: var(--text); }
+.side-help svg { width: 14px; height: 14px; }
+.add:hover { background: var(--surface-2); color: var(--text); }
+.add-proj { display: flex; flex-direction: column; gap: var(--sp-2); margin-top: var(--sp-2); padding: var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.add-proj input { background: var(--surface); }
+.add-proj .row { display: flex; gap: var(--sp-1-5); }

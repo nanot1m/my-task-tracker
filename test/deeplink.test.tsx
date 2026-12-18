@@ -5,7 +5,8 @@ import { expect, test, vi } from "vitest";
 
 test("#/task/<id>/logs/<run> opens the task detail on the focused run log and clears the hash", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  const { App, parseTaskLink, taskLink } = await import("../web/src/App");
+  const { App } = await import("../web/src/App");
+  const { parseTaskLink, taskLink } = await import("../web/src/routes");
   expect(parseTaskLink("#/task/abc")).toEqual({ id: "abc", tab: "Activity", run: undefined });
   expect(parseTaskLink(taskLink("abc", "s1").slice(1))).toEqual({ id: "abc", tab: "Logs", run: "s1" });
   expect(parseTaskLink("#/git/p")).toBeNull();
