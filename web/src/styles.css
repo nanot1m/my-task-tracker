@@ -639,11 +639,16 @@ ol.subtasks li.done::before { color: var(--ok); }
 .detail .added { background: var(--diff-added); }
 .detail .removed { background: var(--diff-removed); }
 
-.chat-head:has(.planner-picker, .board-access) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
-.agent-model.planner-picker { padding: 0; border: 0; background: none; }
-.planner-picker, .planner-picker .agent-model-trigger { width: 100%; height: auto; min-width: 0; padding: var(--sp-1) var(--sp-2); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); color: var(--text); font: inherit; font-weight: normal; }
-.board-access { display: flex; align-items: center; gap: var(--sp-2); width: 100%; white-space: nowrap; font-weight: normal; }
-.board-access select { flex: 1; }
+.chat-head:has(.chat-controls) { height: auto; flex-wrap: wrap; gap: var(--sp-2); padding-block: var(--sp-2); }
+.chat-head .icon-btn { width: var(--control-h); padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.chat-head .icon-btn .lucide { width: var(--sp-4); height: var(--sp-4); }
+.chat-controls { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); flex-basis: 100%; min-width: 0; font-weight: normal; }
+.chat-controls .agent-model-trigger { height: var(--control-h); padding: 0 var(--sp-2); border-radius: var(--r-pill); font-size: var(--fs-sm); }
+.chat-controls .agent-model-trigger .lucide:first-child { width: var(--sp-3-5); height: var(--sp-3-5); color: var(--muted); }
+.access-menu { min-width: 260px; }
+.access-menu button { display: grid; gap: var(--sp-0-5); white-space: normal; }
+.access-menu button[aria-checked=true] .label { color: var(--accent); }
+.access-menu .description { font-size: var(--fs-sm); color: var(--muted); line-height: var(--lh-snug); }
 .planner-name { display: block; color: var(--muted); margin-bottom: var(--sp-1); }
 
 .toolbar { gap: var(--sp-2); max-height: 45%; overflow: auto; }

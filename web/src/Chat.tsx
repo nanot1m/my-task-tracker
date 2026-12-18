@@ -1,7 +1,9 @@
-import { Paperclip, Wrench, X } from "lucide-react";
+import { Paperclip, SquarePen, Wrench, X } from "lucide-react";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWindow } from "./virtual";
 import { AGENT_NAMES, AgentModelPicker, type Agent } from "./AgentModelPicker";
+import { BoardAccessPicker, type Access } from "./BoardAccessPicker";
+import { Tooltip, useTooltip } from "./ui";
 
 type Planner = { agent: Agent; model: string; access?: string };
 const label = ({ agent, model }: Planner) => `${AGENT_NAMES[agent]} · ${model || "Default"}`;
@@ -51,6 +53,17 @@ const readFile = (f: File) => new Promise<Pending>((res, rej) => {
   };
   r.readAsDataURL(f);
 });
+
+function NewChatButton({ onClick, disabled }: { onClick: () => void; disabled: boolean }) {
+  const { shown, handlers } = useTooltip();
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={button} type="button" className="quiet icon-btn" aria-label="New chat" onClick={onClick} disabled={disabled} {...handlers}><SquarePen /></button>
+      {shown && <Tooltip anchor={button}>New chat</Tooltip>}
+    </>
+  );
+}
 
 export function Chat({ project }: { project: { id: string; name: string } | null }) {
   const [planner, setPlanner] = useState<Planner>();
@@ -208,23 +221,14 @@ export function Chat({ project }: { project: { id: string; name: string } | null
     <aside className="chat">
       <div className="chat-head">
         <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
-        <button className="quiet" onClick={reset} disabled={!project || busy || saving}>New chat</button>
-        {project && <AgentModelPicker label="Planner agent and model" className="planner-picker" agent={planner?.agent ?? "claude"}
-          model={planner?.model ?? ""} codexModels={models ?? []} codexStatus={models ? "error" : "loading"}
-          disabled={!planner || busy || saving} onChange={(agent, model) => choose(agent, model)} />}
-        {project && <label className="board-access">Board access
-          <select className="planner-picker" disabled={!planner || busy || saving}
-            value={planner?.access ?? "default"} onChange={event => {
-              if (planner) void choose(planner.agent, planner.model, event.target.value);
-            }}>
-            <option value="default">Agent default</option>
-            <option value="read">Read only</option>
-            <option value="plan">Plan tasks</option>
-            <option value="manage">Manage board &amp; agents</option>
-          </select>
-        </label>}
-        {planner?.access === "plan" && <small className="hint">Can create tasks, post updates and edit canvases.</small>}
-        {planner?.access === "manage" && <small className="hint">Can change task status and run or stop agents without further prompts.</small>}
+        <NewChatButton onClick={reset} disabled={!project || busy || saving} />
+        {project && <div className="chat-controls">
+          <AgentModelPicker label="Planner agent and model" className="planner-picker" agent={planner?.agent ?? "claude"}
+            model={planner?.model ?? ""} codexModels={models ?? []} codexStatus={models ? "error" : "loading"}
+            disabled={!planner || busy || saving} onChange={(agent, model) => choose(agent, model)} />
+          <BoardAccessPicker value={(planner?.access ?? "default") as Access} disabled={!planner || busy || saving}
+            onChange={access => { if (planner) void choose(planner.agent, planner.model, access); }} />
+        </div>}
       </div>
       <div className="chat-log" ref={log} onScroll={trackScroll}>
         {!project && <div className="hint">Select a project to chat with its planner. Each project keeps its own conversation.</div>}
