@@ -182,25 +182,41 @@ function Avatar({ id }: { id: string | null }) {
   return <span className={`avatar ${kind}`} title={id} style={{ "--hue": hue } as React.CSSProperties}>{kind === "agent" ? <Bot /> : name.slice(0, 2).toUpperCase()}</span>;
 }
 
-export function Log({ id, live }: { id: string; live: boolean }) {
+export function useSessionLog(id: string, live: boolean) {
   const [lines, setLines] = useState<LogLine[]>([]);
+  const [stale, setStale] = useState(false);
   useEffect(() => {
     setLines([]);
+    setStale(false);
     let next = 0;
     let stop = false;
     const tick = async () => {
-      const r = await fetch(`/api/sessions/${id}/log?after=${next}`);
-      if (!r.ok || stop) return;
-      const d = (await r.json()) as { lines: LogLine[]; next: number };
-      next = d.next;
-      if (d.lines.length) setLines((l) => [...l, ...d.lines].slice(-200));
+      try {
+        const r = await fetch(`/api/sessions/${id}/log?after=${next}`);
+        if (!r.ok) throw new Error(r.statusText);
+        const d = (await r.json()) as { lines: LogLine[]; next: number };
+        if (stop) return;
+        next = d.next;
+        setStale(false);
+        if (d.lines.length) setLines((l) => [...l, ...d.lines].slice(-200));
+      } catch {
+        if (!stop) setStale(true);
+      }
     };
     tick();
-    const h = live ? setInterval(tick, 2000) : undefined;
-    return () => { stop = true; if (h) clearInterval(h); };
+    const h = setInterval(tick, live ? 2000 : 8000);
+    return () => { stop = true; clearInterval(h); };
   }, [id, live]);
+  return { lines, stale };
+}
+
+export function Log({ id, live }: { id: string; live: boolean }) {
+  const { lines, stale } = useSessionLog(id, live);
   return (
-    <pre className="log">{lines.length ? lines.map((l, i) => <div key={i} className={l.kind}>{l.text}</div>) : "no output yet"}</pre>
+    <pre className="log" aria-live={live ? "polite" : undefined}>
+      {stale && <div className="stderr">log unavailable · retrying…</div>}
+      {lines.length ? lines.map((l, i) => <div key={i} className={l.kind}>{l.text}</div>) : !stale && "no output yet"}
+    </pre>
   );
 }
 
@@ -619,9 +635,9 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
 interface Run { id: string; agent: Agent; status: string; started_at: string }
 interface Changes { branch: string; url: string | null; base?: string; diff?: string; error?: string }
 
-function RunLog({ run }: { run: Run }) {
-  const [open, setOpen] = useState(false);
-  return <details onToggle={e => setOpen(e.currentTarget.open)}>
+function RunLog({ run, focused }: { run: Run; focused: boolean }) {
+  const [open, setOpen] = useState(focused);
+  return <details open={open} onToggle={e => setOpen(e.currentTarget.open)} ref={el => { if (focused) el?.scrollIntoView({ block: "nearest" }); }}>
     <summary>{AGENT_NAMES[run.agent]} · {run.id} · {run.status} · {new Date(run.started_at).toLocaleString()}</summary>
     {open && <><small>Latest 200 lines</small><Log id={run.id} live={run.status !== "exited"} /></>}
   </details>;
@@ -644,13 +660,15 @@ function Diff({ changes }: { changes: Changes | null | undefined }) {
   </>;
 }
 
-function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; onClose: () => void; onOpen: (id: string) => void }) {
+export interface DetailFocus { id: string; tab: "Activity" | "Logs"; run?: string }
+
+function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t: Task; parents: Map<string, Task>; project?: Project; focus?: DetailFocus; onClose: () => void; onOpen: (id: string) => void }) {
   const parent = t.parent_id ? parents.get(t.parent_id) : null;
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const children = [...parents.values()].filter((c) => c.parent_id === t.id);
   const col = COLUMNS.find((c) => c.status === t.status);
-  const [tab, select] = useState("Activity");
+  const [tab, select] = useState<string>(focus?.tab ?? "Activity");
   const [activity, setActivity] = useState<{ items: ConversationItem[]; runs: Run[] }>();
   const [changes, setChanges] = useState<Changes | null>();
   const [error, setError] = useState("");
@@ -728,7 +746,7 @@ function TaskDetail({ t, parents, project, onClose, onOpen }: { t: Task; parents
         {error && <p role="alert">{error}</p>}
         {tab === "Changes" ? <Diff changes={changes} /> : tab === "Logs" ?
           !activity ? <SkeletonLines n={2} /> : activity.runs.length ?
-            activity.runs.map(run => <RunLog key={run.id} run={run} />) : <p>No sessions yet.</p>
+            activity.runs.map(run => <RunLog key={run.id} run={run} focused={run.id === focus?.run} />) : <p>No sessions yet.</p>
           : <>
         {t.description && <Markdown text={t.description} />}
         {children.length > 0 && (
@@ -898,6 +916,14 @@ function TaskComposer({ active, projects, models, toggleAutoMerge, toggleAutoRes
   </>;
 }
 
+export const taskLink = (id: string, run?: string) => run ? `/#/task/${id}/logs/${run}` : `/#/task/${id}`;
+
+export function parseTaskLink(hash: string): DetailFocus | null {
+  const m = /^#\/task\/([^/]+)(?:\/logs(?:\/([^/]+))?)?$/.exec(hash);
+  if (!m) return null;
+  return { id: m[1]!, tab: m[0].includes("/logs") ? "Logs" : "Activity", run: m[2] };
+}
+
 export function App() {
   const models = useModels();
   const [all, setAll] = useState<Task[] | null>(null);
@@ -945,6 +971,20 @@ export function App() {
   const [draggingCard, setDraggingCard] = useState(false);
   const [dropTarget, setDropTarget] = useState<{ status: Status; before: string | null } | null>(null);
   const selected = all?.find((t) => t.id === selectedId) ?? null;
+  const [focus, setFocus] = useState<DetailFocus>();
+  useEffect(() => {
+    const link = parseTaskLink(page0);
+    if (!link || !all) return;
+    const known = all.some((t) => t.id === link.id);
+    if (known) {
+      resetFilters();
+      if (filter && all.find((t) => t.id === link.id)?.project_id !== filter) setFilter("");
+      setFocus(link);
+      layout.show("detail", link.id);
+    }
+    history.replaceState(null, "", known ? taskPath(link.id) : location.pathname);
+    setPage("");
+  }, [page0, all === null]);
   const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
   const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
   useEffect(() => {
@@ -1192,7 +1232,7 @@ export function App() {
             <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
           </div>
           {taskVisible && (selected
-            ? <TaskDetail key={selected.id} t={selected} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
+            ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
             : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
           <div className="project-chat" hidden={!chatVisible}>
             <Chat key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
