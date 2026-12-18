@@ -25,7 +25,7 @@ export const mergeBody = (d: MergeDecision): string => {
   return `${head} ${d.outcome}: ${d.reason ?? ""} (${d.url})`;
 };
 
-export const WAITING_REASON = /^(checks still running|GitHub has not computed)/;
+export const WAITING_REASON = /^(checks still running|checks not reported yet|GitHub has not computed)/;
 export const isWaiting = (d: MergeDecision): boolean => d.outcome === "skipped" && WAITING_REASON.test(d.reason ?? "");
 
 export const parseMerge = (body: string): MergeDecision | null => {
