@@ -135,9 +135,14 @@ button .lucide { width: var(--sp-3-5); height: var(--sp-3-5); }
 .right-pane { width: var(--right-w); flex-direction: column; background: var(--surface); }
 .panel-tabs { flex-shrink: 0; display: flex; padding: 6px; gap: 4px; border: 1px solid var(--line); flex-wrap: wrap; }
 .panel-tabs button:last-child { margin-left: auto; }
+.panel-body { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
+.task-pane { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .project-chat:not([hidden]) { display: flex; flex: 1; min-height: 0; border-top: 1px solid var(--line); }
+.right-pane.split .panel-body { flex-direction: row; }
+.right-pane.split .task-pane { position: relative; flex: none; width: var(--split-w); }
+.right-pane.split .project-chat:not([hidden]) { min-width: 0; border-top: 0; border-left: 1px solid var(--line); }
 .detail > .hint { padding: 12px; }
-.pane > .sidebar, .project-chat > .chat, .pane > .detail { flex: 1; min-width: 0; }
+.pane > .sidebar, .project-chat > .chat, .task-pane > .detail { flex: 1; min-width: 0; }
 .board-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .divider { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 2; cursor: col-resize; touch-action: none; }
 .divider.left { right: -5px; }

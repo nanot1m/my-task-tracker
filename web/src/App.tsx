@@ -119,8 +119,8 @@ export function App() {
     history.replaceState(null, "", known ? taskPath(link.id) : location.pathname);
     setPage("");
   }, [page0, all === null]);
-  const taskVisible = layout.open && (layout.pinned || layout.tab === "detail");
-  const chatVisible = layout.open && (layout.pinned || layout.tab === "chat");
+  const taskVisible = layout.open && (layout.sideBySide || layout.tab === "detail");
+  const chatVisible = layout.open && (layout.sideBySide || layout.tab === "chat");
   useEffect(() => {
     if (!taskVisible || !selectedId) return;
     const on = (e: KeyboardEvent) => { if (e.key === "Escape") closeDetail(); };
@@ -199,7 +199,7 @@ export function App() {
       />
       {!connected && <ErrorBanner>Connection to the server lost. Reconnecting…</ErrorBanner>}
       <ToolsBanner />
-      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px` } as React.CSSProperties}>
+      <div className={`layout ${layout.overlay ? "overlay" : ""}`} style={{ "--sidebar-w": `${layout.widths.sidebar}px`, "--right-w": `${layout.widths.right}px`, "--split-w": `${layout.widths.split}px` } as React.CSSProperties}>
       {layout.sidebarOpen && (
         <div className="pane sidebar-pane">
           <Sidebar projects={projects} loaded={projectsLoaded} active={active ? filter : ""} counts={counts} onSelect={setFilter} onCreated={onCreated} />
@@ -214,18 +214,23 @@ export function App() {
           openTask={openTask} closeDetail={closeDetail} view={view} selection={selection} boardEl={boardEl} />
       </main>}
       {layout.open && (
-        <div className="pane right-pane">
+        <div className={`pane right-pane ${layout.sideBySide ? "split" : ""}`}>
           <Divider panel="right" side="right" width={layout.widths.right} onResize={layout.resize} onReset={layout.reset} />
           <div className="panel-tabs" role="group" aria-label="Right panel">
             <button className={taskVisible ? "on" : "quiet"} aria-pressed={taskVisible} onClick={() => layout.selectTab("detail")}>Task</button>
             <button className={chatVisible ? "on" : "quiet"} aria-pressed={chatVisible} onClick={() => layout.selectTab("chat")}>Project chat</button>
             <button className="quiet" aria-pressed={layout.pinned} onClick={layout.pin}>{layout.pinned ? "Unpin" : "Pin both"}</button>
           </div>
-          {taskVisible && (selected
-            ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
-            : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>)}
-          <div className="project-chat" hidden={!chatVisible}>
-            <ChatPanel key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
+          <div className="panel-body">
+            {taskVisible && <div className="task-pane">
+              {selected
+                ? <TaskDetail key={`${selected.id}:${focus?.id === selected.id ? focus.run ?? focus.tab : ""}`} t={selected} focus={focus?.id === selected.id ? focus : undefined} parents={parents} project={selected.project_id ? byId.get(selected.project_id) : undefined} onClose={closeDetail} onOpen={openTask} />
+                : <aside className="detail"><p className="hint">Select a task on the board to see its details.</p></aside>}
+              {layout.sideBySide && <Divider panel="split" side="left" width={layout.widths.split} total={layout.widths.right} onResize={layout.resize} onReset={layout.reset} />}
+            </div>}
+            <div className="project-chat" hidden={!chatVisible}>
+              <ChatPanel key={active?.id ?? (projects.length === 1 ? projects[0]?.id : undefined)} project={active ?? (projects.length === 1 ? projects[0]! : null)} />
+            </div>
           </div>
         </div>
       )}
