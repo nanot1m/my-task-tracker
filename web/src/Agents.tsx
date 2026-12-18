@@ -1,7 +1,8 @@
-import { Log, type Task as BoardTask } from "./App";
+import { Log, taskLink, useSessionLog, type Task as BoardTask } from "./App";
 import { attentionReason, elapsed, outcome, since, waitingReason } from "./activity";
 import { Bot } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ExternalLink, MessageCircle, ScrollText } from "lucide-react";
 import { TopBar } from "./shell";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
@@ -59,6 +60,41 @@ function Details({ n, now }: { n: Node; now: number }) {
     <dd>{n.last_activity_at ? <>{since(n.last_activity_at, now)}{n.last_activity && <> · {n.last_activity}</>}</> : <i>no log yet</i>}</dd>
     {pending && <><dt>Waiting on human</dt><dd>{pending}</dd></>}
   </dl>;
+}
+
+function Inspector({ n, all, title, now, inspect }: { n: Node; all: Node[]; title: (id: string) => string; now: number; inspect: (id: string | null) => void }) {
+  const live = n.status !== "exited";
+  const { lines, stale } = useSessionLog(n.id, live);
+  const errors = lines.filter(l => l.kind === "stderr").slice(-5);
+  const related = all.filter(o => o.id !== n.id && (o.id === n.parent_id || o.parent_id === n.id || o.task_id === n.task_id));
+  const relation = (o: Node) => o.id === n.parent_id ? "launched this session" : o.parent_id === n.id ? "launched by this session" : "same task";
+  return <dialog className="agent-inspector" aria-label="Session details" ref={el => { if (el && !el.open) el.showModal(); }} onClose={() => inspect(null)}>
+    <form method="dialog"><button>Close</button></form>
+    <strong>{title(n.task_id)}</strong>
+    <p>{AGENT_NAMES[n.agent]} · agent:{n.id} · <span style={{ color: colour(n) }}>{label(n)}</span></p>
+    <nav className="inspector-links" aria-label="Open elsewhere">
+      <a className="btn" href={taskLink(n.task_id)}><MessageCircle /> Task chat</a>
+      <a className="btn quiet" href={taskLink(n.task_id, n.id)}><ScrollText /> Log on board</a>
+      <a className="btn quiet" href={`/api/sessions/${n.id}/log`} target="_blank" rel="noreferrer"><ExternalLink /> Raw log</a>
+    </nav>
+    <div>Task {n.task_id} {n.parent_id && <>· Parent {n.parent_id}</>}</div>
+    <div>Started {new Date(n.started_at).toLocaleString()}</div>
+    {n.ended_at && <div>Ended {new Date(n.ended_at).toLocaleString()}</div>}
+    <Details n={n} now={now} />
+    <h3>Errors</h3>
+    {stale ? <p className="hint">Log unavailable · retrying…</p>
+      : errors.length ? <pre className="log errors">{errors.map((l, i) => <div key={i} className="stderr">{l.text}</div>)}</pre>
+      : <p className="hint">{lines.length ? "No errors in the latest output." : "No output yet."}</p>}
+    <h3>Related sessions</h3>
+    {related.length ? <ul className="related">
+      {related.map(o => <li key={o.id}>
+        <button className="quiet" onClick={() => inspect(o.id)}>{AGENT_NAMES[o.agent]} <code>{o.id}</code></button>
+        <span style={{ color: colour(o) }}>{label(o)}</span> · {relation(o)}{o.task_id !== n.task_id && <> · {title(o.task_id)}</>}
+      </li>)}
+    </ul> : <p className="hint">No other sessions on this task.</p>}
+    <h3>Session log</h3>
+    <Log id={n.id} live={live} />
+  </dialog>;
 }
 
 const goalOf = (taskId: string, tasks: Map<string, BoardTask>) => {
@@ -126,8 +162,20 @@ const usePersisted = (key: string, initial: string) => {
   return [value, (v: string) => { set(v); localStorage.setItem(key, v); }] as const;
 };
 
+const sessionFromHash = () => /^#\/session\/([^/]+)$/.exec(location.hash)?.[1] ?? null;
+
 export function Agents() {
-  const [selected, inspect] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(sessionFromHash);
+  const inspect = (id: string | null) => {
+    setSelected(id);
+    if (id) location.hash = `#/session/${id}`;
+    else if (location.hash) window.history.replaceState(null, "", location.pathname);
+  };
+  useEffect(() => {
+    const h = () => setSelected(sessionFromHash());
+    addEventListener("hashchange", h);
+    return () => removeEventListener("hashchange", h);
+  }, []);
   const [boardLive, setBoardLive] = useState(false);
   const [graph, setGraph] = useState<Graph | null>(null);
   const [tasks, setTasks] = useState(new Map<string, BoardTask>());
@@ -193,7 +241,10 @@ export function Agents() {
       </div>
       {n ? <time title={new Date(n.ended_at ?? n.started_at).toLocaleString()}>{live ? `${elapsed(n, now)} elapsed` : `ended ${since(n.ended_at!, now)}`}</time>
         : t && <time title={new Date(t.updated_at).toLocaleString()}>updated {since(t.updated_at, now)}</time>}
-      {n && <button onClick={() => inspect(n.id)}>Inspect</button>}
+      <div className="row-actions">
+        <a className="btn quiet" href={taskLink(n?.task_id ?? t!.id)} title="Open the task chat on the board"><MessageCircle /> Chat</a>
+        {n && <button onClick={() => inspect(n.id)}>Inspect</button>}
+      </div>
     </article>;
   };
   const sessionRow = (n: Node) => {
@@ -272,17 +323,7 @@ export function Agents() {
           </svg>)}
         </main>
         </>}
-      {session && <dialog className="agent-inspector" aria-label="Session details" ref={el => { if (el && !el.open) el.showModal(); }} onClose={() => inspect(null)}>
-        <form method="dialog"><button>Close</button></form>
-        <strong>{title(session.task_id)}</strong>
-        <p>{AGENT_NAMES[session.agent]} · agent:{session.id} · {label(session)}</p>
-        <div>Task {session.task_id} {session.parent_id && <>· Parent {session.parent_id}</>}</div>
-        <div>Started {new Date(session.started_at).toLocaleString()}</div>
-        {session.ended_at && <div>Ended {new Date(session.ended_at).toLocaleString()}</div>}
-        <Details n={session} now={now} />
-        <h3>Session log</h3>
-        <Log id={session.id} live={session.status !== "exited"} />
-      </dialog>}
+      {session && <Inspector key={session.id} n={session} all={nodes} title={title} now={now} inspect={inspect} />}
     </>
   );
 }
