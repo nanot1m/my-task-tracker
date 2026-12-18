@@ -624,6 +624,17 @@ export class Store {
     });
   }
 
+  // A queued leaf sits in In progress only because of its pending launch, so cancelling returns it to Backlog.
+  dequeue(actor: string, id: string): Task {
+    return this.transaction(() => {
+      const t = this.get(id);
+      if (t.status === "in_progress" && !t.assignee && !this.unfinishedChildren(id).length) return this.setStatus(actor, id, "backlog", "launch cancelled");
+      this.db.prepare("DELETE FROM scheduling WHERE task_id = ?").run(id);
+      this.update(actor, id, "launch cancelled");
+      return this.get(id);
+    });
+  }
+
   // A task that already ran is picked up again only after a human puts it back in Todo.
   humanReady(id: string): boolean {
     if (!this.sessionsForTask(id).length) return true;
