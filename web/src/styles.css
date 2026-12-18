@@ -142,9 +142,6 @@ button, .btn { height: var(--control-h); padding: 0 var(--sp-2-5); font-size: va
 .pane > .sidebar, .project-chat > .chat, .pane > .detail { flex: 1; min-width: 0; }
 .board-page { flex: 1; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
 .toolbar { display: flex; align-items: center; gap: var(--sp-3-5); flex-wrap: wrap; padding: var(--sp-2-5) var(--sp-4); border-bottom: 1px solid var(--line); background: var(--surface); }
-/* Match the inset of the centered columns so controls line up with the board edge. */
-.board-page { --cols-w: calc(var(--open-cols, 6) * var(--col-max) + var(--folded-cols, 0) * var(--col-folded) + (var(--open-cols, 6) + var(--folded-cols, 0) - 1) * var(--sp-4)); }
-.board-page .toolbar { padding-inline: max(var(--sp-4), (100% - var(--cols-w)) / 2); }
 .board { flex: 1; min-width: 0; min-height: 0; }
 .divider { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 2; cursor: col-resize; touch-action: none; }
 .divider.left { right: -5px; }
@@ -181,9 +178,7 @@ body.resizing iframe, body.resizing textarea { pointer-events: none; }
 
 /* board */
 .board { display: flex; gap: var(--sp-4); padding: var(--sp-4); overflow-x: auto; overflow-y: hidden; align-items: stretch; }
-.column { flex: 1 1 0; min-width: min(320px, 100%); max-width: 424px; display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg); }
-.column:first-child { margin-left: auto; }
-.column:last-child { margin-right: auto; }
+.column { flex: 1 1 0; min-width: min(320px, 100%); max-width: var(--col-max); display: flex; flex-direction: column; min-height: 0; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-lg); }
 .hide-empty { display: flex; align-items: center; gap: var(--sp-1); cursor: pointer; }
 .column h2 { margin: 0; }
 .column .column-toggle { height: auto; width: 100%; background: transparent; border: 0; border-radius: 0; box-shadow: none; display: flex; align-items: center; gap: var(--sp-2); margin: 0; padding: var(--sp-3) var(--sp-3-5) var(--sp-2-5); font-size: var(--fs-sm); font-weight: var(--semibold); text-transform: uppercase; letter-spacing: var(--tracking-caps); color: var(--muted); border-bottom: 1px solid var(--line); }

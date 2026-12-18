@@ -929,9 +929,6 @@ export function App() {
     if (hidden && !(draggingCard && droppable)) return [];
     return [{ col, items, droppable, folded: hidden || collapsed.includes(col.status) }];
   });
-  const foldedCols = columns.filter(c => c.folded).length;
-  const openCols = columns.length - foldedCols;
-
   return (
     <CodexModels.Provider value={models.ids}>
       <TopBar page={page} projects={projects} projectsLoaded={projectsLoaded} active={active ? filter : ""} onSelect={setFilter} connected={connected}
@@ -958,7 +955,7 @@ export function App() {
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
-      : <main className="board-page" style={{ "--open-cols": openCols, "--folded-cols": foldedCols } as React.CSSProperties}>
+      : <main className="board-page">
         <div className="toolbar">
           <TaskComposer key={`task-composer:${active?.id ?? "all"}`} active={active} projects={projects}
             models={models} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} setCodexModel={setCodexModel} />
