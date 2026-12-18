@@ -1,8 +1,9 @@
 import { ModelPicker, useModels } from "./ModelPicker";
+import { AgentIcon, AgentModelPicker, type Agent, AGENT_NAMES } from "./AgentModelPicker";
 import { activity, needsAttention, outcome } from "./activity";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Asterisk, SquareTerminal, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Ban, Bot, ChartColumn, Check, CircleHelp, Clock, Columns3, Ellipsis, Eye, GitPullRequest, Hourglass, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Pencil, ChevronDown, Plus, ThumbsUp, TriangleAlert, User, Wrench, X } from "lucide-react";
 import { ChildProgress, childReason } from "./ChildProgress";
 import { filterTasks, groupTasks, pickupHint, readyToggle } from "./board";
 import { Fragment, createContext, useContext, memo, Suspense, lazy, useSyncExternalStore, useEffect, useRef, useState } from "react";
@@ -36,7 +37,6 @@ export interface Task {
   pickup: string | null;
   conflict_resolution: "resolving" | "manual" | null;
 }
-type Agent = "claude" | "codex";
 interface PrStatus {
   state: "open" | "draft" | "merged" | "closed";
   checks: { state: "none" | "pending" | "passing" | "failing"; total: number; pending: number; failed: number };
@@ -271,22 +271,16 @@ function CardMenu({ t, chat, log, toggleChat, toggleLog }: {
 }
 
 const CodexModels = createContext<string[]>([]);
-const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 
 function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const [agent, pickAgent] = useProjectAgent(t.project_id);
   const models = useContext(CodexModels);
-  const modelKeyFor = (a: Agent) => `tt.model.${t.project_id ?? "global"}.${a}`;
-  const modelKey = modelKeyFor(agent);
+  const modelKey = `tt.model.${t.project_id ?? "global"}.${agent}`;
   const model = useSyncExternalStore(subscribeAgent, () => localStorage.getItem(modelKey) ?? "");
-  const pickModel = (id: string) => {
-    localStorage.setItem(modelKey, id);
-    window.dispatchEvent(new Event("agent-change"));
-  };
-  const switchAgent = (next: Agent) => {
-    localStorage.setItem(modelKeyFor(next), "");
+  const pick = (next: Agent, id: string) => {
+    localStorage.setItem(`tt.model.${t.project_id ?? "global"}.${next}`, id);
     pickAgent(next);
   };
   const launch = async (action = "launch") => {
@@ -310,7 +304,6 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const toggle = live ? null : readyToggle(t);
-  const ids = agent === "claude" ? claudeModels : models;
   return (
     <>
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
@@ -322,18 +315,10 @@ function TaskActions({ t, card = false }: { t: Task; card?: boolean }) {
           <div className="launch">
             <span className="split">
               <button className="primary" title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} disabled={launching} onClick={() => launch(t.status === "done" ? "resolve" : "launch")}>
-                {agent === "claude" ? <Asterisk /> : <SquareTerminal />} {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
+                <AgentIcon agent={agent} /> {launching ? "Starting…" : t.status === "done" ? "Resolve conflicts" : "Run"}
               </button>
-              <select className="run-select" aria-label="Agent" disabled={launching} value={agent} onChange={e => switchAgent(e.target.value as Agent)}>
-                {(["claude", "codex"] as const).map(a => <option key={a} value={a}>{AGENT_NAMES[a]}</option>)}
-              </select>
-              <select className="run-select" aria-label="Model" disabled={launching} value={model} onChange={e => pickModel(e.target.value)}>
-                <option value="">Default</option>
-                {model && !ids.includes(model) && <option value={model}>{model}</option>}
-                {ids.map(id => <option key={id} value={id}>{id}</option>)}
-              </select>
+              <AgentModelPicker label="Agent and model" agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
             </span>
-            <small>{AGENT_NAMES[agent]} · {model || "default"}</small>
           </div>
         )}
         {toggle && <button className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>

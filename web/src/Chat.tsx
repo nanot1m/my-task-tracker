@@ -1,9 +1,8 @@
 import { Paperclip, Wrench, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
+import { AGENT_NAMES, AgentModelPicker, type Agent } from "./AgentModelPicker";
 
-type Planner = { agent: "claude" | "codex"; model: string; access?: string };
-const claudeModels = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
-const AGENT_NAMES = { claude: "Claude Code", codex: "Codex" } as const;
+type Planner = { agent: Agent; model: string; access?: string };
 const label = ({ agent, model }: Planner) => `${AGENT_NAMES[agent]} · ${model || "Default"}`;
 
 type ChatEvent =
@@ -175,22 +174,9 @@ export function Chat({ project }: { project: { id: string; name: string } | null
       <div className="chat-head">
         <span>Chat{project && <span className="scope"> · {project.name}</span>}</span>
         <button className="quiet" onClick={reset} disabled={!project || busy || saving}>New chat</button>
-        {project && <div className="planner-pickers">
-          <select className="planner-picker" aria-label="Planner agent" disabled={!planner || busy || saving}
-            value={planner?.agent ?? ""} onChange={event => choose(event.target.value as Planner["agent"], "")}>
-            {!planner && <option value="">Loading…</option>}
-            {(["claude", "codex"] as const).map(agent => <option key={agent} value={agent}>{AGENT_NAMES[agent]}</option>)}
-          </select>
-          <select className="planner-picker" aria-label="Planner model" disabled={!planner || busy || saving}
-            value={planner?.model ?? ""} onChange={event => planner && choose(planner.agent, event.target.value)}>
-            <option value="">Default</option>
-            {planner?.agent === "codex" ? <>
-              {planner.model && !models?.includes(planner.model) && <option value={planner.model}>{planner.model}</option>}
-              {models?.map(model => <option key={model} value={model}>{model}</option>)}
-              {!models?.length && <option disabled>{models ? "No models returned by Codex CLI" : "Loading models…"}</option>}
-            </> : claudeModels.map(model => <option key={model} value={model}>{model}</option>)}
-          </select>
-        </div>}
+        {project && <AgentModelPicker label="Planner agent and model" className="planner-picker" agent={planner?.agent ?? "claude"}
+          model={planner?.model ?? ""} codexModels={models ?? []} codexStatus={models ? "error" : "loading"}
+          disabled={!planner || busy || saving} onChange={(agent, model) => choose(agent, model)} />}
         {project && <label className="board-access">Board access
           <select className="planner-picker" disabled={!planner || busy || saving}
             value={planner?.access ?? "default"} onChange={event => {
