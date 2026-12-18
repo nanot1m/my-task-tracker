@@ -686,6 +686,72 @@ describe("SessionManager", () => {
     expect(store.get(t.id).last_update).toMatch(/continuing earlier work/);
   });
 
+  it("installs dependencies with the repository's package manager before the agent starts", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(join(repo, "package.json"), '{"name":"demo"}');
+    writeFileSync(join(repo, "package-lock.json"), "{}");
+    execFileSync("git", ["-C", repo, "add", "."]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "init"]);
+    const seen = join(dir, "seen.txt");
+    fakeClaude(dir, `ls node_modules/.tt-deps.json > ${seen} 2>&1; touch keep.txt`);
+    fakeClaude(dir, `pwd >> ${join(dir, "npm.txt")}; echo "$@" >> ${join(dir, "npm.txt")}; mkdir -p node_modules`, "npm");
+    const path = process.env.PATH;
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      store.addProject("demo", repo);
+      const t = store.create("human:a", { title: "x" });
+      const s = mgr.launch(t.id);
+      expect(store.get(t.id).last_update).toBe("installing dependencies with npm (no dependencies installed in this worktree)");
+      await until(() => store.getSession(s.id).status === "exited");
+      const wt = store.getSession(s.id).cwd;
+      expect(readFileSync(join(dir, "npm.txt"), "utf8")).toBe(`${wt}\nci --no-audit --no-fund --prefer-offline\n`);
+      expect(readFileSync(seen, "utf8").trim()).toBe("node_modules/.tt-deps.json");
+      const updates = store.events(t.id).filter((e) => e.kind === "update").map((e) => e.body);
+      expect(updates.some((u) => /^dependencies installed with npm ci .* in \d+s$/.test(u))).toBe(true);
+      expect(existsSync(join(realpathSync(repo), "node_modules"))).toBe(false);
+
+      const again = mgr.launch(store.create("human:a", { title: "y" }).id);
+      await until(() => store.getSession(again.id).status === "exited");
+      expect(readFileSync(join(dir, "npm.txt"), "utf8").split("\n").filter((l) => l.startsWith("ci"))).toHaveLength(2);
+    } finally { process.env.PATH = path; }
+  });
+
+  it("starts the agent after a failed install and posts retry guidance; stop during install ends the session", async () => {
+    const { dir, store, mgr } = setup("true");
+    const repo = join(dir, "repo");
+    execFileSync("git", ["init", "-q", repo]);
+    writeFileSync(join(repo, "package.json"), '{"name":"demo"}');
+    writeFileSync(join(repo, "pnpm-lock.yaml"), "");
+    execFileSync("git", ["-C", repo, "add", "."]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "init"]);
+    fakeClaude(dir, "echo 'ERR_PNPM_OUTDATED_LOCKFILE' >&2; exit 1", "pnpm");
+    const path = process.env.PATH;
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      store.addProject("demo", repo);
+      const t = store.create("human:a", { title: "x" });
+      const s = mgr.launch(t.id);
+      await until(() => store.getSession(s.id).status === "exited");
+      const failed = store.events(t.id).find((e) => e.kind === "update" && e.body.startsWith("dependency install failed"))!.body;
+      expect(failed).toContain("pnpm install --frozen-lockfile --prefer-offline exited with code 1");
+      expect(failed).toContain("ERR_PNPM_OUTDATED_LOCKFILE");
+      expect(failed).toContain(`run \`pnpm install --frozen-lockfile --prefer-offline\` in ${store.getSession(s.id).cwd} or relaunch the task to retry`);
+      expect(store.getSession(s.id).exit_reason).toBe("completed");
+
+      fakeClaude(dir, "sleep 5", "pnpm");
+      const t2 = store.create("human:a", { title: "y" });
+      const slow = mgr.launch(t2.id);
+      expect(() => mgr.signal(slow.id, "pause")).toThrow(/still installing dependencies/);
+      const stopped = mgr.signal(slow.id, "stop");
+      expect(stopped.status).toBe("exited");
+      expect(stopped.exit_reason).toBe("stopped");
+      expect(store.get(t2.id).last_update).toBe("stopped while installing dependencies");
+      expect(store.activeSessions()).toEqual([]);
+    } finally { process.env.PATH = path; }
+  });
+
   it("removes a clean worktree on exit and recreates it from the branch on relaunch", async () => {
     const { dir, store, mgr } = setup("true");
     const repo = join(dir, "repo");
