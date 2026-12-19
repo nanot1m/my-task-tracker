@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ErrorBanner, Skeleton } from "./ui";
 import "./Sidebar.css";
 
-export interface Project { id: string; name: string; path: string; auto_merge: boolean; auto_resolve: boolean; reserve_chat_slot: boolean; auto_update_main: boolean; update_command: string | null; codex_model: string | null }
+export interface Project { id: string; name: string; path: string; auto_merge: boolean; auto_resolve: boolean; reserve_chat_slot: boolean; auto_update_main: boolean; update_command: string | null; codex_model: string | null; default_workflow_id: string | null }
 
 interface Props {
   projects: Project[];

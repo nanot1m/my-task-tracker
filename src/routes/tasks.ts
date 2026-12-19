@@ -78,6 +78,10 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
       if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
       return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
     }
+    case "workflow": {
+      if (body.workflow_id !== null && typeof body.workflow_id !== "string") throw new StoreError("workflow_id must be a string or null");
+      return json(res, 200, store.setTaskWorkflow(actor, id, body.workflow_id));
+    }
     case "answer":
       if (!message) throw new StoreError("message is required");
       return json(res, 200, store.answer(actor, id, message));
