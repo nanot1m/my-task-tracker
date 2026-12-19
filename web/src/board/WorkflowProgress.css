@@ -1,0 +1,25 @@
+.wf-progress { margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.wf-progress svg { width: 12px; height: 12px; flex: none; }
+.wf-progress.compact { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
+.wf-step { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; padding: 0 var(--sp-1-5); border-radius: var(--r-pill); background: var(--surface-2); color: var(--muted); line-height: 18px; }
+.wf-step .wf-label, .wf-steps .wf-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf-step.current { background: var(--accent-soft); color: var(--accent); font-weight: var(--semibold); }
+.wf-step.done { color: var(--ok); }
+.wf-step.failed, .wf-steps li.failed .wf-result { color: var(--danger); }
+.wf-step.waiting, .wf-steps li.waiting .wf-result { color: var(--warn); }
+.wf-dot { display: inline-block; width: 8px; height: 8px; margin: 0 2px; border-radius: 50%; border: 1.5px solid currentColor; }
+.wf-head { display: flex; align-items: center; gap: var(--sp-1-5); flex-wrap: wrap; }
+.wf-meta, .wf-type { color: var(--muted); }
+.wf-controls { display: inline-flex; gap: var(--sp-1); margin-left: auto; }
+.wf-controls button { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.wf-message { margin-top: var(--sp-1); color: var(--muted); }
+.wf-steps { list-style: none; margin: var(--sp-1-5) 0 0; padding: 0; display: grid; gap: 2px; }
+.wf-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; align-items: center; column-gap: var(--sp-1-5); padding: 2px var(--sp-1-5); border-radius: var(--r-xs); color: var(--muted); }
+.wf-steps li.done { color: var(--text); }
+.wf-steps li.done > svg { color: var(--ok); }
+.wf-steps li.failed > svg { color: var(--danger); }
+.wf-steps li.current { background: var(--accent-soft); color: var(--text); }
+.wf-steps li.current > svg { color: var(--accent); }
+.wf-steps li.waiting > svg { color: var(--warn); }
+.wf-steps .wf-result { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wf-steps .wf-detail { grid-column: 2 / -1; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }

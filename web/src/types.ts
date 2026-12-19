@@ -29,6 +29,17 @@ export interface Task {
   depends_on: string[];
   blocked_by: string[];
   conflict_resolution: "resolving" | "manual" | null;
+  workflow_run?: WorkflowRun | null;
+}
+export interface WorkflowStep {
+  id: number; node: string; type: string; label: string; attempt: number; session_id: string | null;
+  status: "running" | "waiting" | "done" | "failed" | "skipped"; outcome: string | null; detail: string | null; started_at: string; ended_at: string | null;
+}
+export interface WorkflowRun {
+  id: string; workflow_name: string; version: number; status: "running" | "waiting" | "done" | "failed" | "cancelled"; current: string | null; message: string | null;
+  iterations: Record<string, number>; started_at: string; ended_at: string | null;
+  document: { entry: string; nodes: { id: string; type: string; label?: string }[]; edges: { id: string; from: string; to: string; label?: string }[] };
+  steps: WorkflowStep[];
 }
 export interface PrStatus {
   state: "open" | "draft" | "merged" | "closed";

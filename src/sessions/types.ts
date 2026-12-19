@@ -17,10 +17,15 @@ export interface SessionConfig {
 export type FollowUp = { text: string; human: boolean };
 export type PendingMessage = FollowUp & { id: string; eventId: number | null };
 
-export interface LaunchOptions { onResolved?: () => void; parent?: string | null; agent?: Agent; model?: string }
+export interface StepOptions { prompt: string; actor: string; skills?: string[] }
+export interface LaunchOptions { onResolved?: () => void; parent?: string | null; agent?: Agent; model?: string; step?: StepOptions }
+
+// A task with a workflow starts a run instead of a session; the first step may not need one, so the task comes back.
+export type Launched = Session | Task;
+export const isSession = (x: Launched): x is Session => "task_id" in x;
 
 export interface Launcher {
-  launch(taskId: string, opts?: LaunchOptions): Session;
+  launch(taskId: string, opts?: LaunchOptions): Launched;
   resume(task: Task, messages: FollowUp[]): Session;
 }
 

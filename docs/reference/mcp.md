@@ -21,6 +21,7 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`add_artifact`](#add_artifact)
 - [`ask_human`](#ask_human)
 - [`ask_poll`](#ask_poll)
+- [`report_outcome`](#report_outcome)
 - [`list_skills`](#list_skills)
 - [`get_skill`](#get_skill)
 - [`read_canvas`](#read_canvas)
@@ -198,6 +199,18 @@ Access level: `manage`
 | `question` | string | yes |  |
 | `options` | string[] | yes | at least 2 items |
 | `multi` | boolean | no |  |
+
+### `report_outcome`
+
+Report how your workflow step went. Only for sessions started as a step of a task workflow (the prompt says so): outcome is the label the workflow branches on (for a test step: passed or failed; otherwise done unless the step says what to report), summary is one line for the step history. Call it right before you stop.
+
+Access level: `manage`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes |  |
+| `outcome` | string | yes |  |
+| `summary` | string | no |  |
 
 ### `list_skills`
 

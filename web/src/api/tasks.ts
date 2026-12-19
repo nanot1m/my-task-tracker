@@ -36,6 +36,8 @@ export const task = (id: string, action: string, body: object = {}, patch?: Patc
 
 export const createTask = (body: object) => post("/api/tasks", body);
 
+export const workflowStep = (id: string, action: "skip" | "retry") => post(`/api/tasks/${id}/workflow-step`, { action });
+
 export const removeTask = (id: string) => fetch(`/api/tasks/${id}`, { method: "DELETE" });
 
 export const fetchConversation = (id: string) => fetch(`/api/tasks/${id}/conversation`);

@@ -10,10 +10,11 @@ import { PollStore } from "./store/polls.js";
 import { SessionStore } from "./store/sessions.js";
 import { WorkflowStore, type WorkflowInput } from "./store/workflows.js";
 import { SkillStore, type SkillInput } from "./store/skills.js";
+import { WorkflowRunStore } from "./store/runs.js";
 import { board } from "./store/board.js";
 import type {
   Agent, AgentGraph, BoardTask, CachedPrStatus, Canvas, CanvasDocument, ChatSession, CreateInput, Event, ExitReason, GitEvent,
-  Limits, MergeDecision, Poll, Project, ProjectSkill, PrStatus, Session, SessionStatus, Status, Task, Workflow, WorkflowVersion,
+  Limits, MergeDecision, Poll, Project, ProjectSkill, PrStatus, RunView, Session, SessionStatus, Status, StepResult, StepStatus, Task, Workflow, WorkflowRun, WorkflowStep, WorkflowVersion,
 } from "./store/types.js";
 import type { Artifact } from "./store/pull-requests.js";
 
@@ -34,6 +35,7 @@ export class Store {
   private sessionStore: SessionStore;
   private workflowStore: WorkflowStore;
   private skillStore: SkillStore;
+  private runStore: WorkflowRunStore;
 
   constructor(path: string) {
     this.db = openDatabase(path);
@@ -47,6 +49,7 @@ export class Store {
     this.sessionStore = new SessionStore(this.db, this);
     this.workflowStore = new WorkflowStore(this.db, this);
     this.skillStore = new SkillStore(this.db, this);
+    this.runStore = new WorkflowRunStore(this.db, this);
   }
 
   close() {
@@ -167,4 +170,20 @@ export class Store {
   setDefaultWorkflow(projectId: string, workflowId: string | null): Project { return this.workflowStore.setDefaultWorkflow(projectId, workflowId); }
   setTaskWorkflow(actor: string, taskId: string, workflowId: string | null): Task { return this.workflowStore.setTaskWorkflow(actor, taskId, workflowId); }
   workflowForTask(task: Task): Workflow | null { return this.workflowStore.workflowForTask(task); }
+  createRun(actor: string, taskId: string, workflow: Workflow, options: WorkflowRun["options"] = {}): WorkflowRun { return this.runStore.createRun(actor, taskId, workflow, options); }
+  getRun(id: string): WorkflowRun { return this.runStore.getRun(id); }
+  activeRun(taskId: string): WorkflowRun | null { return this.runStore.activeRun(taskId); }
+  latestRun(taskId: string): WorkflowRun | null { return this.runStore.latestRun(taskId); }
+  activeRuns(): WorkflowRun[] { return this.runStore.activeRuns(); }
+  runViews(): Map<string, RunView> { return this.runStore.runViews(); }
+  runView(id: string): RunView { return this.runStore.runView(id); }
+  updateRun(id: string, patch: Partial<Pick<WorkflowRun, "status" | "current" | "iterations" | "outputs" | "message">>): WorkflowRun { return this.runStore.updateRun(id, patch); }
+  steps(runId: string): WorkflowStep[] { return this.runStore.steps(runId); }
+  openStep(runId: string): WorkflowStep | null { return this.runStore.openStep(runId); }
+  getStep(id: number): WorkflowStep { return this.runStore.getStep(id); }
+  startStep(run: WorkflowRun, node: { id: string; type: string; label?: string }, status: StepStatus, sessionId: string | null = null): WorkflowStep { return this.runStore.startStep(run, node, status, sessionId); }
+  updateStep(id: number, patch: Partial<Pick<WorkflowStep, "status" | "session_id" | "outcome" | "detail">>): WorkflowStep { return this.runStore.updateStep(id, patch); }
+  finishStep(id: number, status: Extract<StepStatus, "done" | "failed" | "skipped">, result: StepResult): WorkflowStep { return this.runStore.finishStep(id, status, result); }
+  reportStepOutcome(actor: string, taskId: string, outcome: string, summary?: string): WorkflowStep { return this.runStore.reportStepOutcome(actor, taskId, outcome, summary); }
+  logStep(actor: string, taskId: string, body: string): void { return this.runStore.logStep(actor, taskId, body); }
 }

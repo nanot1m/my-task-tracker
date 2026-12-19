@@ -1,6 +1,6 @@
 import { Store, StoreError, type Session, type Task } from "../store.js";
 import { assertFree, assertLaunchable, assertModel } from "./guards.js";
-import type { LaunchOptions, Launcher, SlotPolicy } from "./types.js";
+import { isSession, type Launched, type LaunchOptions, type Launcher, type SlotPolicy } from "./types.js";
 
 export type QueuedLaunch = Task & { queued: true; slot: string };
 
@@ -99,7 +99,8 @@ export class Scheduler {
       }
       if (!(t.status === "todo" ? this.store.pickup(t.id) : this.store.reserveLaunch(t.id))) continue;
       try {
-        launched.push(this.deps.launcher.launch(t.id, this.store.scheduling(t.id)?.options));
+        const started = this.deps.launcher.launch(t.id, this.store.scheduling(t.id)?.options);
+        if (isSession(started)) launched.push(started);
         active = this.store.activeSessions();
       } catch (e) {
         this.store.update("system", t.id, `could not start agent: ${e instanceof Error ? e.message : String(e)}`);
@@ -146,7 +147,7 @@ export class Scheduler {
 
   // Explicit Run keeps the direct session response for conflict resolution; a leaf is reserved and started on the next tick
   // so the response does not wait for the worktree, and a full pool queues it instead.
-  run(actor: string, id: string, opts: LaunchOptions = {}): Session | Task | QueuedLaunch {
+  run(actor: string, id: string, opts: LaunchOptions = {}): Launched | QueuedLaunch {
     if (opts.onResolved) return this.deps.launcher.launch(id, opts);
     if (!this.store.list({ parent_id: id }).length) {
       assertLaunchable(this.store, id, false);

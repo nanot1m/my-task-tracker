@@ -50,6 +50,7 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `POST /api/tasks/:id/dependencies {depends_on}` | dependencies |
 | `POST /api/tasks/:id/auto-merge {enabled}` | per-task auto-merge |
 | `POST /api/tasks/:id/workflow {workflow_id}` | per-task workflow |
+| `POST /api/tasks/:id/workflow-step {action: skip\|retry}` | skip or retry the current workflow step |
 | `POST /api/tasks/:id/launch {agent?, model?}` | start or queue an agent |
 | `POST /api/tasks/:id/message {message}` | message the task's agent |
 | `POST /api/tasks/:id/stop` | stop its session |

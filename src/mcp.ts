@@ -112,6 +112,11 @@ if (manage) server.registerTool("ask_poll", {
   inputSchema: { id: z.string(), question: z.string(), options: z.array(z.string()).min(2), multi: z.boolean().optional() },
 }, ({ id, question, options, multi }) => run(() => store.createPoll(actor, id, question, options, multi ?? false)));
 
+if (manage) server.registerTool("report_outcome", {
+  description: "Report how your workflow step went. Only for sessions started as a step of a task workflow (the prompt says so): outcome is the label the workflow branches on (for a test step: passed or failed; otherwise done unless the step says what to report), summary is one line for the step history. Call it right before you stop.",
+  inputSchema: { id: z.string(), outcome: z.string(), summary: z.string().optional() },
+}, ({ id, outcome, summary }) => run(() => store.reportStepOutcome(actor, id, outcome, summary)));
+
 server.registerTool("list_skills", {
   annotations: { readOnlyHint: true, openWorldHint: false },
   description: "List skills: vendored presets (Matt Pocock's skills, read-only) and the project's custom skills. With a project (name or id), each entry says whether it is enabled there; enabled skills are installed into every agent worktree for that project (.claude/skills for Claude Code, .agents/skills plus an AGENTS.md section for Codex).",
