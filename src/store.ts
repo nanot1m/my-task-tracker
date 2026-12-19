@@ -60,6 +60,7 @@ export class Store {
   setAutoResolve(id: string, on: boolean): Project { return this.projectStore.setAutoResolve(id, on); }
   setReserveChatSlot(id: string, on: boolean): Project { return this.projectStore.setReserveChatSlot(id, on); }
   setAutoUpdateMain(id: string, on: boolean): Project { return this.projectStore.setAutoUpdateMain(id, on); }
+  setPath(id: string, path: string): Project { return this.projectStore.setPath(id, path); }
   setUpdateCommand(id: string, command: string | null): Project { return this.projectStore.setUpdateCommand(id, command); }
   setCodexModel(id: string, model: string | null): Project { return this.projectStore.setCodexModel(id, model); }
   limits(defaults: Limits): Limits { return this.projectStore.limits(defaults); }
