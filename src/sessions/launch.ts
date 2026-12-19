@@ -11,6 +11,7 @@ import { assertLaunchable, assertModel } from "./guards.js";
 import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
 import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
 import { orphanMessage, prepareWorktree, reconcileOrphans } from "./worktree.js";
+import { writeSessionSettings } from "./permissions.js";
 import type { DepsStatus } from "./deps.js";
 import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
 
@@ -153,7 +154,8 @@ export class ProcessLauncher implements Launcher {
         ? resolvePrompt(task, session.actor, o.messages[0]!.text)
         : resumePrompt(task, session.actor, o.messages, !canResume);
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
-    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model);
+    const settings = o.agent === "claude" ? writeSessionSettings(session.id, { worktreeDir: this.cfg.worktreeDir, cwd: o.cwd, repo: project?.path ?? null }) : null;
+    const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model, settings);
     const start = () => {
       const startedAt = Date.now();
       const logPath = sessionLogPath(session.id);
@@ -215,7 +217,7 @@ export class ProcessLauncher implements Launcher {
     });
   }
 
-  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, model: string | null): [string, string[]] {
+  private command(agent: Agent, task: string, env: Record<string, string>, conversationId: string | null, resume: boolean, model: string | null, settings: string | null): [string, string[]] {
     const mcp = mcpCommand();
     if (agent === "codex") {
       return [this.cfg.codexBin, [
@@ -234,6 +236,7 @@ export class ProcessLauncher implements Launcher {
       "--output-format", "stream-json", "--verbose",
       "--mcp-config", JSON.stringify({ mcpServers: { tasks: { ...mcp, env: { ...mcp.env, ...env } } } }), "--strict-mcp-config",
       "--permission-mode", "auto",
+      ...(settings ? ["--settings", settings] : []),
       ...(conversationId ? [resume ? "--resume" : "--session-id", conversationId] : []),
       ...this.cfg.extraArgs,
     ]];
