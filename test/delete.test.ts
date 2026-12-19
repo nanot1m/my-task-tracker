@@ -40,7 +40,9 @@ describe("deleteTask", () => {
     const { store, project, mgr, worktreeDir } = setup();
     const goal = store.create("human:a", { title: "goal", project: project.id });
     const child = store.create("human:a", { title: "child", parent_id: goal.id });
-    const session = mgr.run("human:a", child.id);
+    mgr.run("human:a", child.id);
+    await until(() => store.activeSessions().length === 1);
+    const session = store.activeSessions()[0]!;
     expect(() => deleteTask(store, "human:a", goal.id, worktreeDir)).toThrow(new RegExp(`running session \\(${session.id} on subtask ${child.id}\\); stop it first`));
     expect(() => deleteTask(store, "human:a", child.id, worktreeDir)).toThrow(new RegExp(`task ${child.id} has a running session \\(${session.id}\\); stop it first`));
     expect(store.get(goal.id)).toBeDefined();
@@ -81,7 +83,9 @@ describe("deleteTask", () => {
   it("removes the task worktree and local branch but leaves unrelated branches", async () => {
     const { store, project, mgr, worktreeDir } = setup();
     const task = store.create("human:a", { title: "work", project: project.id });
-    const session = mgr.run("human:a", task.id);
+    mgr.run("human:a", task.id);
+    await until(() => store.activeSessions().length === 1);
+    const session = store.activeSessions()[0]!;
     const wt = join(worktreeDir, `p-${task.id}`);
     expect(existsSync(wt)).toBe(true);
     writeFileSync(join(wt, "dirty.txt"), "uncommitted");

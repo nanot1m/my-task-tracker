@@ -24,6 +24,13 @@ const until = async (cond: () => boolean, ms = 3000) => {
   expect(cond()).toBe(true);
 };
 
+// Run starts the session on the next tick; wait for it so later assertions see the slot taken.
+const started = async (mgr: SessionManager, store: Store, actor: string, id: string, opts?: Parameters<SessionManager["run"]>[2]) => {
+  mgr.run(actor, id, opts);
+  await until(() => store.activeSessions().some((s) => s.task_id === id));
+  return store.activeSessions().find((s) => s.task_id === id)!;
+};
+
 const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number; maxResolvers: number }> = {}) => {
   const dir = mkdtempSync(join(tmpdir(), "tt-sess-"));
   const store = new Store(join(dir, "t.db"));
@@ -49,7 +56,7 @@ describe("SessionManager", () => {
     expect(mgr.pickupReason(store.get(parked.id))).toBeNull();
 
     const busy = store.create("human:a", { title: "busy" });
-    mgr.run("human:a", busy.id);
+    await started(mgr, store, "human:a", busy.id);
     expect(mgr.pickupReason(store.get(ready.id))).toBe("waiting for a slot (1/1 running)");
     const queued = store.create("human:a", { title: "queued" });
     store.setStatus("human:a", queued.id, "in_progress");
@@ -225,7 +232,7 @@ describe("SessionManager", () => {
     expect(store.get(leaf.id)).toMatchObject({ assignee: null, status: "backlog" });
 
     expect(mgr.run("human:a", goal.id)).toMatchObject({ id: goal.id });
-    expect(mgr.run("human:a", leaf.id)).toMatchObject({ task_id: leaf.id, status: "running" });
+    expect(mgr.run("human:a", leaf.id)).toMatchObject({ id: leaf.id, status: "in_progress", last_update: "starting agent" });
     await until(() => store.activeSessions().length === 2);
 
     const stale = store.create("human:a", { title: "stale goal", assignee: "agent:gone" });
@@ -258,7 +265,8 @@ describe("SessionManager", () => {
     const busy = store.create("human:a", { title: "busy" });
     const first = store.create("human:a", { title: "first" });
     const second = store.create("human:a", { title: "second" });
-    expect(mgr.run("human:a", busy.id)).toMatchObject({ task_id: busy.id });
+    expect(mgr.run("human:a", busy.id)).toMatchObject({ id: busy.id, last_update: "starting agent" });
+    await until(() => store.activeSessions().some((s) => s.task_id === busy.id));
     expect(mgr.run("human:a", first.id, { agent: "codex", model: "o4-mini" })).toMatchObject({ id: first.id, queued: true, status: "in_progress", slot: "waiting for a slot (1/1 running), position 1" });
     expect(mgr.run("human:a", second.id)).toMatchObject({ queued: true, slot: "waiting for a slot (1/1 running), position 2" });
     expect(store.get(first.id).last_update).toBe("queued, waiting for a slot (1/1 running), position 1");
@@ -298,7 +306,7 @@ describe("SessionManager", () => {
 
     it("reports the concurrency cap with the queue position", async () => {
       const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
-      mgr.run("human:a", store.create("human:a", { title: "busy" }).id);
+      await started(mgr, store, "human:a", store.create("human:a", { title: "busy" }).id);
       const next = store.create("human:a", { title: "next" });
       expect(mgr.run("human:a", next.id)).toMatchObject({ queued: true, slot: "waiting for a slot (1/1 running), position 1" });
       expect(store.events(next.id).at(-1)).toMatchObject({ actor: "system", body: "queued, waiting for a slot (1/1 running), position 1" });
@@ -331,7 +339,7 @@ describe("SessionManager", () => {
     const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
     const busy = store.create("human:a", { title: "busy" });
     const queued = store.create("human:a", { title: "queued" });
-    mgr.run("human:a", busy.id);
+    await started(mgr, store, "human:a", busy.id);
     mgr.run("human:a", queued.id);
     expect(mgr.waiting()).toEqual([queued.id]);
     expect(() => mgr.cancelQueued("human:a", busy.id)).toThrow(/not queued/);
@@ -431,7 +439,7 @@ describe("SessionManager", () => {
     const goal = store.create("human:a", { title: "goal" });
     const child = (title: string) => store.create("human:a", { title, parent_id: goal.id, status: "todo" });
     const previous = child("previous");
-    mgr.run("human:a", previous.id);
+    await started(mgr, store, "human:a", previous.id);
     await until(() => !store.activeSessions().length);
     const first = child("first");
     const second = child("second");
@@ -918,7 +926,7 @@ describe("SessionManager", () => {
   it("queues a chat message for the next slot ahead of Todo pickups and records the wait", async () => {
     const { store, mgr } = setup("sleep 5", { maxSessions: 1 });
     const busy = store.create("human:a", { title: "busy" });
-    mgr.run("human:a", busy.id);
+    await started(mgr, store, "human:a", busy.id);
     const todo = store.create("human:a", { title: "todo", status: "todo" });
     const chat = store.create("human:a", { title: "chat" });
     expect(mgr.waiting()).toEqual([todo.id]);
