@@ -8,10 +8,11 @@ import { SchedulingQueue } from "./store/scheduling.js";
 import { PullRequestStore } from "./store/pull-requests.js";
 import { PollStore } from "./store/polls.js";
 import { SessionStore } from "./store/sessions.js";
+import { SkillStore, type SkillInput } from "./store/skills.js";
 import { board } from "./store/board.js";
 import type {
   Agent, AgentGraph, BoardTask, CachedPrStatus, Canvas, CanvasDocument, ChatSession, CreateInput, Event, ExitReason, GitEvent,
-  Limits, MergeDecision, Poll, Project, PrStatus, Session, SessionStatus, Status, Task,
+  Limits, MergeDecision, Poll, Project, ProjectSkill, PrStatus, Session, SessionStatus, Status, Task,
 } from "./store/types.js";
 import type { Artifact } from "./store/pull-requests.js";
 
@@ -29,6 +30,7 @@ export class Store {
   private prs: PullRequestStore;
   private pollStore: PollStore;
   private sessionStore: SessionStore;
+  private skillStore: SkillStore;
 
   constructor(path: string) {
     this.db = openDatabase(path);
@@ -40,6 +42,7 @@ export class Store {
     this.prs = new PullRequestStore(this.db, this);
     this.pollStore = new PollStore(this.db, this);
     this.sessionStore = new SessionStore(this.db, this);
+    this.skillStore = new SkillStore(this.db, this);
   }
 
   close() {
@@ -67,6 +70,13 @@ export class Store {
   resolveProject(ref: string): Project { return this.projectStore.resolveProject(ref); }
   logGitAction(projectId: string, actor: string, action: string, body: string, ok: boolean): void { return this.projectStore.logGitAction(projectId, actor, action, body, ok); }
   gitEvents(projectId: string, limit = 50): GitEvent[] { return this.projectStore.gitEvents(projectId, limit); }
+  projectSkills(projectId: string): ProjectSkill[] { return this.skillStore.projectSkills(projectId); }
+  getProjectSkill(id: string): ProjectSkill { return this.skillStore.getProjectSkill(id); }
+  createSkill(projectId: string, input: SkillInput): ProjectSkill { return this.skillStore.createSkill(projectId, input); }
+  updateSkill(id: string, input: SkillInput): ProjectSkill { return this.skillStore.updateSkill(id, input); }
+  deleteSkill(id: string): void { return this.skillStore.deleteSkill(id); }
+  enabledSkills(projectId: string): string[] { return this.skillStore.enabledSkills(projectId); }
+  setSkillEnabled(projectId: string, skillId: string, on: boolean): string[] { return this.skillStore.setSkillEnabled(projectId, skillId, on); }
   getCanvas(projectId: string): Canvas { return this.canvasStore.getCanvas(projectId); }
   putCanvas(projectId: string, document: CanvasDocument): Canvas { return this.canvasStore.putCanvas(projectId, document); }
   chatSession(projectId: string): ChatSession | null { return this.canvasStore.chatSession(projectId); }

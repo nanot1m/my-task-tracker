@@ -6,7 +6,7 @@ None. The store uses `node:sqlite`, which ships inside Electron's Node (Electron
 
 ## What goes in the asar
 
-Build `dist/` (`npm run build`) and `web/dist/` (`npm run build:web`) first. `electron/scripts/prepare.mjs` (run by `npm --prefix electron run dist`) then checks the Electron version and copies `dist/`, `web/dist/` and the root `package.json` into `electron/server/`, so the server keeps its `../web/dist` layout and `"type": "module"` inside the package. `electron/package.json` declares the server's runtime deps (`@modelcontextprotocol/sdk`, `commander`, `zod`), which electron-builder packs into the asar; `ink`/`react` are CLI-only and left out.
+Build `dist/` (`npm run build`) and `web/dist/` (`npm run build:web`) first. `electron/scripts/prepare.mjs` (run by `npm --prefix electron run dist`) then checks the Electron version and copies `dist/`, `web/dist/`, `skills/` (vendored skill presets) and the root `package.json` into `electron/server/`, so the server keeps its `../web/dist` and `../skills` layout and `"type": "module"` inside the package. `electron/package.json` declares the server's runtime deps (`@modelcontextprotocol/sdk`, `commander`, `zod`), which electron-builder packs into the asar; `ink`/`react` are CLI-only and left out.
 
 ```yaml
 files:

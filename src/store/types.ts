@@ -19,6 +19,16 @@ export interface Project {
   created_at: string;
 }
 
+export interface ProjectSkill {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export type CanvasDocument = Record<string, unknown>;
 
 export interface Canvas {

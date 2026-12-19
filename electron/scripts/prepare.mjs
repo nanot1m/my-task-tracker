@@ -24,5 +24,6 @@ const server = join(dir, "server");
 rmSync(server, { recursive: true, force: true });
 cpSync(join(root, "dist"), join(server, "dist"), { recursive: true });
 cpSync(join(root, "web", "dist"), join(server, "web", "dist"), { recursive: true });
+cpSync(join(root, "skills"), join(server, "skills"), { recursive: true });
 cpSync(join(root, "package.json"), join(server, "package.json"));
 console.log(`prepare: Electron ${electronVersion} has node:sqlite; server copied to electron/server`);

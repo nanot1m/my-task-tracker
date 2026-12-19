@@ -10,7 +10,7 @@ it("advertises only the local board queries as read-only", async () => {
     await client.connect(transport);
     const { tools } = await client.listTools();
     const reads = tools.filter(tool => tool.annotations?.readOnlyHint);
-    expect(reads.map(tool => tool.name).sort()).toEqual(["agent_log", "get_task", "list_projects", "list_sessions", "list_tasks", "read_canvas", "task_tree"]);
+    expect(reads.map(tool => tool.name).sort()).toEqual(["agent_log", "get_skill", "get_task", "list_projects", "list_sessions", "list_skills", "list_tasks", "read_canvas", "task_tree"]);
     for (const tool of reads) expect(tool.annotations?.openWorldHint).toBe(false);
   } finally {
     await client.close();

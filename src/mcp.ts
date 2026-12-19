@@ -7,6 +7,7 @@ import { defaultActor, defaultDbPath, serverUrl as resolveServerUrl } from "./co
 import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
+import { getSkill, listSkills } from "./skills/registry.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -109,6 +110,18 @@ if (manage) server.registerTool("ask_poll", {
   description: "Block the task on a poll: a question with 2 or more options for humans to vote on. Set multi=true to allow several choices. The chosen option(s) come back as a message when a human closes the poll, so stop and wait after calling this.",
   inputSchema: { id: z.string(), question: z.string(), options: z.array(z.string()).min(2), multi: z.boolean().optional() },
 }, ({ id, question, options, multi }) => run(() => store.createPoll(actor, id, question, options, multi ?? false)));
+
+server.registerTool("list_skills", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: "List skills: vendored presets (Matt Pocock's skills, read-only) and the project's custom skills. With a project (name or id), each entry says whether it is enabled there; enabled skills are installed into every agent worktree for that project (.claude/skills for Claude Code, .agents/skills plus an AGENTS.md section for Codex).",
+  inputSchema: { project: z.string().optional() },
+}, ({ project }) => run(() => listSkills(store, project ? store.resolveProject(project).id : null)));
+
+server.registerTool("get_skill", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: "Read a skill's SKILL.md body and the list of its supporting files. Ids come from list_skills (preset:<name> or project:<id>).",
+  inputSchema: { id: z.string(), project: z.string().optional() },
+}, ({ id, project }) => run(() => getSkill(store, id, project ? store.resolveProject(project).id : null)));
 
 server.registerTool("read_canvas", {
   annotations: { readOnlyHint: true, openWorldHint: false },
