@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="246 716 1248 698" width="1248" height="698" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<defs><marker id="head" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L10,5 L0,10 z" fill="#1e1e1e"/></marker></defs>
+<rect x="246" y="716" width="1248" height="698" fill="#fff"/>
+<rect x="280" y="830" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="720" y="830" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1160" y="830" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1160" y="1050" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="720" y="1050" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="720" y="1270" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1160" y="1270" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="280" y="1270" width="295" height="110" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<polyline points="583,885 712,885" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1023,885 1152,885" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1307.5,1042 1307.5,948" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="867.5,948 867.5,1042" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="867.5,1168 867.5,1262" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1023,1325 1152,1325" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="712,1325 583,1325" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="804.5,948 490.5,1262" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<text x="280" y="767" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">my-task-tracker  /  System architecture</text>
+<text x="427.5" y="877" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">React web app</text><text x="427.5" y="902" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Board · chat · canvas</text>
+<text x="867.5" y="877" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Node.js server</text><text x="867.5" y="902" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">HTTP API · live SSE</text>
+<text x="1307.5" y="877" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Shared store</text><text x="1307.5" y="902" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">SQLite · tasks.db</text>
+<text x="1307.5" y="1097" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">CLI + MCP tools</text><text x="1307.5" y="1122" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">tt · tt-mcp</text>
+<text x="867.5" y="1097" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Chat &amp; sessions</text><text x="867.5" y="1122" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Planner · task queue</text>
+<text x="867.5" y="1317" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Claude Code / Codex</text><text x="867.5" y="1342" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Task agents</text>
+<text x="1307.5" y="1317" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Git worktrees</text><text x="1307.5" y="1342" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">One branch per task</text>
+<text x="427.5" y="1317" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">GitHub</text><text x="427.5" y="1342" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">PRs · checks · merges</text>
+</svg>

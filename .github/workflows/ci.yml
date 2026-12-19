@@ -29,4 +29,5 @@ jobs:
         if: steps.modules.outputs.cache-hit != 'true'
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run docs:check
       - run: npx vitest run
