@@ -37,6 +37,7 @@ export type ChatEvent =
   | { type: "text"; text: string; planner?: Planner }
   | { type: "planner"; planner: Planner }
   | { type: "tool"; name: string; input: unknown }
+  | { type: "shell"; command: string; cwd: string; code: number | null; timedOut: boolean; stdout: string; stderr: string }
   | { type: "queued"; id: string; text: string; files?: string[] }
   | { type: "unqueued"; id: string }
   | { type: "done" }
@@ -53,6 +54,9 @@ Tasks with an open pull request normally stay in review until merged. The board 
 When the user asks about status, use list_tasks or task_tree and answer in a few lines. If an agent looks silent or stuck, call agent_log for its task and say what actually happened; if its session is dead, unassign_task and offer to relaunch.
 When the user answers a blocked task's question, call set_status with status in_progress and the answer as the message.
 Reply in plain short sentences. No markdown headers. Mention task ids so the user can find cards.`;
+
+const SHELL = `
+You also have run_shell for routine maintenance of this project's checkout: pruning worktrees, pulling master, checking gh state. It runs in the project's main checkout or a worktree under the tracker's worktrees dir, with a timeout, and the user sees every command and its output in the chat. Prefer the board tools for anything they cover; use run_shell only when the user asks for it or the task clearly needs it, and never for destructive operations the user did not request.`;
 
 export class ChatHub {
   private chats = new Map<string, ChatManager>();
@@ -132,7 +136,7 @@ export class ChatManager {
     if ((agent !== "claude" && agent !== "codex") || typeof model !== "string" ||
         (model !== "" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model)) ||
         (agent === "codex" && !model)) throw new StoreError("Invalid planner or model");
-    if (access !== "default" && access !== "read" && access !== "plan" && access !== "manage")
+    if (access !== "default" && access !== "read" && access !== "plan" && access !== "manage" && access !== "shell")
       throw new StoreError("Invalid board access");
     if (agent !== this.planner.agent || model !== this.planner.model || access !== this.planner.access) {
       this.planner = { agent, model, access };
@@ -224,7 +228,7 @@ export class ChatManager {
     const restricted = access === "read" || access === "plan";
     const system = restricted
       ? `You are the planning assistant for the task board. Use only the available tasks tools. You can read the board${access === "plan" ? ", create tasks, post updates and edit canvases" : " only"}. For unavailable actions explain which Board access setting to change. Never work around these restrictions. Reply concisely with task IDs.`
-      : SYSTEM;
+      : access === "shell" ? SYSTEM + SHELL : SYSTEM;
     const env = { TT_ACTOR: this.cfg.actor, TT_DB: this.cfg.dbPath, TT_SERVER_URL: this.cfg.serverUrl, TT_BOARD_ACCESS: access };
     const mcp = mcpCommand();
     const tasks = { ...mcp, env: { ...mcp.env, ...env } };
@@ -236,14 +240,14 @@ export class ChatManager {
       "-c", `mcp_servers.tasks.command=${JSON.stringify(tasks.command)}`,
       "-c", `mcp_servers.tasks.args=${JSON.stringify(tasks.args)}`,
       "-c", `mcp_servers.tasks.env={${Object.entries(tasks.env).map(([k,v]) => k + "=" + JSON.stringify(v)).join(",")}}`,
-      ...(access === "plan" || access === "manage" ? ["-c", 'mcp_servers.tasks.default_tools_approval_mode="approve"'] : []),
+      ...(access === "plan" || access === "manage" || access === "shell" ? ["-c", 'mcp_servers.tasks.default_tools_approval_mode="approve"'] : []),
       ...images.flatMap(path => ["-i", path]),
       ...(this.started ? [this.thread] : []), "-",
     ] : [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
       "--tools", "", "--mcp-config", JSON.stringify({ mcpServers: { tasks } }), "--strict-mcp-config",
       "--permission-mode", "auto", "--append-system-prompt", system,
-      ...(access === "plan" || access === "manage" ? ["--allowedTools", "mcp__tasks"] : []),
+      ...(access === "plan" || access === "manage" || access === "shell" ? ["--allowedTools", "mcp__tasks"] : []),
       ...(model ? ["--model", model] : []),
       this.started ? "--resume" : "--session-id", this.thread,
     ];
@@ -317,6 +321,8 @@ export class ChatManager {
       this.emit({ type: "unqueued", id: next.id });
     }
   }
+
+  echo(e: Extract<ChatEvent, { type: "shell" }>) { this.emit(e); }
 
   private emit(e: ChatEvent) {
     if (e.type !== "planner" && e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") this.store.appendChatEvent(this.projectId, this.sessionId, e);

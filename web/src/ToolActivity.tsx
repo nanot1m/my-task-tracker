@@ -9,7 +9,7 @@ const PAST: Record<string, [string, string]> = {
   create_task: ["created", "task"], move_task: ["moved", "task"], delete_task: ["deleted", "task"], get_task: ["read", "task"],
   list_tasks: ["listed", "tasks"], task_tree: ["read", "task tree"], set_dependencies: ["set", "dependencies"], set_status: ["set", "status"],
   post_update: ["posted", "update"], add_artifact: ["added", "artifact"], ask_human: ["asked", "question"], ask_poll: ["opened", "poll"],
-  launch_agent: ["launched", "agent"], message_agent: ["messaged", "agent"], stop_agent: ["stopped", "agent"],
+  launch_agent: ["launched", "agent"], run_shell: ["ran", "command"], message_agent: ["messaged", "agent"], stop_agent: ["stopped", "agent"],
   read_canvas: ["read", "canvas"], write_canvas: ["wrote", "canvas"], list_projects: ["listed", "projects"], list_sessions: ["listed", "sessions"],
 };
 

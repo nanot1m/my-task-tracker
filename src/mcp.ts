@@ -12,7 +12,8 @@ const store = new Store(defaultDbPath());
 const actor = defaultActor();
 // Limit the tools registered by the planner's MCP process, including direct calls.
 const access = process.env.TT_BOARD_ACCESS ?? "manage";
-const manage = access === "default" || access === "manage";
+const shell = access === "shell";
+const manage = access === "default" || access === "manage" || shell;
 const plan = manage || access === "plan";
 
 const server = new McpServer({ name: "my-task-tracker", version: "0.1.0" });
@@ -187,6 +188,12 @@ if (manage) server.registerTool("stop_agent", {
   description: "Stop the agent session running on a task.",
   inputSchema: { id: z.string() },
 }, ({ id }) => board(`/api/tasks/${id}/stop`));
+
+if (shell) server.registerTool("run_shell", {
+  annotations: { destructiveHint: true, openWorldHint: true },
+  description: "Run a shell command for project maintenance (git worktree prune, git pull, gh pr list, npm scripts). Runs in the project's main checkout, or in cwd when given: an absolute path, or a path relative to the checkout, inside the project or the tracker's worktrees dir. Uses the user's login shell PATH. Returns exit code, stdout and stderr (64 KB each); the command and its output are also shown in the chat and logged in the project git events. Default timeout 60 s, max 600 s. Destructive commands aimed outside the project are refused.",
+  inputSchema: { project: z.string(), command: z.string(), cwd: z.string().optional(), timeout_seconds: z.number().int().min(1).max(600).optional() },
+}, ({ project, command, cwd, timeout_seconds }) => board(`/api/projects/${encodeURIComponent(project)}/shell`, { command, cwd, timeoutMs: timeout_seconds === undefined ? undefined : timeout_seconds * 1000 }));
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

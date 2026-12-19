@@ -20,3 +20,12 @@
   .msg.user.queued { opacity: 1; background: color-mix(in srgb, var(--accent) 80%, var(--surface)); }
   .msg.user :focus-visible { outline-color: var(--on-accent); }
 }
+.shell-output { font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
+.shell-output summary { display: flex; align-items: center; gap: var(--sp-1-5); padding: var(--sp-0-5) var(--sp-1); border-radius: var(--radius); cursor: pointer; }
+.shell-output summary:hover { background: var(--surface-2); }
+.shell-output summary > svg { flex: none; width: 12px; height: 12px; }
+.shell-output summary code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-family: var(--font-mono); }
+.shell-output .shell-status { flex: none; opacity: .75; }
+.shell-output.failed .shell-status { color: var(--danger, #c33); }
+.shell-output .shell-cwd { padding: 0 var(--sp-1); font-family: var(--font-mono); opacity: .75; }
+.shell-output pre { margin: var(--sp-0-5) var(--sp-1) var(--sp-1); max-height: 320px; overflow: auto; padding: var(--sp-1); border-radius: var(--radius); background: var(--surface-2); color: var(--text); font-family: var(--font-mono); white-space: pre-wrap; word-break: break-word; }
