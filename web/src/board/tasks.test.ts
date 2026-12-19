@@ -75,4 +75,8 @@ test("ready toggle moves Backlog to Todo and Todo back, except human-held Todo",
   expect(readyToggle({ status: "todo", assignee: "agent:x" })?.status).toBe("backlog");
   expect(readyToggle({ status: "todo", assignee: "human:tim" })).toBeNull();
   expect(readyToggle({ status: "in_progress", assignee: null })).toBeNull();
+  const kids = [{ id: "c1", title: "One" }, { id: "c2", title: "Two" }];
+  expect(readyToggle({ status: "backlog", assignee: null }, kids.slice(0, 1))?.label).toBe("Ready (+1 subtask)");
+  expect(readyToggle({ status: "backlog", assignee: null }, kids)?.title).toContain("Also moves #c1 One, #c2 Two");
+  expect(readyToggle({ status: "todo", assignee: null }, kids)?.label).toBe("Back to backlog (+2)");
 });

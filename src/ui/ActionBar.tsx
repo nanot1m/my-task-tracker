@@ -16,6 +16,7 @@ export interface TaskActionsInput {
   api: Mutations;
   selected: BoardTask | null;
   column?: Column;
+  moving?: number;
   projects: Project[];
   projectId: string | null;
   color: boolean;
@@ -37,7 +38,7 @@ export const HELP = {
   create: "Tab title/description · ⌥Enter newline · ^P project · ^R ready toggle · Enter save · Esc cancel",
 };
 
-export function useTaskActions({ api, selected, column, projects, projectId, color }: TaskActionsInput): TaskActions {
+export function useTaskActions({ api, selected, column, moving = 0, projects, projectId, color }: TaskActionsInput): TaskActions {
   const [mode, setMode] = useState<Mode>({ kind: "idle" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +107,7 @@ export function useTaskActions({ api, selected, column, projects, projectId, col
     return true;
   };
 
-  const help = mode.kind === "idle" ? helpBar(availableActions(selected, column)) : HELP[mode.kind];
+  const help = mode.kind === "idle" ? helpBar(availableActions(selected, column), moving) : HELP[mode.kind];
   const accent = color ? "cyan" : undefined;
   const overlay = mode.kind === "idle" ? null : (
     <Box flexDirection="column" borderStyle="round" borderColor={color ? (mode.kind === "confirm" ? "red" : "cyan") : undefined} paddingX={1}>

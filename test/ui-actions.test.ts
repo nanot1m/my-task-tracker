@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { BoardTask, Project } from "../src/store.js";
 import {
   ACTIONS, ApiError, Mutations, actionForKey, availableActions, confirmMessage, cycleAgent, cycleModel, cycleProject,
-  emptyForm, helpBar, perform, reorderTarget, submitForm, type Fetch,
+  emptyForm, helpBar, movingWith, perform, reorderTarget, submitForm, type Fetch,
 } from "../src/ui/actions.js";
 
 const task = (over: Partial<BoardTask> = {}): BoardTask => ({
@@ -36,6 +36,14 @@ test("backlog card offers run, ready, take, done, cancel and new/subtask", () =>
   expect(ids).not.toContain("left");
   expect(ids).not.toContain("stop");
   expect(ids).not.toContain("merge");
+});
+
+test("help bar counts the subtasks a parent carries between Backlog and Todo", () => {
+  const all = [task(), task({ id: "c1", parent_id: "t1" }), task({ id: "c2", parent_id: "t1", assignee: "human:me" }), task({ id: "c3", parent_id: "t1", status: "todo" }), task({ id: "g", parent_id: "c1" })];
+  expect(movingWith(task(), all).map((c) => c.id)).toEqual(["c1", "g"]);
+  expect(helpBar(availableActions(task()), 2)).toContain("m Ready (+2 subtasks)");
+  expect(helpBar(availableActions(task({ status: "todo" })), 1)).toContain("m Back to backlog (+1)");
+  expect(movingWith(task({ status: "in_progress" }), all)).toEqual([]);
 });
 
 test("todo card held by a person cannot go back to backlog and is not takeable", () => {

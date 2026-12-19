@@ -82,7 +82,7 @@ test("each state shows only its own actions and never a bare Cancel or Unassign"
   const expected: Record<string, string[]> = {
     backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
     in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
-    lost: ["Resume", "Run", "Ready"], queued: [], parent_waiting: [], done: [], cancelled: [],
+    lost: ["Resume", "Run", "Ready"], queued: [], parent_waiting: ["Ready"], done: [], cancelled: [],
   };
   for (const [name, state] of Object.entries(states)) {
     const { host, unmount } = await render({ ...base, ...state });
@@ -186,4 +186,31 @@ test("stylesheet lets nested-row chips and the badge row shrink instead of overf
   expect(css).toMatch(/\.card \.badges > \.chip, \.nested-row > \.chip \{ max-width: 100%; min-width: 0; \}/);
   expect(css).toMatch(/^\.nested-row \{[^}]*flex-wrap: wrap;[^}]*min-width: 0;/m);
   expect(css).toMatch(/^\.badges \{[^}]*flex-wrap: wrap;/m);
+});
+
+test("a Backlog parent offers Ready with the subtasks it carries along and moves on click", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetchMock);
+  const all = new Map<string, Task>([
+    ["kid", { ...base, id: "kid", title: "Backlog child", parent_id: "goal" }],
+    ["held", { ...base, id: "held", title: "Held child", parent_id: "goal", assignee: "human:tim" }],
+    ["ready", { ...base, id: "ready", title: "Todo child", parent_id: "goal", status: "todo" }],
+    ["grand", { ...base, id: "grand", title: "Grandchild", parent_id: "kid" }],
+  ]);
+  const { Card } = await import("./Card");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const show = (status: Task["status"]) => act(async () => root.render(<Card task={{ ...base, id: "goal", title: "Goal", status }} parents={all} selected={false} onSelect={() => {}} />));
+  try {
+    await show("backlog");
+    const button = host.querySelector<HTMLButtonElement>(".card > .actions > button.move")!;
+    expect(button.textContent!.trim()).toBe("Ready (+2 subtasks)");
+    expect(button.title).toContain("Also moves #kid Backlog child, #grand Grandchild");
+    await act(async () => button.click());
+    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/goal/status", expect.objectContaining({ body: JSON.stringify({ status: "todo" }) }));
+    await show("todo");
+    expect(host.querySelector(".card > .actions > button.move")!.textContent!.trim()).toBe("Back to backlog (+1)");
+    await show("in_progress");
+    expect(host.querySelector(".card > .actions > button.move")).toBeNull();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
