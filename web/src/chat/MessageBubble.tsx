@@ -1,4 +1,4 @@
-import { Paperclip } from "lucide-react";
+import { Paperclip, Terminal } from "lucide-react";
 import { QueuedMessage } from "../QueuedMessage";
 import { memo } from "react";
 import { AGENT_NAMES } from "../AgentModelPicker";
@@ -13,7 +13,7 @@ const plannerLabel = ({ agent, model }: Planner) => `${AGENT_NAMES[agent]} · ${
 const toolCall = (e: Extract<ChatEvent, { type: "tool" }>): ToolCall => {
   const i = e.input ?? {};
   const id = typeof i.id === "string" ? i.id : "";
-  const title = typeof i.title === "string" ? i.title : typeof i.question === "string" ? i.question : "";
+  const title = typeof i.title === "string" ? i.title : typeof i.question === "string" ? i.question : typeof i.command === "string" ? i.command : "";
   return { name: e.name, detail: [id, title].filter(Boolean).join(": ") || undefined };
 };
 
@@ -44,8 +44,21 @@ export const MessageBubble = memo(function MessageBubble({ id, e, live, measure 
   )
   : e.type === "text" ? <div ref={measure} className="msg bot"><small className="planner-name">{e.planner ? plannerLabel(e.planner) : "Claude Code"}</small><Markdown text={e.text} /></div>
   : e.type === "tools" ? <div ref={measure} className="msg tool"><ToolActivity id={id} calls={e.calls} live={live} /></div>
+  : e.type === "shell" ? <div ref={measure} className="msg tool"><ShellOutput e={e} /></div>
   : <div ref={measure} className="msg error">{e.text}</div>;
 });
+
+function ShellOutput({ e }: { e: Extract<ChatEvent, { type: "shell" }> }) {
+  const status = e.timedOut ? "timed out" : e.code === null ? "killed" : `exit ${e.code}`;
+  const output = [e.stdout, e.stderr].filter(Boolean).join(e.stdout.endsWith("\n") || !e.stdout ? "" : "\n");
+  return (
+    <details className={`shell-output ${e.code === 0 ? "" : "failed"}`}>
+      <summary><Terminal /> <code>{e.command}</code> <span className="shell-status">{status}</span></summary>
+      <div className="shell-cwd">{e.cwd}</div>
+      <pre>{output || "(no output)"}</pre>
+    </details>
+  );
+}
 
 export function QueuedBubble({ q, onRemove }: { q: Queued; onRemove: (id: string) => void }) {
   return (

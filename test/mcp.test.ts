@@ -17,7 +17,7 @@ it("advertises only the local board queries as read-only", async () => {
   }
 });
 
-it.each(["read", "plan", "manage"])("limits board tools in %s mode", async access => {
+it.each(["read", "plan", "manage", "shell"])("limits board tools in %s mode", async access => {
   const client = new Client({ name: "test", version: "1" });
   try {
     await client.connect(new StdioClientTransport({
@@ -27,8 +27,9 @@ it.each(["read", "plan", "manage"])("limits board tools in %s mode", async acces
     const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name).sort();
     if (access === "read") expect(writes).toEqual([]);
     if (access === "plan") expect(writes).toEqual(["create_task", "move_task", "post_update", "set_dependencies", "write_canvas"]);
-    if (access === "manage") expect(writes).toContain("launch_agent");
-    else {
+    if (access === "manage") { expect(writes).toContain("launch_agent"); expect(writes).not.toContain("run_shell"); }
+    if (access === "shell") { expect(writes).toContain("launch_agent"); expect(writes).toContain("run_shell"); }
+    if (access === "read" || access === "plan") {
       const result = await client.callTool({ name: "launch_agent", arguments: { id: "fake" } })
         .catch(error => ({ isError: true, content: String(error) }));
       expect(result.isError).toBe(true);

@@ -10,7 +10,7 @@ import { releaseWorktree } from "./cleanup.js";
 import { assertLaunchable, assertModel } from "./guards.js";
 import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
 import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
-import { prepareWorktree } from "./worktree.js";
+import { orphanMessage, prepareWorktree, reconcileOrphans } from "./worktree.js";
 import { writeSessionSettings } from "./permissions.js";
 import type { DepsStatus } from "./deps.js";
 import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
@@ -48,6 +48,7 @@ export class ProcessLauncher implements Launcher {
     mkdirSync(dirname(sessionLogPath("x")), { recursive: true });
     mkdirSync(cfg.worktreeDir, { recursive: true });
     this.cfg = { ...cfg, worktreeDir: realpathSync(cfg.worktreeDir) };
+    reconcileOrphans(store, this.cfg.worktreeDir);
     const lost: Session[] = [];
     for (const s of store.activeSessions()) {
       if (s.pid && alive(s.pid)) this.adopted.add(s.id);
@@ -132,6 +133,7 @@ export class ProcessLauncher implements Launcher {
   private checkout(task: Task) {
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
     const checkout = prepareWorktree(task, project, this.cfg);
+    if (checkout.orphan) this.store.update("system", task.id, orphanMessage(checkout.orphan));
     if (checkout.resumed && checkout.deps?.installed && checkout.deps.changes.length) {
       this.store.update("system", task.id, `dependencies in the worktree are stale (${checkout.deps.changes.join("; ")}); reinstall with ${checkout.deps.spec.manager} before running tests`);
     }

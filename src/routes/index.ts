@@ -3,13 +3,14 @@ import { notFound, type AppContext, type Resource } from "./context.js";
 import { system } from "./system.js";
 import { projects } from "./projects.js";
 import { git } from "./git.js";
+import { shell } from "./shell.js";
 import { canvas } from "./canvas.js";
 import { chat } from "./chat.js";
 import { polls } from "./polls.js";
 import { sessions } from "./sessions.js";
 import { tasks } from "./tasks.js";
 
-const resources: Resource[] = [system, projects, git, canvas, chat, polls, sessions, tasks];
+const resources: Resource[] = [system, projects, git, shell, canvas, chat, polls, sessions, tasks];
 
 export const handleApi = async (ctx: AppContext, req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");

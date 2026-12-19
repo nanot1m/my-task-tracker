@@ -1,4 +1,4 @@
-import { symlinkSync, mkdtempSync, writeFileSync, chmodSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { symlinkSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, chmodSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -794,15 +794,76 @@ describe("SessionManager", () => {
     expect(store.getSession(second.id).cwd).toBe(wt);
   });
 
-  it("explains an unregistered leftover worktree directory", () => {
-    const { dir, store, mgr } = setup("true");
+  // A worktree git has forgotten: the admin entry is gone but the directory and its .git file remain.
+  const orphanRepo = (dir: string, store: Store) => {
     const repo = join(dir, "repo");
     execFileSync("git", ["init", "-q", repo]);
     execFileSync("git", ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"]);
     store.addProject("demo", repo);
     const t = store.create("human:a", { title: "x" });
-    execFileSync("mkdir", ["-p", join(dir, "wt", `demo-${t.id}`, "junk")]);
-    expect(() => mgr.launch(t.id)).toThrow(/not registered with git/);
+    mkdirSync(join(dir, "wt"), { recursive: true });
+    const wt = join(realpathSync(join(dir, "wt")), `demo-${t.id}`);
+    const unregister = () => {
+      execFileSync("git", ["-C", repo, "worktree", "add", "-q", "-b", `task/${t.id}`, wt]);
+      rmSync(join(repo, ".git", "worktrees"), { recursive: true });
+      expect(execFileSync("git", ["-C", repo, "worktree", "list"]).toString()).not.toContain(wt);
+    };
+    return { repo, t, wt, unregister };
+  };
+
+  it("removes a clean orphaned worktree directory and relaunches", async () => {
+    const { dir, store, mgr } = setup("true");
+    const { repo, t, wt, unregister } = orphanRepo(dir, store);
+    unregister();
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    expect(existsSync(wt)).toBe(false);
+    expect(execFileSync("git", ["-C", repo, "worktree", "list"]).toString()).not.toContain(wt);
+    expect(store.events(t.id).map((e) => e.body).some((b) => b.includes("orphan"))).toBe(false);
+  });
+
+  it("moves a dirty orphaned worktree directory aside, records it, and relaunches", async () => {
+    const { dir, store, mgr } = setup("true");
+    const { t, wt, unregister } = orphanRepo(dir, store);
+    unregister();
+    writeFileSync(join(wt, "draft.txt"), "wip");
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    expect(existsSync(join(wt, "draft.txt"))).toBe(false);
+    const moved = store.events(t.id).map((e) => e.body).find((b) => b.startsWith("moved orphaned worktree directory"));
+    expect(moved).toMatch(new RegExp(`to ${wt}\\.orphan-`));
+    const target = moved!.slice(moved!.indexOf(" to ") + 4);
+    expect(readFileSync(join(target, "draft.txt"), "utf8")).toBe("wip");
+  });
+
+  it("deletes a non-git leftover directory and relaunches", async () => {
+    const { dir, store, mgr } = setup("true");
+    const { t, wt } = orphanRepo(dir, store);
+    mkdirSync(join(wt, "junk"), { recursive: true });
+    writeFileSync(join(wt, "junk", "file.txt"), "x");
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    expect(existsSync(join(wt, "junk"))).toBe(false);
+    expect(store.events(t.id).map((e) => e.body).some((b) => b.includes("orphan"))).toBe(false);
+  });
+
+  it("reconciles orphaned task directories on startup", () => {
+    const { dir, store, cfg } = setup("true");
+    const { t, wt, unregister } = orphanRepo(dir, store);
+    unregister();
+    writeFileSync(join(wt, "draft.txt"), "wip");
+    const other = store.create("human:a", { title: "y" });
+    const junk = join(realpathSync(join(dir, "wt")), `demo-${other.id}`);
+    mkdirSync(junk, { recursive: true });
+    writeFileSync(join(junk, "stray"), "x");
+    new SessionManager(store, cfg, () => {});
+    expect(existsSync(wt)).toBe(false);
+    expect(existsSync(junk)).toBe(false);
+    expect(store.events(t.id).map((e) => e.body).some((b) => b.startsWith("moved orphaned worktree directory"))).toBe(true);
+    expect(store.events(other.id).map((e) => e.body).some((b) => b.includes("orphan"))).toBe(false);
   });
 
   it("rejects a missing project path", () => {
