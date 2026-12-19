@@ -12,6 +12,8 @@ import { WorkflowStore, type WorkflowInput } from "./store/workflows.js";
 import { SkillStore, type SkillInput } from "./store/skills.js";
 import { WorkflowRunStore } from "./store/runs.js";
 import { board } from "./store/board.js";
+import { HookStore, type HookTriggerRef } from "./store/hooks.js";
+import type { TaskHook } from "./hooks.js";
 import type {
   Agent, AgentGraph, BoardTask, CachedPrStatus, Canvas, CanvasDocument, ChatSession, CreateInput, Event, ExitReason, GitEvent,
   Limits, MergeDecision, Poll, Project, ProjectSkill, PrStatus, RunView, Session, SessionStatus, Status, StepResult, StepStatus, Task, Workflow, WorkflowRun, WorkflowStep, WorkflowVersion,
@@ -36,6 +38,7 @@ export class Store {
   private workflowStore: WorkflowStore;
   private skillStore: SkillStore;
   private runStore: WorkflowRunStore;
+  private hookStore: HookStore;
 
   constructor(path: string) {
     this.db = openDatabase(path);
@@ -50,6 +53,7 @@ export class Store {
     this.workflowStore = new WorkflowStore(this.db, this);
     this.skillStore = new SkillStore(this.db, this);
     this.runStore = new WorkflowRunStore(this.db, this);
+    this.hookStore = new HookStore(this.db, this);
   }
 
   close() {
@@ -186,4 +190,8 @@ export class Store {
   finishStep(id: number, status: Extract<StepStatus, "done" | "failed" | "skipped">, result: StepResult): WorkflowStep { return this.runStore.finishStep(id, status, result); }
   reportStepOutcome(actor: string, taskId: string, outcome: string, summary?: string): WorkflowStep { return this.runStore.reportStepOutcome(actor, taskId, outcome, summary); }
   logStep(actor: string, taskId: string, body: string): void { return this.runStore.logStep(actor, taskId, body); }
+  setHooks(actor: string, id: string, hooks: TaskHook[]): Task { return this.hookStore.setHooks(actor, id, hooks); }
+  pendingHookTriggers(taskId?: string): HookTriggerRef[] { return this.hookStore.pendingHookTriggers(taskId); }
+  claimHookRun(key: string): boolean { return this.hookStore.claimHookRun(key); }
+  logHook(taskId: string, body: string): void { return this.hookStore.logHook(taskId, body); }
 }

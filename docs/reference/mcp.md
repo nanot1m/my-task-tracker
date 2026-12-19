@@ -12,6 +12,7 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`get_task`](#get_task)
 - [`task_tree`](#task_tree)
 - [`create_task`](#create_task)
+- [`set_hooks`](#set_hooks)
 - [`claim_task`](#claim_task)
 - [`release_task`](#release_task)
 - [`post_update`](#post_update)
@@ -97,6 +98,18 @@ Access level: `plan`
 | `assignee` | string | no |  |
 | `status` | `backlog` \| `todo` | no |  |
 | `auto_merge` | boolean | no | Squash-merge the task's PR automatically once checks pass; defaults to the project's auto-merge toggle |
+| `hooks` | object[] | no | Each hook runs once per completion signal and is logged as a task event; failures never block the task. |
+
+### `set_hooks`
+
+Replace the actions a task runs when it finishes. Each hook runs once per completion signal and is logged as a task event; failures never block the task. Pass an empty list to remove them.
+
+Access level: `plan`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes |  |
+| `hooks` | object[] | yes |  |
 
 ### `claim_task`
 

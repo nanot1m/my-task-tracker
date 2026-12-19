@@ -1,5 +1,6 @@
 import { StoreError } from "./store/types.js";
 import type { Agent } from "./store/types.js";
+import { hookErrors, type TaskHook } from "./hooks.js";
 
 export const NODE_TYPES = ["plan", "implement", "test", "review", "resolve_conflicts", "ask_human", "open_pr", "run_command", "custom_prompt", "condition", "loop"] as const;
 export type NodeType = (typeof NODE_TYPES)[number];
@@ -26,6 +27,8 @@ export interface NodeSettings {
   command?: string;
   question?: string;
   options?: string[];
+  // Fire when this step finishes: done, failed, or cancelled when skipped.
+  hooks?: TaskHook[];
 }
 
 export interface WorkflowNode {
@@ -94,6 +97,7 @@ function settingsErrors(node: WorkflowNode): string[] {
     if (s[key] !== undefined && (!Array.isArray(s[key]) || s[key].some((x) => typeof x !== "string"))) errors.push(`${where}: ${key} must be an array of strings`);
   if (s.timeout_minutes !== undefined && (!Number.isInteger(s.timeout_minutes) || s.timeout_minutes < 1)) errors.push(`${where}: timeout_minutes must be a positive integer`);
   if (s.retries !== undefined && (!Number.isInteger(s.retries) || s.retries < 0)) errors.push(`${where}: retries must be a non-negative integer`);
+  if (s.hooks !== undefined) errors.push(...hookErrors(s.hooks).map((e) => `${where}: ${e}`));
   if (node.type === "run_command" && !s.command?.trim()) errors.push(`${where}: run_command needs a command`);
   if (node.type === "custom_prompt" && !s.instructions?.trim()) errors.push(`${where}: custom_prompt needs instructions`);
   return errors;

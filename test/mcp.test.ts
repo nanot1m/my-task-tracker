@@ -26,7 +26,7 @@ it.each(["read", "plan", "manage", "shell"])("limits board tools in %s mode", as
     const { tools } = await client.listTools();
     const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name).sort();
     if (access === "read") expect(writes).toEqual([]);
-    if (access === "plan") expect(writes).toEqual(["create_task", "duplicate_workflow", "move_task", "post_update", "save_workflow", "set_dependencies", "write_canvas"]);
+    if (access === "plan") expect(writes).toEqual(["create_task", "duplicate_workflow", "move_task", "post_update", "save_workflow", "set_dependencies", "set_hooks", "write_canvas"]);
     if (access === "manage") { expect(writes).toContain("launch_agent"); expect(writes).not.toContain("run_shell"); }
     if (access === "shell") { expect(writes).toContain("launch_agent"); expect(writes).toContain("run_shell"); }
     if (access === "read" || access === "plan") {

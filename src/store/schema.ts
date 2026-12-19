@@ -188,6 +188,7 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   ended_at TEXT
 );
 CREATE INDEX IF NOT EXISTS workflow_steps_run ON workflow_steps(run_id);
+CREATE TABLE IF NOT EXISTS hook_runs (key TEXT PRIMARY KEY, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -215,6 +216,7 @@ export function openDatabase(path: string): DatabaseSync {
   if (!columns("tasks").includes("project_id")) db.exec("ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id)");
   if (!columns("tasks").includes("auto_merge")) db.exec("ALTER TABLE tasks ADD COLUMN auto_merge INTEGER");
   if (!columns("projects").includes("default_workflow_id")) db.exec("ALTER TABLE projects ADD COLUMN default_workflow_id TEXT REFERENCES workflows(id)");
+  if (!columns("tasks").includes("hooks")) db.exec("ALTER TABLE tasks ADD COLUMN hooks TEXT NOT NULL DEFAULT '[]'");
   if (!columns("tasks").includes("workflow_id")) db.exec("ALTER TABLE tasks ADD COLUMN workflow_id TEXT REFERENCES workflows(id)");
   if (!columns("sessions").includes("parent_id")) db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
   if (!columns("sessions").includes("agent")) db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");

@@ -9,6 +9,7 @@ import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
 import { getSkill, listSkills } from "./skills/registry.js";
 import { WORKFLOW_TEMPLATES } from "./workflow.js";
+import { HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks } from "./hooks.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -53,6 +54,14 @@ server.registerTool("task_tree", {
   inputSchema: { root_id: z.string().optional() },
 }, ({ root_id }) => run(() => store.tree(root_id)));
 
+const hookSchema = z.object({
+  on: z.enum(HOOK_TRIGGERS).describe("done or cancelled when the task closes; failed when one of its sessions or its workflow run fails"),
+  action: z.enum(HOOK_ACTIONS),
+  target: z.string().optional().describe("task id for move_task, message_agent, launch_task; URL for webhook; optional cwd for run_shell"),
+  args: z.record(z.string(), z.string()).optional().describe("move_task: status todo|in_progress; message_agent, post_chat: message; launch_task: agent, model; run_shell: command, timeout_seconds; webhook: method, body"),
+});
+const HOOKS_HELP = "Each hook runs once per completion signal and is logged as a task event; failures never block the task.";
+
 if (plan) server.registerTool("create_task", {
   description: "Create a task. A root task needs a project (name or id) unless only one project exists. Set parent_id when the task is follow-up or a subtask of another, so it shows under that goal and inherits its project. Leave assignee empty unless you intend to do it yourself. New tasks start in backlog; pass status todo only when the work is ready for an agent to pick up automatically. Order subtasks with depends_on (ids of sibling tasks): a task is scheduled only after every task it depends on is done, so a chain of depends_on runs children one after another. A parent never runs while a subtask is unfinished: Run on it schedules the ready subtasks, and once the last subtask is done or cancelled the parent moves to Todo for a single verification session.",
   inputSchema: {
@@ -64,8 +73,14 @@ if (plan) server.registerTool("create_task", {
     assignee: z.string().optional(),
     status: z.enum(["backlog", "todo"]).optional(),
     auto_merge: z.boolean().optional().describe("Squash-merge the task's PR automatically once checks pass; defaults to the project's auto-merge toggle"),
+    hooks: z.array(hookSchema).optional().describe(HOOKS_HELP),
   },
 }, (input) => run(() => store.create(actor, input)));
+
+if (plan) server.registerTool("set_hooks", {
+  description: `Replace the actions a task runs when it finishes. ${HOOKS_HELP} Pass an empty list to remove them.`,
+  inputSchema: { id: z.string(), hooks: z.array(hookSchema) },
+}, ({ id, hooks }) => run(() => store.setHooks(actor, id, validateHooks(hooks))));
 
 if (manage) server.registerTool("claim_task", {
   description: "Take a task: assigns it to you and marks it in progress.",

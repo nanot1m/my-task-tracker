@@ -41,7 +41,7 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 
 | Method and path | Meaning |
 | --- | --- |
-| `POST /api/tasks` | create `{title, description?, project?, parent_id?, depends_on?, status?, auto_merge?}` |
+| `POST /api/tasks` | create `{title, description?, project?, parent_id?, depends_on?, status?, auto_merge?, hooks?}` |
 | `GET /api/tasks/:id` | task with events |
 | `GET /api/tasks/:id/activity`, `…/conversation`, `…/polls`, `…/changes`, `…/file?path=` | timeline, chat, polls, branch diff summary, artifact file preview |
 | `DELETE /api/tasks/:id` | delete with subtasks, worktree and branch |
@@ -54,6 +54,7 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `POST /api/tasks/:id/dependencies {depends_on}` | dependencies |
 | `POST /api/tasks/:id/auto-merge {enabled}` | per-task auto-merge |
 | `POST /api/tasks/:id/workflow {workflow_id}` | per-task workflow |
+| `POST /api/tasks/:id/hooks {hooks}` | replace the task's completion hooks; see [Hooks](../concepts.md#hooks) |
 | `POST /api/tasks/:id/workflow-step {action: skip\|retry}` | skip or retry the current workflow step |
 | `POST /api/tasks/:id/launch {agent?, model?}` | start or queue an agent |
 | `POST /api/tasks/:id/message {message}` | message the task's agent |

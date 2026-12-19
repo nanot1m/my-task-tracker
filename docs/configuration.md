@@ -59,6 +59,7 @@ Set from the board header and the New task dialog, or over HTTP with `POST /api/
 - **Auto-merge** checkbox on the card and in the detail view; `tt auto-merge <id> on|off`; `auto_merge` on create. Tasks created before the per-task setting existed follow the project toggle until set explicitly.
 - **Workflow**: `POST /api/tasks/:id/workflow {workflow_id}`.
 - **Dependencies**: detail view, `POST /api/tasks/:id/dependencies {depends_on}`, `set_dependencies`.
+- **Hooks** ("When done" in the detail view): `POST /api/tasks/:id/hooks {hooks}`, `tt hooks`, `hooks` on `create_task`, `set_hooks`. See [Hooks](concepts.md#hooks).
 
 ## External tools
 

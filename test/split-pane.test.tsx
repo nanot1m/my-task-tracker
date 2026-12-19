@@ -21,7 +21,7 @@ async function mount(width: number) {
   Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   history.replaceState(null, "", "/");
   const { App } = await import("../web/src/App");
-  const base = { session: null, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
+  const base = { session: null, artifacts: [], hooks: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
     assignee: null, waiting: false, pickup: null, position: 0, updated_at: new Date().toISOString() };
   const tasks = [
     { ...base, id: "a", title: "Alpha", status: "todo", position: 1 },
