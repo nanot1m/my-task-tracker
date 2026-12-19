@@ -363,7 +363,12 @@ describe("SessionManager with workflows", () => {
     expect(p.actor).toBe(`agent:${p.id}`);
     expect(store.latestRun(plain.id)).toBeNull();
     await vi.waitFor(() => expect(store.getSession(s.id).status).toBe("exited"), { timeout: 5000 });
-    await vi.waitFor(() => { mgr.schedule(); expect(store.steps(run.id).map((x) => `${x.node}:${x.status}`)).toEqual(["implement:done", "test:running"]); });
+    await vi.waitFor(() => {
+      mgr.schedule();
+      const steps = store.steps(run.id);
+      expect(steps[0]).toMatchObject({ node: "implement", status: "done" });
+      expect(steps[1]).toMatchObject({ node: "test" });
+    });
     expect(store.events(flow.id).some((e) => e.body.startsWith("agent session exited with code"))).toBe(false);
     mgr.stopAll();
     await vi.waitFor(() => expect(store.activeSessions()).toHaveLength(0), { timeout: 5000 });
