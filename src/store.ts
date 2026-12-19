@@ -8,14 +8,16 @@ import { SchedulingQueue } from "./store/scheduling.js";
 import { PullRequestStore } from "./store/pull-requests.js";
 import { PollStore } from "./store/polls.js";
 import { SessionStore } from "./store/sessions.js";
+import { WorkflowStore, type WorkflowInput } from "./store/workflows.js";
 import { board } from "./store/board.js";
 import type {
   Agent, AgentGraph, BoardTask, CachedPrStatus, Canvas, CanvasDocument, ChatSession, CreateInput, Event, ExitReason, GitEvent,
-  Limits, MergeDecision, Poll, Project, PrStatus, Session, SessionStatus, Status, Task,
+  Limits, MergeDecision, Poll, Project, PrStatus, Session, SessionStatus, Status, Task, Workflow, WorkflowVersion,
 } from "./store/types.js";
 import type { Artifact } from "./store/pull-requests.js";
 
 export * from "./store/types.js";
+export type { WorkflowInput } from "./store/workflows.js";
 export { normalizeUrl, mergeBody, WAITING_REASON, isWaiting, parseMerge, isPullRequest } from "./store/pull-requests.js";
 
 // One class fronts every concern so callers and tests keep a single Store API; each method delegates to its module.
@@ -29,6 +31,7 @@ export class Store {
   private prs: PullRequestStore;
   private pollStore: PollStore;
   private sessionStore: SessionStore;
+  private workflowStore: WorkflowStore;
 
   constructor(path: string) {
     this.db = openDatabase(path);
@@ -40,6 +43,7 @@ export class Store {
     this.prs = new PullRequestStore(this.db, this);
     this.pollStore = new PollStore(this.db, this);
     this.sessionStore = new SessionStore(this.db, this);
+    this.workflowStore = new WorkflowStore(this.db, this);
   }
 
   close() {
@@ -142,4 +146,14 @@ export class Store {
   setSessionCwd(id: string, cwd: string) { return this.sessionStore.setSessionCwd(id, cwd); }
   setSessionPid(id: string, pid: number, logPath: string | null = null) { return this.sessionStore.setSessionPid(id, pid, logPath); }
   setSessionStatus(id: string, status: SessionStatus, exitCode?: number | null, reason?: ExitReason): Session { return this.sessionStore.setSessionStatus(id, status, exitCode, reason); }
+  workflows(projectId: string): Workflow[] { return this.workflowStore.workflows(projectId); }
+  getWorkflow(id: string, version?: number): Workflow { return this.workflowStore.getWorkflow(id, version); }
+  workflowVersions(id: string): WorkflowVersion[] { return this.workflowStore.workflowVersions(id); }
+  createWorkflow(actor: string, projectId: string, input: WorkflowInput): Workflow { return this.workflowStore.createWorkflow(actor, projectId, input); }
+  saveWorkflow(actor: string, id: string, input: WorkflowInput): Workflow { return this.workflowStore.saveWorkflow(actor, id, input); }
+  duplicateWorkflow(actor: string, id: string, name?: string): Workflow { return this.workflowStore.duplicateWorkflow(actor, id, name); }
+  deleteWorkflow(id: string): { deleted: string; detached_tasks: number } { return this.workflowStore.deleteWorkflow(id); }
+  setDefaultWorkflow(projectId: string, workflowId: string | null): Project { return this.workflowStore.setDefaultWorkflow(projectId, workflowId); }
+  setTaskWorkflow(actor: string, taskId: string, workflowId: string | null): Task { return this.workflowStore.setTaskWorkflow(actor, taskId, workflowId); }
+  workflowForTask(task: Task): Workflow | null { return this.workflowStore.workflowForTask(task); }
 }
