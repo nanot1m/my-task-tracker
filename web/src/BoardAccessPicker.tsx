@@ -4,13 +4,14 @@ import { Popover } from "./popover";
 import { Tooltip, useTooltip } from "./ui";
 import "./BoardAccessPicker.css";
 
-export type Access = "default" | "read" | "plan" | "manage";
+export type Access = "default" | "read" | "plan" | "manage" | "shell";
 
 export const ACCESS_MODES: { value: Access; label: string; description: string }[] = [
   { value: "default", label: "Agent default", description: "Follows the agent's own permission settings." },
   { value: "read", label: "Read only", description: "Can read the board but not change it." },
   { value: "plan", label: "Plan tasks", description: "Can create tasks, post updates and edit canvases." },
   { value: "manage", label: "Manage board & agents", description: "Default. Can create and move tasks and run or stop agents without further prompts." },
+  { value: "shell", label: "Manage board, agents & shell", description: "Everything above, plus shell commands in the project checkout and its worktrees. Each command and its output is shown here and logged in the project's git events." },
 ];
 
 export function BoardAccessPicker({ value, disabled, onChange }: { value: Access; disabled?: boolean; onChange: (access: Access) => void }) {

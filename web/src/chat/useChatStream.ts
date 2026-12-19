@@ -10,14 +10,15 @@ export type ChatEvent =
   | { type: "user"; id?: string; text: string; files?: string[] }
   | { type: "text"; text: string; planner?: Planner }
   | { type: "tool"; name: string; input: Record<string, unknown> }
+  | { type: "shell"; command: string; cwd: string; code: number | null; timedOut: boolean; stdout: string; stderr: string }
   | { type: "queued"; id: string; text: string; files?: string[] }
   | { type: "unqueued"; id: string }
   | { type: "done" }
   | { type: "error"; text: string };
 
 export type Queued = Extract<ChatEvent, { type: "queued" }>;
-export type Message = Extract<ChatEvent, { type: "user" | "text" | "tool" | "error" }>;
-export const isMessage = (e: ChatEvent): e is Message => e.type === "user" || e.type === "text" || e.type === "tool" || e.type === "error";
+export type Message = Extract<ChatEvent, { type: "user" | "text" | "tool" | "shell" | "error" }>;
+export const isMessage = (e: ChatEvent): e is Message => e.type === "user" || e.type === "text" || e.type === "tool" || e.type === "shell" || e.type === "error";
 
 export interface Attachment { name: string; type: string; data: string }
 
