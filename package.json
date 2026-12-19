@@ -32,7 +32,7 @@
     "dev:mcp": "tsx src/mcp.ts",
     "dev": "node scripts/dev.mjs",
     "build:web": "vite build web",
-    "build:site": "vite build site",
+    "build:site": "vite build site && node site/scripts/build-docs.mjs",
     "prepack": "npm run build && npm run build:web",
     "serve": "node dist/server.js",
     "test": "node scripts/lint-file-length.mjs && vitest run",
