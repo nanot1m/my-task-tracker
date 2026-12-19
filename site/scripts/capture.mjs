@@ -1,5 +1,5 @@
 // Captures landing-page screenshots from a running board server with headless Chrome.
-// Usage: node site/scripts/capture.mjs http://localhost:4799 <project-id> <task-id>
+// Usage: CANVAS_OPS=site/scripts/demo-canvas.json node site/scripts/capture.mjs http://localhost:4799 <project-id> <task-id>
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -69,7 +69,7 @@ for (const t of ["light", "dark"]) {
   await theme(t);
   await viewport(1440, 900);
   await goto(`/#/`);
-  await prefs({ sidebarOpen: true, open: false });
+  await prefs({ sidebarOpen: false, open: false });
   await goto(`/#/`);
   await shot(`board-${t}`);
 
