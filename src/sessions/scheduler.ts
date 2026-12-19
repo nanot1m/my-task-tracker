@@ -3,6 +3,7 @@ import { assertFree, assertLaunchable, assertModel } from "./guards.js";
 import { isSession, type Launched, type LaunchOptions, type Launcher, type SlotPolicy } from "./types.js";
 
 export type QueuedLaunch = Task & { queued: true; slot: string };
+type Candidate = { task: Task; reason: string };
 
 export interface ConflictResolver {
   candidates(record: boolean): Task[];
@@ -23,10 +24,15 @@ export class Scheduler {
 
   constructor(private store: Store, private deps: SchedulerDeps) {}
 
+  private launchReason(id: string, fallback: string): string {
+    const deps = this.store.dependencies(id);
+    return deps.length ? `${deps.join(", ")} finished` : fallback;
+  }
+
   // Automatic entries are reachable only through their still-queued goal; a goal waits in its column until every child has finished.
-  private queue(expand: boolean) {
-    const leaves: Task[] = [];
-    const verification: Task[] = [];
+  private queue(expand: boolean): Candidate[] {
+    const leaves: Candidate[] = [];
+    const verification: Candidate[] = [];
     const visited = new Set<string>();
     const active = new Set(this.store.activeSessions().map(s => s.task_id));
     const visit = (task: Task) => {
@@ -37,7 +43,7 @@ export class Scheduler {
       // Positions are per column, so queued (in_progress) children keep their place ahead of newly ready Todo ones.
       const children = this.store.list({ parent_id: task.id }).sort((a, b) => Number(b.status === "in_progress") - Number(a.status === "in_progress"));
       if (!children.length) {
-        leaves.push(task);
+        leaves.push({ task, reason: this.launchReason(task.id, "queued launch") });
         return;
       }
       const blockers: string[] = [];
@@ -64,7 +70,7 @@ export class Scheduler {
       const message = blockers.length ? "Verification waiting on " + blockers.sort().join(", ")
         : pending ? `Waiting on ${pending} of ${children.length} subtasks` : null;
       if (!message) {
-        verification.push(task);
+        verification.push({ task, reason: children.length ? "all subtasks finished" : "queued launch" });
       } else if (expand && task.last_update !== message) {
         this.store.update("system", task.id, message);
         this.deps.onChange();
@@ -74,14 +80,15 @@ export class Scheduler {
       if (!this.store.scheduling(task.id)?.automatic) visit(task);
     }
     for (const task of this.store.queued()) visit(task);
-    const pickups: Task[] = [];
+    const pickups: Candidate[] = [];
     for (const stale of this.store.list({ status: "todo" })) {
       const task = this.store.get(stale.id);
       if (task.status !== "todo" || task.assignee || active.has(task.id) || !this.store.ready(task.id) || !this.store.humanReady(task.id)) continue;
-      if (!this.store.list({ parent_id: task.id }).length) pickups.push(task);
+      if (!this.store.list({ parent_id: task.id }).length) pickups.push({ task, reason: this.launchReason(task.id, "ready in Todo") });
       else if (expand && !visited.has(task.id)) { this.store.enqueue("system", task.id, false, {}); visit(this.store.get(task.id)); }
     }
-    return this.deps.resolver.candidates(expand).concat(leaves, verification, pickups);
+    const resolving = this.deps.resolver.candidates(expand).map((task) => ({ task, reason: "PR has conflicts" }));
+    return resolving.concat(leaves, verification, pickups);
   }
 
   schedule(): Session[] {
@@ -90,14 +97,16 @@ export class Scheduler {
     const launched: Session[] = [];
     const chats = this.deps.startWaitingChats();
     let active = this.store.activeSessions();
-    for (const t of this.queue(true)) {
+    for (const { task: t, reason } of this.queue(true)) {
       if (!this.deps.slots.hasSlot(t.id, active)) continue;
       if (t.status === "in_review") {
         const session = this.deps.resolver.start(t.id);
-        if (session) { launched.push(session); active = this.store.activeSessions(); }
+        if (session) { console.log(`scheduled ${t.id} because ${reason}`); launched.push(session); active = this.store.activeSessions(); }
         continue;
       }
       if (!(t.status === "todo" ? this.store.pickup(t.id) : this.store.reserveLaunch(t.id))) continue;
+      console.log(`scheduled ${t.id} because ${reason}`);
+      this.store.update("system", t.id, `scheduled because ${reason}`);
       try {
         const started = this.deps.launcher.launch(t.id, this.store.scheduling(t.id)?.options);
         if (isSession(started)) launched.push(started);
@@ -111,7 +120,7 @@ export class Scheduler {
   }
 
   waiting(): string[] {
-    return this.queue(false).map(t => t.id);
+    return this.queue(false).map(c => c.task.id);
   }
 
   // A queued launch may sit outside the launch order while a dependency or its parent holds it back.
