@@ -48,9 +48,9 @@ env -i HOME="$HOME" USER="$USER" SHELL="$SHELL" PATH=/usr/bin:/bin:/usr/sbin:/sb
 npm run release:patch   # or release:minor / release:major
 ```
 
-Run from a clean `master` checkout. `npm version` bumps `package.json` and `electron/package.json` together, commits `v<version>`, tags it and pushes the tag. The tag starts [`release.yml`](../.github/workflows/release.yml): it checks that the tag equals both versions, builds the server and web UI, packages with electron-builder for macOS (arm64 and x64 dmg + zip), Linux (AppImage, deb) and Windows (nsis), verifies the Mac signatures and stapled notarization tickets, then creates a GitHub Release from the tag with auto-generated notes, the installers and the electron-updater feeds (`latest-mac.yml`, `latest-linux.yml`, `latest.yml`).
+Run from a clean `master` checkout. `npm version` bumps `package.json` and `electron/package.json` together, commits `v<version>`, tags it and pushes the tag. The tag starts [`release.yml`](../.github/workflows/release.yml): it checks that the tag equals both versions, builds the server and web UI, packages with electron-builder for macOS (arm64 and x64 dmg + zip), Linux (AppImage, deb) and Windows (nsis), verifies the Mac signatures and stapled notarization tickets, then publishes `@nanot1m/task-tracker` to npm (`prepack` builds `dist/` and `web/dist/`) and creates a GitHub Release from the tag with auto-generated notes, the installers and the electron-updater feeds (`latest-mac.yml`, `latest-linux.yml`, `latest.yml`).
 
-If a build fails, delete the release and tag, fix, and tag again.
+If a build fails, delete the release and tag, fix, and tag again. The npm publish runs after the installers build, so a failed build never leaves a version on npm.
 
 ### Signing secrets
 
@@ -64,6 +64,7 @@ Added by a human in repository Settings → Secrets → Actions, never committed
 | `APPLE_APP_SPECIFIC_PASSWORD` | app-specific password from appleid.apple.com |
 | `APPLE_TEAM_ID` | 10-character team id |
 | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | optional Windows Authenticode `.pfx` |
+| `NPM_TOKEN` | npm granular access token with publish rights on `@nanot1m/task-tracker` |
 
 All five Apple secrets are required. Without a Windows certificate the installer is unsigned and may trigger SmartScreen.
 
