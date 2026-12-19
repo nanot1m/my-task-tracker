@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Box, render, Text, useApp, useInput, useWindowSize } from "ink";
 import type { Event, Project, Status, Task } from "../store.js";
 import { Api, subscribe, type Mode } from "./client.js";
-import { Mutations } from "./actions.js";
+import { Mutations, movingWith } from "./actions.js";
 import { useTaskActions } from "./ActionBar.js";
 import { LogPane, PlannerChat, TaskChat } from "./ChatPane.js";
 import {
@@ -163,6 +163,7 @@ export function App({ api, mutations, initialProject }: { api: Api; mutations: M
   const actions = useTaskActions({
     api: mutations, selected: selected ?? null, projects, projectId, color: COLOR,
     column: selected ? { tasks: byStatus[safe.col] ?? [], index: safe.row } : undefined,
+    moving: selected ? movingWith(selected, tasks).length : 0,
   });
   const bodyHeight = termHeight - 3 - actions.overlayHeight;
 

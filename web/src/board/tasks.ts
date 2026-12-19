@@ -43,13 +43,23 @@ export function nestTasks(items: Task[], all: Map<string, Task>) {
   return { roots, children };
 }
 
-export function readyToggle(t: Pick<Task, "status" | "assignee">): { status: "todo" | "backlog"; label: string; title: string } | null {
+// Mirrors the store's cascade: a parent moving between Backlog and Todo takes along subtasks in the same column not held by a person.
+export function movingWith(t: Pick<Task, "id" | "status">, all: Map<string, Task>): Task[] {
+  if (t.status !== "backlog" && t.status !== "todo") return [];
+  return [...all.values()].filter((c) => c.parent_id === t.id && c.status === t.status && !c.assignee?.startsWith("human:"))
+    .flatMap((c) => [c, ...movingWith(c, all)]);
+}
+
+export function readyToggle(t: Pick<Task, "status" | "assignee">, moving: Pick<Task, "id" | "title">[] = []): { status: "todo" | "backlog"; label: string; title: string } | null {
+  const n = moving.length;
+  const also = n ? `\nAlso moves ${moving.map((c) => `#${c.id} ${c.title}`).join(", ")}` : "";
   if (t.status === "backlog") {
     const human = t.assignee?.startsWith("human:");
-    return { status: "todo", label: "Ready", title: `Move to Todo · ${human ? "no automatic pickup while a person is assigned" : "an agent picks it up automatically when a slot is free"} (M)` };
+    const label = n ? `Ready (+${n} subtask${n === 1 ? "" : "s"})` : "Ready";
+    return { status: "todo", label, title: `Move to Todo · ${human ? "no automatic pickup while a person is assigned" : "an agent picks it up automatically when a slot is free"} (M)${also}` };
   }
   if (t.status !== "todo" || t.assignee?.startsWith("human:")) return null;
-  return { status: "backlog", label: "Back to backlog", title: "Move to Backlog · cancels the pending automatic pickup (M)" };
+  return { status: "backlog", label: n ? `Back to backlog (+${n})` : "Back to backlog", title: `Move to Backlog · cancels the pending automatic pickup (M)${also}` };
 }
 
 export function siblingsOf(t: Pick<Task, "id" | "parent_id" | "project_id">, all: Map<string, Task>) {

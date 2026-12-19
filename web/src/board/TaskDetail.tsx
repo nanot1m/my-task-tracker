@@ -151,7 +151,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
         </div>}
         <Question t={t} />
-        <TaskActions t={t} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
+        <TaskActions t={t} all={parents} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
         <div className="task-tabs">
           {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
         </div>

@@ -103,7 +103,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       <CardMeta t={t} chips={chips} showChat={showChat} toggleChat={() => setShowChat((v) => !v)} />
       {showLog && s && <Log id={s.id} live={live} />}
       {showChat && <TaskChat id={t.id} live={live} />}
-      {t.status !== "cancelled" && <TaskActions t={t} card pendingSubtasks={subtasks.filter((c) => c.status !== "done" && c.status !== "cancelled").length} />}
+      {t.status !== "cancelled" && <TaskActions t={t} all={parents} card pendingSubtasks={subtasks.filter((c) => c.status !== "done" && c.status !== "cancelled").length} />}
     </div>
   );
 }

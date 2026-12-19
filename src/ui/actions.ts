@@ -73,11 +73,25 @@ export const availableActions = (t: BoardTask | null, column?: Column): ActionId
 export const actionForKey = (key: string, available: ActionId[]): ActionId | null =>
   available.find((id) => ACTIONS[id].key === key) ?? null;
 
-export const helpBar = (available: ActionId[]): string => {
+// Mirrors the store's cascade: a parent moving between Backlog and Todo takes along subtasks in the same column not held by a person.
+export const movingWith = (t: Pick<BoardTask, "id" | "status">, all: BoardTask[]): BoardTask[] => {
+  if (t.status !== "backlog" && t.status !== "todo") return [];
+  return all.filter((c) => c.parent_id === t.id && c.status === t.status && !c.assignee?.startsWith("human:"))
+    .flatMap((c) => [c, ...movingWith(c, all)]);
+};
+
+export const actionLabel = (id: ActionId, moving = 0): string => {
+  const { label } = ACTIONS[id];
+  if (!moving || (id !== "ready" && id !== "backlog")) return label;
+  return id === "ready" ? `${label} (+${moving} subtask${moving === 1 ? "" : "s"})` : `${label} (+${moving})`;
+};
+
+export const helpBar = (available: ActionId[], moving = 0): string => {
   const seen = new Set<string>();
   const items: string[] = [];
   for (const id of available) {
-    const { key, label } = ACTIONS[id];
+    const { key } = ACTIONS[id];
+    const label = actionLabel(id, moving);
     if (seen.has(key)) continue;
     seen.add(key);
     items.push(`${key} ${label}`);

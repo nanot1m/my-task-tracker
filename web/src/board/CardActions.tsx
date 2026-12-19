@@ -9,7 +9,7 @@ import { deleteTask, markDone } from "./actions";
 import { useLaunch } from "./hooks/useLaunch";
 import { LaunchControl } from "./LaunchControl";
 import { latestPr } from "./pr";
-import { readyToggle } from "./tasks";
+import { movingWith, readyToggle } from "./tasks";
 import "../dialogs.css";
 
 export function SecondaryActions({ t, menu = false }: { t: Task; menu?: boolean }) {
@@ -68,7 +68,7 @@ export function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleL
   );
 }
 
-export function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0, onDeleted }: { t: Task; card?: boolean; subtasks?: number; pendingSubtasks?: number; onDeleted?: () => void }) {
+export function TaskActions({ t, all, card = false, subtasks = 0, pendingSubtasks = 0, onDeleted }: { t: Task; all: Map<string, Task>; card?: boolean; subtasks?: number; pendingSubtasks?: number; onDeleted?: () => void }) {
   const { agent, model, models, pick, error, setError, launching, launch } = useLaunch(t);
   const pr = latestPr(t);
   const canMerge = pr && pr.pr?.state !== "closed" && pr.pr?.state !== "merged";
@@ -84,7 +84,7 @@ export function TaskActions({ t, card = false, subtasks = 0, pendingSubtasks = 0
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const waitingOnChildren = pendingSubtasks > 0 && (t.status === "backlog" || t.status === "todo");
-  const toggle = live || waitingOnChildren ? null : readyToggle(t);
+  const toggle = live ? null : readyToggle(t, movingWith(t, all));
   const reviewWithPr = t.status === "in_review" && Boolean(canMerge);
   const showRun = !live && !t.waiting && !waitingOnChildren && t.status !== "cancelled" && (t.status === "done" ? Boolean(pr?.conflicts) : !(card && reviewWithPr));
   const [deleting, setDeleting] = useState(false);
