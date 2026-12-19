@@ -70,7 +70,7 @@ Set from the board header and the New task dialog, or over HTTP with `POST /api/
 
 ```sh
 claude mcp add tasks -e TT_ACTOR=agent:$(hostname) -- tt-mcp
-# or, without npm link:
+# or, from a checkout without installing:
 claude mcp add tasks -e TT_ACTOR=agent:$(hostname) -- node /path/to/my-task-tracker/dist/mcp.js
 ```
 
