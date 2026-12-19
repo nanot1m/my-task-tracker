@@ -4,7 +4,7 @@ import type { Project } from "./Sidebar";
 import { ThemeToggle } from "./theme";
 import "./shell.css";
 
-export type PageKey = "board" | "agents" | "git" | "canvas";
+export type PageKey = "board" | "agents" | "git" | "canvas" | "skills";
 
 interface Props {
   page: PageKey;
@@ -46,6 +46,7 @@ export function TopBar({ page, projects, projectsLoaded, active, onSelect, conne
         {link("agents", "/agents", "Agents")}
         {link("git", `${route}git/${active}`, "Git", true)}
         {link("canvas", `${route}canvas/${active}`, "Canvas", true)}
+        {link("skills", `${route}skills/${active}`, "Skills", true)}
       </nav>
       <div className="topbar-right">
         {right}

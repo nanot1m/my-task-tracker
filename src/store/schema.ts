@@ -137,6 +137,21 @@ CREATE TABLE IF NOT EXISTS workflow_versions (
   created_at TEXT NOT NULL,
   PRIMARY KEY (workflow_id, version)
 );
+CREATE TABLE IF NOT EXISTS skills (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, name)
+);
+CREATE TABLE IF NOT EXISTS project_skills (
+  project_id TEXT NOT NULL REFERENCES projects(id),
+  skill TEXT NOT NULL,
+  PRIMARY KEY (project_id, skill)
+);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
