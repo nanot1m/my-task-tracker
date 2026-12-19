@@ -446,11 +446,11 @@ describe("SessionManager", () => {
     mgr.run("human:a", goal.id);
     mgr.run("human:a", goal.id);
     expect(mgr.waiting()).toEqual([second.id]);
+    // The exit of first schedules second on the next tick without another Run.
+    await until(() => store.sessionsForTask(second.id).length === 1);
     await until(() => !store.activeSessions().length);
     const reopened = new Store(join(dir, "t.db"));
     const restarted = new SessionManager(reopened, cfg, () => {});
-    expect(restarted.schedule().map(s => s.task_id)).toEqual([second.id]);
-    await until(() => !store.activeSessions().length);
     expect(restarted.schedule()).toEqual([]);
     for (const t of [previous, first, second]) expect(store.sessionsForTask(t.id)).toHaveLength(1);
     expect(store.sessionsForTask(goal.id)).toEqual([]);
@@ -1268,7 +1268,8 @@ describe("automatic conflict resolution", () => {
     await until(() => resolved.length === 4);
     for (let i = 0; i < 3; i++) expect(mgr.schedule()).toEqual([]);
     for (const { n, task } of prs) {
-      expect(store.events(task.id).filter(e => e.kind === "conflict" && e.body.startsWith("auto-resolve")).map(e => e.body)).toEqual([
+      // Exits of sibling resolvers re-run the scheduler while this one is still running, which records a skip for it.
+      expect(store.events(task.id).filter(e => e.kind === "conflict" && e.body.startsWith("auto-resolve") && !e.body.includes("already running")).map(e => e.body)).toEqual([
         `auto-resolve started (base f67852f) ${url(n)}`, `auto-resolve skipped: waiting for a new master commit (${url(n)})`,
       ]);
     }

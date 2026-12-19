@@ -24,13 +24,16 @@ export class SessionManager {
   private resolver: AutoResolver;
   private runner: WorkflowRunner;
   onPrCheck: (taskId: string) => void = () => {};
+  private reasons: string[] = [];
+  private scheduled = false;
+  private stopping = false;
 
   constructor(private store: Store, cfg: SessionConfig, onChange: () => void) {
     this.onChange = onChange;
     this.queue = new LaunchQueue(store, () => ({ max_sessions: cfg.maxSessions, max_per_goal: cfg.maxPerGoal, max_resolvers: cfg.maxResolvers ?? 1 }));
     this.launcher = new ProcessLauncher(store, cfg, this.queue, {
       onChange,
-      onExit: (taskId) => { onChange(); this.runner.tick(); this.flushPending(taskId); },
+      onExit: (taskId) => { onChange(); this.runner.tick(); this.flushPending(taskId); this.requestSchedule(`session of ${taskId} exited`); },
     });
     this.runner = new WorkflowRunner(store, {
       launchStep: (task, step) => this.launcher.launch(task.id, { agent: step.agent, model: step.model, step: { prompt: step.prompt, actor: step.actor, skills: step.skills } }) as Session,
@@ -58,6 +61,23 @@ export class SessionManager {
   run(actor: string, id: string, opts: LaunchOptions = {}): Launched | QueuedLaunch { return this.scheduler.run(actor, id, opts); }
   cancelQueued(actor: string, id: string): Task { return this.scheduler.cancelQueued(actor, id); }
   schedule(): Session[] { this.runner.tick(); return this.scheduler.schedule(); }
+
+  // Every completion path funnels here; signals within one tick coalesce into a single scheduler run.
+  requestSchedule(reason: string) {
+    if (this.stopping) {
+      if (!this.store.activeSessions().length) this.stopping = false;
+      return;
+    }
+    this.reasons.push(reason);
+    if (this.scheduled) return;
+    this.scheduled = true;
+    setImmediate(() => {
+      const why = this.reasons.join("; ");
+      this.reasons = [];
+      this.scheduled = false;
+      try { this.schedule(); } catch (e) { console.error(`scheduler run after ${why} failed`, e); }
+    });
+  }
   workflowStep(actor: string, taskId: string, action: StepAction) { return this.runner.control(actor, taskId, action); }
   waiting(): string[] { return this.scheduler.waiting(); }
   isQueued(id: string, order?: string[]): boolean { return this.scheduler.isQueued(id, order); }
@@ -85,7 +105,8 @@ export class SessionManager {
   }
 
   signal(id: string, action: "pause" | "resume" | "stop"): Session { return this.launcher.signal(id, action); }
-  stopAll(): number { return this.launcher.stopAll(); }
+  // Stop-all means stop: the exits it causes must not start replacement work; later signals schedule again.
+  stopAll(): number { this.stopping = true; return this.launcher.stopAll(); }
 
   message(taskId: string, text: string, from: string): { session: Session | null; queued: boolean } {
     const task = this.store.get(taskId);

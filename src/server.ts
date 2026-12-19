@@ -88,14 +88,14 @@ const { autoMerger, cleaner, prStatus, mainUpdater, onMerged } = startWatchers(s
   cleanupMs: ms("TT_CLEANUP_MS", 24 * 60 * 60 * 1000),
 }, broadcast, (projectId) => gitCache.invalidate(store.getProject(projectId).path));
 
-// Launching a session runs git and the package manager synchronously, so clients get the snapshot before scheduling starts.
-const scheduleSoon = () => setImmediate(() => { try { sessions.schedule(); } catch (e) { console.error(e); } });
+// Agents write through the MCP process, so a data-version change is the only in-process signal of their completions.
 let lastVersion = store.dataVersion();
 setInterval(() => {
   const v = store.dataVersion();
-  if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); cleaner.tick(); broadcast(); }
-  scheduleSoon();
+  if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); cleaner.tick(); broadcast(); sessions.requestSchedule("data changed"); }
 }, 500).unref();
+sessions.requestSchedule("server start");
+setInterval(() => sessions.requestSchedule("periodic check"), ms("TT_SCHEDULE_MS", 30_000)).unref();
 
 const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
 
@@ -108,7 +108,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await handleApi(ctx, req, res, path);
-      if (req.method === "POST" || req.method === "DELETE") { broadcast(); scheduleSoon(); }
+      if (req.method === "POST" || req.method === "DELETE") { broadcast(); sessions.requestSchedule(`${req.method} ${path}`); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(WEB_DIR, res, path);
   } catch (e) {

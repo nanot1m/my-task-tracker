@@ -19,9 +19,9 @@ export interface Watchers { prStatus: PrStatusPoller; autoMerger: AutoMerger; cl
 export const startWatchers = (store: Store, sessions: SessionManager, cfg: WatcherConfig, broadcast: () => void, onUpdated: (projectId: string) => void = () => {}): Watchers => {
   const prStatus = new PrStatusPoller(store, broadcast);
   const mainUpdater = new MainUpdater(store, onUpdated);
-  const onMerged = (taskId: string) => void mainUpdater.afterMerge(taskId);
-  const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); }, onMerged);
-  sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
+  const onMerged = (taskId: string) => { void mainUpdater.afterMerge(taskId); sessions.requestSchedule(`PR of ${taskId} merged`); };
+  const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); sessions.requestSchedule(`auto-merge of ${taskId} finished`); }, onMerged);
+  sessions.onConflictResolved = (taskId) => { void prStatus.refreshTask(taskId); sessions.requestSchedule(`conflict resolution of ${taskId} finished`); };
   sessions.onPrCheck = (taskId) => void prStatus.refreshTask(taskId);
   setInterval(() => void prStatus.tick(), cfg.prPollMs).unref();
   setTimeout(() => void prStatus.tick(), 2000).unref();
