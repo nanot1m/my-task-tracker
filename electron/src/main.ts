@@ -143,6 +143,9 @@ ipcMain.handle("desktop:pick-folder", async (_e, defaultPath: unknown) => {
   return r.canceled ? null : r.filePaths[0] ?? null;
 });
 
+ipcMain.handle("desktop:open-path", (_e, path: unknown) => (typeof path === "string" ? shell.openPath(path) : Promise.resolve("invalid path")));
+ipcMain.handle("desktop:reveal-path", (_e, path: unknown) => { if (typeof path === "string") shell.showItemInFolder(path); });
+
 ipcMain.on("desktop:badge", (_e, count: unknown) => {
   app.setBadgeCount(typeof count === "number" && count > 0 ? Math.floor(count) : 0);
 });

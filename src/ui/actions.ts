@@ -6,7 +6,7 @@ export const COLUMN_ORDER: Status[] = ["backlog", "todo", "in_progress", "in_rev
 
 export type ActionId =
   | "run" | "stop" | "take" | "unassign" | "ready" | "backlog" | "done" | "merge" | "resolve" | "cancel" | "reopen" | "delete"
-  | "left" | "right" | "up" | "down" | "new" | "subtask";
+  | "left" | "right" | "up" | "down" | "new" | "subtask" | "open";
 
 export interface ActionDef { key: string; label: string; destructive?: boolean }
 
@@ -29,6 +29,7 @@ export const ACTIONS: Record<ActionId, ActionDef> = {
   down: { key: "J", label: "Reorder down" },
   new: { key: "n", label: "New task" },
   subtask: { key: "N", label: "New subtask" },
+  open: { key: "e", label: "Open in editor" },
 };
 
 export const prNumber = (url: string) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\b/i.exec(url)?.[1];
@@ -67,6 +68,7 @@ export const availableActions = (t: BoardTask | null, column?: Column): ActionId
     if (column.index > 0) out.push("up");
     if (column.index < column.tasks.length - 1) out.push("down");
   }
+  if (t.project_id) out.push("open");
   return [...new Set(out)];
 };
 
@@ -193,6 +195,7 @@ export const perform = async (api: Mutations, { action, task: t, column, launch 
     case "reopen": await status("backlog"); return;
     case "merge": await api.task(t.id, "merge"); return;
     case "delete": await api.delete(t.id); return;
+    case "open": await api.task(t.id, "open"); return;
     case "left": case "right": {
       const next = COLUMN_ORDER[COLUMN_ORDER.indexOf(t.status) + (action === "left" ? -1 : 1)];
       if (!next) return;

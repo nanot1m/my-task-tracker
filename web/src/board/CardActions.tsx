@@ -9,6 +9,7 @@ import { deleteTask, markDone } from "./actions";
 import { useLaunch } from "./hooks/useLaunch";
 import { LaunchControl } from "./LaunchControl";
 import { usePending } from "./optimistic";
+import { OpenInItems, useEditorChoice, useEditors, useWorktree } from "./OpenIn";
 import { latestPr } from "./pr";
 import { movingWith, readyToggle } from "./tasks";
 import "../dialogs.css";
@@ -35,6 +36,9 @@ export function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleL
     trigger.current?.focus();
   };
   const live = t.session && t.session.status !== "exited";
+  const editors = useEditors(open);
+  const [choice, setChoice] = useEditorChoice();
+  const { worktree, create } = useWorktree(t.id, open && t.project_id !== null);
   const groups: ReactNode[] = [];
   if (live && t.session!.status === "running") groups.push(<button key="pause" onClick={() => session(t.session!.id, "pause")}><span className="icon"><Hourglass /></span><span className="label">Pause agent</span></button>);
   if (live && t.session!.status === "paused") groups.push(<button key="resume" onClick={() => session(t.session!.id, "resume")}><span className="icon"><Zap /></span><span className="label">Resume agent</span></button>);
@@ -62,6 +66,8 @@ export function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleL
       {open && (
         <Popover anchor={trigger} align="end" className="card-options" role="menu" ref={panel} onMouseDown={(e) => e.preventDefault()} onClick={close}>
           {groups.length > 0 && <div className="group">{groups}</div>}
+          {worktree && <div className="group"><OpenInItems path={worktree.path} missing={!worktree.exists} editors={editors} choice={choice} onChoose={setChoice} onCreate={create}
+            item={(text, icon, onClick, o = {}) => <button key={text} disabled={o.disabled} title={o.title} onClick={onClick}><span className="icon">{icon}</span><span className="label">{text}</span><span className="hint">{o.hint ?? ""}</span></button>} /></div>}
           {t.status !== "done" && t.status !== "cancelled" && <div className="group"><SecondaryActions t={t} menu /></div>}
           {!live && <div className="group"><button className="danger" onClick={() => deleteTask(t)}><span className="icon"><Trash2 /></span><span className="label">Delete</span><span className="hint">with subtasks</span></button></div>}
         </Popover>

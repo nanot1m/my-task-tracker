@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowLeft, ArrowUp, Check, X } from "lucide-react";
 import { fetchGit, fetchGitEvents, fetchGitLog, runGitAction } from "./api/git";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { OpenIn } from "./board/OpenIn";
 import type { Project } from "./Sidebar";
 import { EmptyState, ErrorBanner, SkeletonLines } from "./ui";
 import "./GitPage.css";
@@ -123,6 +124,7 @@ export function GitPage({ project, onBack }: { project: Project; onBack: () => v
         <span className="path" title={project.path}>{project.path}</span>
         <span className="git-head-right">
           {stale && loading && <span className="pill" role="status">Refreshing…</span>}
+          <OpenIn path={project.path} />
           <button onClick={() => load(true)} disabled={disabled}>{loading ? "Refreshing…" : "Refresh"}</button>
         </span>
       </div>

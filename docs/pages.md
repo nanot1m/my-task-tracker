@@ -8,7 +8,7 @@ Columns run Backlog, Todo, In progress, In review, Needs human, Done (see [Conce
 
 Keyboard: `⌘/Ctrl+K` command palette (commands, pages, projects and open tasks), `C` new task, `/` search, `J`/`K` move between cards, `Enter` open, `Escape` close or clear, `⌘/Ctrl+B` sidebar, `⌘/Ctrl+J` chat, `⌘/Ctrl+I` task panel, Alt+↑/↓ reorder. Single-letter shortcuts are ignored while typing.
 
-The task detail panel has Activity (events, chat, polls, artifacts with file preview), Logs per run, the change list for the task branch, dependencies and the auto-merge toggle. Task links have the form `/#/task/<id>` and `/#/task/<id>/logs/<run>`.
+The task detail panel has Activity (events, chat, polls, artifacts with file preview), Logs per run, the change list for the task branch, dependencies and the auto-merge toggle. **Open in <editor>** (also in the card's ⋯ menu, and in the TUI with `e`) opens the task worktree in an editor CLI found on `PATH`; the dropdown next to it switches editors, reveals the folder in Finder or Explorer, copies the path, or creates the worktree from the task branch when it does not exist yet. The last editor choice is kept in the browser. The project checkout has the same control in the toolbar's View menu and on the Git page. Task links have the form `/#/task/<id>` and `/#/task/<id>/logs/<run>`.
 
 Live updates arrive over `GET /api/stream`; the server checks the database for changes every 500 ms and pushes a new board snapshot.
 
