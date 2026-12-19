@@ -31,6 +31,7 @@ import type { DetailFocus } from "./types";
 import { SkeletonLines } from "./ui";
 import "./CanvasPage.css";
 const CanvasPage = lazy(() => import("./CanvasPage").then((m) => ({ default: m.CanvasPage })));
+const WorkflowsPage = lazy(() => import("./workflows/WorkflowsPage").then((m) => ({ default: m.WorkflowsPage })));
 
 export function App() {
   const models = useModels();
@@ -56,7 +57,7 @@ export function App() {
   const setFilter = (id: string) => {
     setFilterState(id);
     localStorage.setItem("tt.project", id);
-    const m = /^#\/(git|canvas|skills)\//.exec(location.hash);
+    const m = /^#\/(git|canvas|skills|workflows)\//.exec(location.hash);
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
   const layout = useLayout();
@@ -168,7 +169,8 @@ export function App() {
     if (location.pathname !== taskPath(id)) history.pushState(null, "", taskPath(id));
     layout.show("detail", id);
   };
-  const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : active && page0 === `#/skills/${active.id}` ? "skills" : "board";
+  const workflowRoute = active ? new RegExp(`^#/workflows/${active.id}(?:/([^/]+))?$`).exec(page0) : null;
+  const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : active && page0 === `#/skills/${active.id}` ? "skills" : workflowRoute ? "workflows" : "board";
   const commands: Command[] = [
     { id: "create", label: "New task", hint: "C", run: () => composer.current?.open() },
     { id: "search", label: "Search tasks", hint: "/", run: focusSearch },
@@ -185,6 +187,7 @@ export function App() {
       { id: "page-git", label: "Git", group: "Go to", run: () => { location.hash = `#/git/${active.id}`; } },
       { id: "page-canvas", label: "Canvas", group: "Go to", run: () => { location.hash = `#/canvas/${active.id}`; } },
       { id: "page-skills", label: "Skills", group: "Go to", run: () => { location.hash = `#/skills/${active.id}`; } },
+      { id: "page-workflows", label: "Workflows", group: "Go to", run: () => { location.hash = `#/workflows/${active.id}`; } },
     ] : []),
     { id: "project-all", label: "All projects", group: "Project", run: () => setFilter("") },
     ...projects.map(p => ({ id: `project-${p.id}`, label: p.name, group: "Project", run: () => setFilter(p.id) })),
@@ -213,6 +216,7 @@ export function App() {
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
       : page === "skills" && active ? <SkillsPage project={active} onBack={() => { location.hash = ""; }} />
+      : page === "workflows" && active ? <Suspense fallback={<main className="wf" aria-busy><SkeletonLines n={4} /></main>}><WorkflowsPage project={active} selectedId={workflowRoute?.[1] ?? null} onBack={() => { location.hash = ""; }} /></Suspense>
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <Toolbar composer={composer} search={search} active={active} data={data} models={models} view={view} flagged={flagged.length} focusSearch={focusSearch} />
