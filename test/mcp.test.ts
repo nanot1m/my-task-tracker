@@ -10,7 +10,7 @@ it("advertises only the local board queries as read-only", async () => {
     await client.connect(transport);
     const { tools } = await client.listTools();
     const reads = tools.filter(tool => tool.annotations?.readOnlyHint);
-    expect(reads.map(tool => tool.name).sort()).toEqual(["agent_log", "get_skill", "get_task", "list_projects", "list_sessions", "list_skills", "list_tasks", "read_canvas", "task_tree"]);
+    expect(reads.map(tool => tool.name).sort()).toEqual(["agent_log", "get_skill", "get_task", "get_workflow", "list_projects", "list_sessions", "list_skills", "list_tasks", "list_workflows", "read_canvas", "task_tree"]);
     for (const tool of reads) expect(tool.annotations?.openWorldHint).toBe(false);
   } finally {
     await client.close();
@@ -26,7 +26,7 @@ it.each(["read", "plan", "manage", "shell"])("limits board tools in %s mode", as
     const { tools } = await client.listTools();
     const writes = tools.filter(t => !t.annotations?.readOnlyHint).map(t => t.name).sort();
     if (access === "read") expect(writes).toEqual([]);
-    if (access === "plan") expect(writes).toEqual(["create_task", "move_task", "post_update", "set_dependencies", "write_canvas"]);
+    if (access === "plan") expect(writes).toEqual(["create_task", "duplicate_workflow", "move_task", "post_update", "save_workflow", "set_dependencies", "write_canvas"]);
     if (access === "manage") { expect(writes).toContain("launch_agent"); expect(writes).not.toContain("run_shell"); }
     if (access === "shell") { expect(writes).toContain("launch_agent"); expect(writes).toContain("run_shell"); }
     if (access === "read" || access === "plan") {

@@ -1,3 +1,5 @@
+import type { WorkflowDocument } from "../workflow.js";
+
 export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
@@ -16,8 +18,22 @@ export interface Project {
   auto_update_main: boolean;
   update_command: string | null;
   codex_model: string | null;
+  default_workflow_id: string | null;
   created_at: string;
 }
+
+export interface Workflow {
+  id: string;
+  project_id: string;
+  name: string;
+  description: string;
+  version: number;
+  document: WorkflowDocument;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowVersion { workflow_id: string; version: number; actor: string; created_at: string }
 
 export interface ProjectSkill {
   id: string;
@@ -54,6 +70,8 @@ export interface Task {
   position: number;
   // null inherits the project toggle; see Store.autoMerge.
   auto_merge: boolean | null;
+  // null falls back to the project default workflow; see Store.workflowForTask.
+  workflow_id: string | null;
   created_at: string;
   updated_at: string;
 }

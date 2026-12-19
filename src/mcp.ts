@@ -8,6 +8,7 @@ import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
 import { getSkill, listSkills } from "./skills/registry.js";
+import { WORKFLOW_TEMPLATES } from "./workflow.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -131,6 +132,49 @@ server.registerTool("read_canvas", {
   const canvas = store.getCanvas(store.resolveProject(project).id);
   return { project_id: canvas.project_id, updated_at: canvas.updated_at, summary: summarizeCanvas(canvas.document), ...(raw ? { elements: elementsOf(canvas.document) } : {}) };
 }));
+
+server.registerTool("list_workflows", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: "List a project's workflows (name, version, node count) plus the built-in templates (simple, plan-first, tdd-loop) that save_workflow can start from. The project's default_workflow_id marks which one new tasks use.",
+  inputSchema: { project: z.string() },
+}, ({ project }) => run(() => {
+  const p = store.resolveProject(project);
+  return {
+    default_workflow_id: p.default_workflow_id,
+    workflows: store.workflows(p.id).map(({ document, ...w }) => ({ ...w, nodes: document.nodes.length })),
+    templates: WORKFLOW_TEMPLATES.map(({ name, description }) => ({ name, description })),
+  };
+}));
+
+server.registerTool("get_workflow", {
+  annotations: { readOnlyHint: true, openWorldHint: false },
+  description: "Get a workflow document (entry, nodes, edges with conditions) and its version history. Pass version to read an earlier revision. Pass template instead of id to read a built-in template.",
+  inputSchema: { id: z.string().optional(), version: z.number().int().optional(), template: z.string().optional() },
+}, ({ id, version, template }) => run(() => {
+  if (template) return WORKFLOW_TEMPLATES.find((t) => t.name === template) ?? (() => { throw new StoreError(`unknown template ${template}`); })();
+  if (!id) throw new StoreError("id or template is required");
+  return { ...store.getWorkflow(id, version), versions: store.workflowVersions(id) };
+}));
+
+if (plan) server.registerTool("save_workflow", {
+  description: "Create or update a workflow. Without id: creates one in the project, from document or from a built-in template (name defaults to the template's). With id: updates name, description and/or document; a changed document bumps the version and keeps the previous one. The document is validated: one entry node with no incoming edges, every other node reachable, edges between existing nodes, conditions matching the node they leave (tests_passed/tests_failed after test, pr_mergeable after open_pr or resolve_conflicts, human_answer after ask_human, iterations_below after loop).",
+  inputSchema: { id: z.string().optional(), project: z.string().optional(), name: z.string().optional(), description: z.string().optional(), template: z.string().optional(), document: z.record(z.string(), z.unknown()).optional() },
+}, ({ id, project, name, description, template, document }) => run(() => {
+  if (id) return store.saveWorkflow(actor, id, { name, description, document });
+  if (!project) throw new StoreError("project is required to create a workflow");
+  return store.createWorkflow(actor, store.resolveProject(project).id, { name, description, document, template });
+}));
+
+if (plan) server.registerTool("duplicate_workflow", {
+  description: "Copy a workflow within its project under a new name (defaults to '<name> copy').",
+  inputSchema: { id: z.string(), name: z.string().optional() },
+}, ({ id, name }) => run(() => store.duplicateWorkflow(actor, id, name)));
+
+if (manage) server.registerTool("delete_workflow", {
+  annotations: { destructiveHint: true },
+  description: "Delete a workflow and its version history. Tasks that used it and the project default fall back to the plain launch.",
+  inputSchema: { id: z.string() },
+}, ({ id }) => run(() => store.deleteWorkflow(id)));
 
 const serverUrl = resolveServerUrl();
 const board = async (path: string, payload: object = {}, method = "POST") => {
