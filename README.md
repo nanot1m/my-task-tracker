@@ -19,7 +19,7 @@ Data lives in `~/.my-task-tracker/tasks.db`. Override with `TT_DB`. See [Data an
 A project is a repository on disk. Every root task belongs to one; subtasks inherit it.
 
 ```sh
-tt project add my-task-tracker ~/dev/my-task-tracker
+tt project add ~/dev/my-task-tracker
 tt project list
 tt create "Add dark mode" -P my-task-tracker
 ```

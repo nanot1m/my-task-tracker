@@ -58,6 +58,13 @@ export function useBoardData() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const setPath = async (p: Project, path: string) => {
+    const r = await updateProject(p.id, "path", { path });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) throw new Error(body.error || "Try again.");
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const loadProjects = () => fetchProjects().then((ps) => { setProjects(ps); setProjectsLoaded(true); });
   const loadLimits = () => fetchLimits().then(setLimits).catch(() => {});
   const saveLimits = async (patch: Partial<Limits>) => {
@@ -80,7 +87,7 @@ export function useBoardData() {
     });
   }, []);
 
-  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, saveLimits };
+  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath, saveLimits };
 }
 
 export type BoardData = ReturnType<typeof useBoardData>;

@@ -1,5 +1,6 @@
 import { Activity, CircleHelp, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
+import { PathField, canInit, usePathInspection } from "./PathField";
 import { ErrorBanner, Skeleton } from "./ui";
 import "./Sidebar.css";
 
@@ -21,7 +22,9 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
+  const [info, setInfo] = usePathInspection(path);
   useEffect(() => { if (loaded && projects.length === 0) setAdding(true); }, [loaded, projects.length]);
+  useEffect(() => { if (info && !info.error && !name.trim()) setName(info.path.split("/").pop() ?? ""); }, [info]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -57,11 +60,11 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
       ))}
       {adding ? (
         <form className="add-proj" onSubmit={submit}>
-          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" />
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/absolute/path/to/repo" />
+          <PathField autoFocus value={path} onChange={setPath} info={info} setInfo={setInfo} />
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Project name" />
           {error && <ErrorBanner onDismiss={() => setError("")}>{error}</ErrorBanner>}
           <div className="row">
-            <button className="primary" type="submit" disabled={!name.trim() || !path.trim()}>Create</button>
+            <button className="primary" type="submit" disabled={!name.trim() || !path.trim() || !!info?.error || canInit(info)}>Create</button>
             {projects.length > 0 && <button type="button" className="quiet" onClick={() => { setAdding(false); setError(""); }}>Cancel</button>}
           </div>
         </form>
