@@ -22,6 +22,12 @@ Each agent session runs in its own git worktree under `~/.my-task-tracker/worktr
 - A session that ends with a clean worktree has the worktree removed; the branch keeps the work (`releaseWorktree`).
 - Deleting a task, or the cleanup sweep, saves uncommitted changes to a patch under `~/.my-task-tracker/` and then removes the worktree and its local branch. Ignored content such as `node_modules` is removed with the worktree and never ends up in the patch.
 
+## Permissions
+
+- Claude Code runs with `--permission-mode auto` plus a per-session settings file, `~/.my-task-tracker/sessions/<session id>.settings.json`, passed with `--settings` (`src/sessions/permissions.ts`). Its `permissions.allow` list holds prefix-scoped Bash rules so the agent can clean up after itself without a prompt: `rm`, `rm -r`, `rm -f`, `rm -rf`, `mv` and `git worktree remove [--force]` on paths under the worktree root, the session's own worktree, `~/.my-task-tracker/orphans`, `~/.my-task-tracker/patches` and `~/.my-task-tracker/sessions`; and `git worktree prune`, `git branch -D task/*` and `git branch -d task/*`, both bare and as `git -C <project path> ...`. Each root is listed as written, as its real path and with `~`, since rules match the literal command text.
+- Nothing else is widened: a delete or move outside those roots, or `branch -D` on a non-`task/` branch, still goes through Claude Code's default policy. Prefix rules match only the start of a command, so `rm -rf <worktree> /elsewhere` would also pass; the roots are tracker-owned, so the exposure is limited to what the tracker itself creates.
+- Codex runs with `--dangerously-bypass-approvals-and-sandbox`, so it needs no allowlist.
+
 ## Setup cost
 
 Measured on 2026-12-18 on macOS arm64 with Node 24.22.3, npm 11.19.1 and git 2.51.2, for this repository's 326 packages. `npm ci` always deletes `node_modules` first, so a repeated `npm ci` costs the same as a first install with a warm cache.
@@ -42,4 +48,4 @@ Reproduce with `node scripts/bench-worktree-setup.mjs [repo] [--offline]`; it cr
 - git 2.x with worktree support. The worktree root must be writable and must not already hold an unregistered directory for the task.
 - macOS and Linux. Windows paths are not handled by the launch or cleanup code.
 
-Verification: `npx vitest run test/sessions/isolation.test.ts test/sessions/clone.test.ts` covers two concurrent worktrees with different package versions, edits to a cloned copy, legacy symlinks, per-worktree Vite caches, a failed checkout, cleanup and the clone preconditions.
+Verification: `npx vitest run test/sessions/isolation.test.ts test/sessions/clone.test.ts test/sessions/permissions.test.ts` covers two concurrent worktrees with different package versions, edits to a cloned copy, legacy symlinks, per-worktree Vite caches, a failed checkout, cleanup, the clone preconditions and the generated permission rules.
