@@ -58,7 +58,7 @@ it("keeps saved planner and Run models independent behind compact agent/model bu
     const view = document.querySelector('.menu-panel[aria-label="View"]')!;
     expect(view.textContent).toContain("Hide empty columns");
     expect(view.querySelector('.hide-empty input[type="checkbox"]')).not.toBeNull();
-    expect([...view.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Collapse all", "Reset view", "Clean upworktrees and branches"]);
+    expect([...view.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Collapse all", "Reset view", "Open folderno editor CLI on PATH", "Reveal in file manager", "Copy path", "Clean upworktrees and branches"]);
     trigger("View").click();
     await vi.waitFor(() => expect(document.querySelector('.menu-panel[aria-label="View"]')).toBeNull());
     await openPanel("Planner agent and model");

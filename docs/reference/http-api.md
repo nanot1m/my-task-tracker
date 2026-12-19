@@ -10,6 +10,8 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `GET /api/stream` | SSE: a new snapshot whenever the database changes |
 | `GET\|POST /api/settings` | scheduler limits |
 | `GET /api/tools` | resolved external tools with install hints |
+| `GET /api/editors` | editor CLIs found on `PATH` (`code`, `cursor`, `idea`, `webstorm`, `zed`, `subl`) |
+| `POST /api/open {path, editor?}`, `POST /api/open {path, reveal: true}` | open a project checkout or task worktree in an editor, or reveal it in the file manager; other paths are refused |
 | `GET /api/codex-models` | models reported by the Codex CLI |
 | `GET /api/agents/graph`, `GET /api/agents/stream` | agent session graph, once or live |
 | `GET /api/workflow-templates` | built-in workflow templates |
@@ -43,6 +45,8 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `GET /api/tasks/:id` | task with events |
 | `GET /api/tasks/:id/activity`, `…/conversation`, `…/polls`, `…/changes`, `…/file?path=` | timeline, chat, polls, branch diff summary, artifact file preview |
 | `DELETE /api/tasks/:id` | delete with subtasks, worktree and branch |
+| `GET\|POST /api/tasks/:id/worktree` | worktree path and whether it exists; `POST` creates it from the task branch |
+| `POST /api/tasks/:id/open {editor?}` | open the task worktree in an editor |
 | `POST /api/tasks/:id/status {status, message?, cascade?}` | set status |
 | `POST /api/tasks/:id/move {status?, before?, cascade?}` | reorder or move |
 | `POST /api/tasks/:id/claim`, `…/answer {message}` | take, or answer a question |

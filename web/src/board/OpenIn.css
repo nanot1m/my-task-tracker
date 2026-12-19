@@ -1,0 +1,6 @@
+.open-in { display: inline-flex; }
+.open-in > button { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.open-in > button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.open-in-more { padding: 0 var(--sp-1); border-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.open-in-more .lucide { width: var(--sp-3); height: var(--sp-3); color: var(--muted); }
+.open-in-menu button:disabled { opacity: .5; }

@@ -67,7 +67,7 @@ test("in review with an open PR offers merge and resolve when conflicted", () =>
 });
 
 test("done card offers reopen; resolve only when its PR has conflicts", () => {
-  expect(availableActions(task({ status: "done" }))).toEqual(["new", "subtask", "reopen", "delete"]);
+  expect(availableActions(task({ status: "done" }))).toEqual(["new", "subtask", "reopen", "delete", "open"]);
   expect(availableActions(task({ status: "done", artifacts: [pr("open", true)] }))).toContain("resolve");
 });
 
@@ -84,7 +84,7 @@ test("reorder actions depend on the position within the column", () => {
 
 test("help bar lists one entry per key in order and keys resolve to actions", () => {
   const ids = availableActions(task());
-  expect(helpBar(ids)).toBe("n New task  N New subtask  R Run  m Ready  t Take  d Done  x Cancel  D Delete  > Move right");
+  expect(helpBar(ids)).toBe("n New task  N New subtask  R Run  m Ready  t Take  d Done  x Cancel  D Delete  > Move right  e Open in editor");
   expect(actionForKey("R", ids)).toBe("run");
   expect(actionForKey("m", availableActions(task({ status: "todo" })))).toBe("backlog");
   expect(actionForKey("M", ids)).toBeNull();
@@ -124,6 +124,7 @@ test("perform hits the existing task endpoints", async () => {
   await perform(api, { action: "up", task: t, column: { tasks: [task({ id: "a" }), t], index: 1 } });
   await perform(api, { action: "down", task: t, column: { tasks: [t, task({ id: "b" })], index: 0 } });
   await perform(api, { action: "down", task: t, column: { tasks: [t], index: 0 } });
+  await perform(api, { action: "open", task: t });
   expect(calls).toEqual([
     { path: "/api/tasks/t1/launch", body: { agent: "codex", model: "gpt-5" } },
     { path: "/api/tasks/t1/launch", body: { agent: "claude" } },
@@ -142,6 +143,7 @@ test("perform hits the existing task endpoints", async () => {
     { path: "/api/tasks/t1/status", body: { status: "done" } },
     { path: "/api/tasks/t1/move", body: { before: "a" } },
     { path: "/api/tasks/t1/move", body: { before: null } },
+    { path: "/api/tasks/t1/open", body: {} },
   ]);
 });
 

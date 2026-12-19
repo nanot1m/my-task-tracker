@@ -18,6 +18,7 @@ import { Actor, TaskLink } from "./CardMeta";
 import { CardTitle } from "./CardTitle";
 import { COLUMNS } from "./Column";
 import { Log } from "./Log";
+import { OpenIn, useWorktree } from "./OpenIn";
 import { WorkflowChip } from "./WorkflowChip";
 import { conflictLabel, latestPr } from "./pr";
 import { AutoMergeToggle, PickupBadge, QueuedBadge } from "./StatusChips";
@@ -114,6 +115,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
     refresh();
     return () => { stop = true; clearTimeout(timer); };
   }, [tab, t.id, live]);
+  const { worktree, create } = useWorktree(t.id, true, s?.id ?? "");
   const pr = latestPr(t);
   const branch = changes?.branch ?? "task/" + t.id;
   const branchUrl = changes?.url ?? pr?.url.replace(/\/pull\/.*$/, "/tree/" + branch);
@@ -156,6 +158,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
         {t.workflow_run && <WorkflowProgress taskId={t.id} run={t.workflow_run} />}
         <Question t={t} />
         <TaskActions t={t} all={parents} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
+        {worktree && <div className="actions worktree"><OpenIn path={worktree.path} missing={!worktree.exists} onCreate={create} /><small className="path" title={worktree.path}>{worktree.exists ? worktree.branch ?? "detached" : "no worktree"}</small></div>}
         <div className="task-tabs">
           {["Activity", "Changes", "Logs"].map(name => <button key={name} aria-pressed={tab === name} onClick={() => select(name)}>{name}</button>)}
         </div>

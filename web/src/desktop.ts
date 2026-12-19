@@ -5,6 +5,8 @@ import { toggleTheme } from "./theme";
 export interface DesktopBridge {
   setBadge(count: number): void;
   pickFolder?(defaultPath?: string): Promise<string | null>;
+  openPath?(path: string): Promise<string>;
+  revealPath?(path: string): Promise<void>;
   onNavigate(cb: (page: PageKey) => void): void;
   onToggleTheme(cb: () => void): void;
 }

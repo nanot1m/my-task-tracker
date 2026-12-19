@@ -11,6 +11,7 @@ import type { BoardData } from "./hooks/useBoardData";
 import type { BoardView } from "./hooks/useBoardView";
 import { useAgentModel } from "./hooks/useLaunch";
 import { useProjectCleanup } from "./hooks/useProjectCleanup";
+import { OpenInItems, useEditorChoice, useEditors } from "./OpenIn";
 import { backlogCandidates, cancelCandidates, deleteCandidates, readyCandidates, runCandidates, takeCandidates } from "./selection";
 import { TaskComposer, type ComposerHandle } from "./TaskComposer";
 import "../board.css";
@@ -171,6 +172,8 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
   const { projects, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath } = data;
   const { query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, group, setGroup, attention, setAttention, hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetView } = view;
   const cleanup = useProjectCleanup(active);
+  const editors = useEditors();
+  const [editor, setEditor] = useEditorChoice();
   return (
     <div className="toolbar">
       <div className="toolbar-row">
@@ -226,6 +229,8 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
                   close();
                 }}><span className="icon"><RotateCcw /></span><span className="label">Reset view</span></button>
               </div>
+              {active && <div className="group"><OpenInItems path={active.path} missing={false} editors={editors} choice={editor} onChoose={setEditor}
+                item={(text, icon, onClick, o = {}) => <button key={text} disabled={o.disabled} onClick={() => { close(); onClick(); }}><span className="icon">{icon}</span><span className="label">{text}</span><span className="hint">{o.hint ?? ""}</span></button>} /></div>}
               {active && <div className="group">
                 <button onClick={() => { close(); cleanup.open(); }}><span className="icon"><Brush /></span><span className="label">Clean up</span><span className="hint">worktrees and branches</span></button>
               </div>}
