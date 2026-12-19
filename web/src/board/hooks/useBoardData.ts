@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchProjects, updateProject } from "../../api/projects";
 import { openStream } from "../../api/stream";
 import { fetchLimits, updateLimits } from "../../api/settings";
 import type { Project } from "../../Sidebar";
 import type { Limits, Task } from "../../types";
+import { apply, reconcile, useOverlay } from "../optimistic";
 
 export function useBoardData() {
-  const [all, setAll] = useState<Task[] | null>(null);
+  const [snapshot, setSnapshot] = useState<Task[] | null>(null);
+  const overlay = useOverlay();
+  const all = useMemo(() => snapshot && apply(snapshot, overlay), [snapshot, overlay]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -71,7 +74,9 @@ export function useBoardData() {
     loadProjects();
     return openStream("/api/stream", {
       message: (data) => {
-        setAll(JSON.parse(data));
+        const tasks = JSON.parse(data) as Task[];
+        reconcile(tasks);
+        setSnapshot(tasks);
         setConnected(true);
         loadProjects();
         loadLimits();

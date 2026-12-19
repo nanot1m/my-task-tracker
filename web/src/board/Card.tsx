@@ -63,7 +63,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         }
         if (e.key === "Enter" && e.target === e.currentTarget) { e.preventDefault(); onSelect(t.id); return; }
         const toggle = e.target === e.currentTarget && e.key.toLowerCase() === "m" && !e.metaKey && !e.ctrlKey && !e.altKey && !live ? readyToggle(t) : null;
-        if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }); }
+        if (toggle) { e.preventDefault(); task(t.id, "status", { status: toggle.status }, { status: toggle.status }); }
       }}>
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">

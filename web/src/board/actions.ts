@@ -6,7 +6,7 @@ import { prNumber, unmergedPr } from "./pr";
 export function markDone(t: Task) {
   const pr = unmergedPr(t);
   if (pr && !confirm(`Finish the task without merging PR #${prNumber(pr.url)}? This leaves the PR unchanged. Cancel to keep the task in review.`)) return;
-  return task(t.id, "status", { status: "done" });
+  return task(t.id, "status", { status: "done" }, { status: "done" });
 }
 
 export async function deleteTask(t: Task) {

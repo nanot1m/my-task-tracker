@@ -1,3 +1,4 @@
+import { begin, type Patch } from "../board/optimistic";
 import { showToast } from "../toast";
 import type { ConversationItem, Poll, Run } from "../types";
 
@@ -23,10 +24,16 @@ const announceMove = (id: string, data: Record<string, unknown>) => {
     undo: () => { for (const target of [id, ...moved]) post(`/api/tasks/${target}/status`, { status: previous, cascade: false }); },
   });
 };
-export const task = (id: string, action: string, body: object = {}) => request(`/api/tasks/${id}/${action}`, body).then(({ error, data }) => {
-  if (error) alert(error);
-  else if (action === "status" || action === "move") announceMove(id, data);
-});
+const VERBS: Record<string, string> = { status: "move the task", move: "move the task", claim: "take the task", unassign: "unassign the task", "auto-merge": "change auto-merge", launch: "start the agent" };
+// The patch renders at once; the server snapshot confirms it, and an error rolls it back with a toast.
+export const task = (id: string, action: string, body: object = {}, patch?: Patch) => {
+  const op = begin(id, patch);
+  return request(`/api/tasks/${id}/${action}`, body).then(({ error, data }) => {
+    if (error) { op.rollback(); showToast({ text: `Could not ${VERBS[action] ?? action.replace(/-/g, " ")}: ${error}` }); return; }
+    op.settle();
+    if (action === "status" || action === "move") announceMove(id, data);
+  });
+};
 
 export const createTask = (body: object) => post("/api/tasks", body);
 

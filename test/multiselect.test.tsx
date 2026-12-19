@@ -22,6 +22,7 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     if (init?.method === "DELETE") { deletes.push(url); return Promise.resolve(new Response("{}", { status: 200 })); }
     if (init?.method === "POST") {
       posts.push({ url, body: JSON.parse(String(init.body)) });
+      if (url === "/api/tasks/b/status") return new Promise((r) => setTimeout(() => r(new Response(JSON.stringify({ error: "nope" }), { status: 400 })), 50));
       return Promise.resolve(new Response("{}", { status: 200 }));
     }
     return new Promise(() => {});
@@ -81,8 +82,12 @@ test("cards multi-select by modifier click, marquee and shift+arrows, and bulk a
     expect(bar()!.style.left).toBe("400px");
     expect(document.body.contains(bar())).toBe(true);
     expect(host.querySelector(".toolbar .bulk-bar")).toBeNull();
-    // Clicks on card controls do not change the selection.
+    // Clicks on card controls do not change the selection; the card moves at once and comes back when the server refuses.
     await click(card("b").querySelector("button.move")!);
+    expect(card("b").closest(".column")!.classList.contains("backlog")).toBe(true);
+    await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+    expect(card("b").closest(".column")!.classList.contains("todo")).toBe(true);
+    expect(host.querySelector(".toast")!.textContent).toContain("Could not move the task: nope");
     expect(pickedIds()).toEqual(["a", "b", "c"]);
     posts.length = 0;
 
