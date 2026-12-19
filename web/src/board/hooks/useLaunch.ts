@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import type { Agent } from "../../AgentModelPicker";
 import { post } from "../../api/tasks";
+import { begin } from "../optimistic";
 import type { Task } from "../../types";
 
 export const CodexModels = createContext<string[]>([]);
@@ -43,9 +44,10 @@ export function useLaunch(t: Task) {
   const launch = async (action = "launch") => {
     setError(null);
     setLaunching(true);
+    const op = begin(t.id, action === "launch" ? { status: "in_progress" } : {});
     const err = await post(`/api/tasks/${t.id}/${action}`, { agent: choice.agent, model: choice.model || undefined });
     setLaunching(false);
-    if (err) setError(`Launch failed: ${err}`);
+    if (err) { op.rollback(); setError(`Launch failed: ${err}`); } else op.settle();
   };
   return { ...choice, error, setError, launching, launch };
 }
