@@ -24,11 +24,11 @@ const until = async (cond: () => boolean, ms = 3000) => {
   expect(cond()).toBe(true);
 };
 
-// Run starts the session on the next tick; wait for it so later assertions see the slot taken.
+// Run starts the session on the next tick; wait for the record rather than a live process, which a fast fake may already have exited.
 const started = async (mgr: SessionManager, store: Store, actor: string, id: string, opts?: Parameters<SessionManager["run"]>[2]) => {
   mgr.run(actor, id, opts);
-  await until(() => store.activeSessions().some((s) => s.task_id === id));
-  return store.activeSessions().find((s) => s.task_id === id)!;
+  await until(() => store.sessionsForTask(id).length > 0);
+  return store.sessionsForTask(id)[0];
 };
 
 const setup = (body: string, opts: Partial<{ maxSessions: number; maxPerGoal: number; maxResolvers: number }> = {}) => {
