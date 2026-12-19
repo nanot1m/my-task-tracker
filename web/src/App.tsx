@@ -60,6 +60,11 @@ export function App() {
     const m = /^#\/(git|canvas|skills|workflows)\//.exec(location.hash);
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
+  // Deep links such as the task detail workflow chip name a project that may not be the current filter.
+  useEffect(() => {
+    const id = /^#\/(?:git|canvas|skills|workflows)\/([^/]+)/.exec(page0)?.[1];
+    if (id && id !== filter && projects.some((p) => p.id === id)) { setFilterState(id); localStorage.setItem("tt.project", id); }
+  }, [page0, projects]);
   const layout = useLayout();
   const { selectedId, closeTask, show } = layout;
   const routed = useRef(taskIdFromPath(location.pathname));
