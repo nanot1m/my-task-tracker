@@ -6,6 +6,7 @@ import type { PickEvent, Status, Task } from "../types";
 import { InfoTip, Tooltip, useTooltip } from "../ui";
 import { markDone } from "./actions";
 import { Card } from "./Card";
+import { positionBefore } from "./optimistic";
 import { groupTasks, nestTasks } from "./tasks";
 import "../board.css";
 
@@ -58,10 +59,10 @@ export function Column({ col, items, droppable, folded, group, byId, parents, ac
     if (from.status === col.status) {
       const i = items.findIndex((t) => t.id === id);
       if (before === id || items[i + 1]?.id === before || (before === null && i === items.length - 1)) return;
-      return task(id, "move", { before });
+      return task(id, "move", { before }, { position: positionBefore(items, before, id) });
     }
     if (col.status === "done") return markDone(from);
-    task(id, "move", { status: col.status, before });
+    task(id, "move", { status: col.status, before }, { status: col.status, position: positionBefore(items, before, id) });
   };
   const reorder = (id: string, direction: -1 | 1) => {
     const { roots, children } = nestTasks(items, parents);

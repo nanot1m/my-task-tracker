@@ -18,6 +18,7 @@ import { Actor, TaskLink } from "./CardMeta";
 import { CardTitle } from "./CardTitle";
 import { COLUMNS } from "./Column";
 import { Log } from "./Log";
+import { WorkflowChip } from "./WorkflowChip";
 import { conflictLabel, latestPr } from "./pr";
 import { AutoMergeToggle, PickupBadge, QueuedBadge } from "./StatusChips";
 import { FollowUp, PollView, Question } from "./TaskChat";
@@ -130,6 +131,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
         <h2><CardTitle title={t.title} /></h2>
         <ChildProgress parent={t} tasks={children} />
         <div className="order"><DependsOn t={t} all={parents} onOpen={onOpen} /></div>
+        <div className="order"><WorkflowChip t={t} project={project} /></div>
         <div className="meta">
         <span className={`status-pill ${t.status}`}>{col?.title ?? t.status}</span>
           <Actor id={t.assignee} />

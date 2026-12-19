@@ -1,6 +1,7 @@
 import { Fragment, type HTMLAttributes, type ReactNode, useEffect, useState } from "react";
 import { Ban, Bot, Check, Clock, Eye, GitPullRequest, Hourglass, Pencil, ThumbsUp, TriangleAlert, User, X, Zap } from "lucide-react";
 import { post, task } from "../api/tasks";
+import { usePending } from "./optimistic";
 import { ago } from "../format";
 import type { PrStatus, Task } from "../types";
 import { ErrorBanner } from "../ui";
@@ -56,9 +57,10 @@ export function PrStatusChip({ pr, url, autoMerge }: { pr: PrStatus | null; url:
 
 export function AutoMergeToggle({ t }: { t: Task }) {
   const inherited = t.auto_merge === null;
+  const busy = usePending(t.id);
   return (
     <label className="auto-merge" title={`Squash-merge this task's PR as soon as checks pass and there are no conflicts, without waiting for a review; only GitHub branch protection can hold it${inherited ? "\nCurrently following the project setting" : ""}`}>
-      <input type="checkbox" checked={t.auto_merge_effective} onChange={(e) => task(t.id, "auto-merge", { enabled: e.target.checked })} /> Auto-merge
+      <input type="checkbox" checked={t.auto_merge_effective} disabled={busy} onChange={(e) => task(t.id, "auto-merge", { enabled: e.target.checked }, { auto_merge: e.target.checked, auto_merge_effective: e.target.checked })} /> Auto-merge
     </label>
   );
 }
