@@ -128,3 +128,6 @@
 }
 .task-chat-input { flex-wrap: wrap; }
 .task-chat-input .format-hint { flex-basis: 100%; }
+.workflow-chip { display: inline-flex; align-items: center; gap: var(--sp-1-5); font-size: var(--fs-sm); color: var(--muted); }
+.workflow-chip a { color: var(--accent); }
+.workflow-chip select { height: var(--control-h); font-size: var(--fs-sm); }

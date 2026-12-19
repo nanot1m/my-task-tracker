@@ -54,7 +54,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const isId = (v: unknown): v is string => typeof v === "string" && /^[\w-]{1,64}$/.test(v);
 
 // Which outgoing conditions make sense on a node: a branch on test results needs a test node to have run.
-const CONDITIONS_BY_NODE: Partial<Record<NodeType, ConditionKind[]>> = {
+export const CONDITIONS_BY_NODE: Partial<Record<NodeType, ConditionKind[]>> = {
   test: ["always", "tests_passed", "tests_failed"],
   open_pr: ["always", "pr_mergeable", "pr_not_mergeable"],
   resolve_conflicts: ["always", "pr_mergeable", "pr_not_mergeable"],
