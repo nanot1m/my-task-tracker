@@ -850,6 +850,36 @@ describe("SessionManager", () => {
     expect(store.events(t.id).map((e) => e.body).some((b) => b.includes("orphan"))).toBe(false);
   });
 
+  it("checks out the task branch in a registered worktree left detached", async () => {
+    const { dir, store, mgr } = setup("true");
+    const { repo, t, wt } = orphanRepo(dir, store);
+    execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", wt]);
+    writeFileSync(join(wt, "keep.txt"), "untracked");
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    expect(execFileSync("git", ["-C", repo, "worktree", "list", "--porcelain"]).toString()).toContain(`branch refs/heads/task/${t.id}`);
+    expect(existsSync(join(wt, "keep.txt"))).toBe(true);
+    expect(store.events(t.id).map((e) => e.body).some((b) => b.includes("orphan"))).toBe(false);
+  });
+
+  it("moves a registered worktree aside when its local changes block the branch switch", async () => {
+    const { dir, store, mgr } = setup("true");
+    const { repo, t, wt } = orphanRepo(dir, store);
+    writeFileSync(join(repo, "a.txt"), "base");
+    execFileSync("git", ["-C", repo, "add", "a.txt"]);
+    execFileSync("git", ["-C", repo, "commit", "-q", "-m", "base"]);
+    execFileSync("git", ["-C", repo, "worktree", "add", "-q", "--detach", wt, "HEAD~1"]);
+    writeFileSync(join(wt, "a.txt"), "conflicting");
+    const s = mgr.launch(t.id);
+    await until(() => store.getSession(s.id).status === "exited");
+    expect(store.getSession(s.id).cwd).toBe(wt);
+    const moved = store.events(t.id).map((e) => e.body).find((b) => b.startsWith("moved orphaned worktree directory"));
+    const target = moved!.slice(moved!.indexOf(" to ") + 4);
+    expect(readFileSync(join(target, "a.txt"), "utf8")).toBe("conflicting");
+    expect(execFileSync("git", ["-C", repo, "worktree", "list"]).toString()).toContain(target);
+  });
+
   it("reconciles orphaned task directories on startup", () => {
     const { dir, store, cfg } = setup("true");
     const { t, wt, unregister } = orphanRepo(dir, store);
