@@ -15,6 +15,7 @@ export interface Task {
   position: number;
   auto_merge: boolean | null;
   auto_merge_effective: boolean;
+  workflow_id: string | null;
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;

@@ -1,6 +1,6 @@
 import { gitInit, inspectPath, listFolders } from "../folders.js";
 import { planSweep, runSweep } from "../sessions/cleanup.js";
-import { StoreError } from "../store/types.js";
+import { StoreError } from "../store.js";
 import { json, notAllowed, readBody, type Resource } from "./context.js";
 
 const TOGGLES = ["auto-merge", "auto-resolve", "reserve-chat-slot", "auto-update-main"] as const;
@@ -17,7 +17,7 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
     const body = await readBody(req);
     return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
   }
-  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|path|cleanup)$/.exec(path);
+  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|default-workflow|path|cleanup)$/.exec(path);
   if (!m) return false;
   const project = store.resolveProject(decodeURIComponent(m[1]!));
   const action = m[2]!;
@@ -37,6 +37,10 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
     return json(res, 200, store.setPath(project.id, info.path));
   }
   if (action === "update-command") return json(res, 200, store.setUpdateCommand(project.id, typeof body.command === "string" ? body.command : null));
+  if (action === "default-workflow") {
+    if (body.workflow_id !== null && typeof body.workflow_id !== "string") throw new StoreError("workflow_id must be a string or null");
+    return json(res, 200, store.setDefaultWorkflow(project.id, body.workflow_id));
+  }
   if (action === "codex-model") return json(res, 200, store.setCodexModel(project.id, typeof body.model === "string" ? body.model : null));
   const enabled = body.enabled === true;
   switch (action as typeof TOGGLES[number]) {
