@@ -25,7 +25,6 @@ const announceMove = (id: string, data: Record<string, unknown>) => {
   });
 };
 const VERBS: Record<string, string> = { status: "move the task", move: "move the task", claim: "take the task", unassign: "unassign the task", "auto-merge": "change auto-merge", launch: "start the agent" };
-// The patch renders at once; the server snapshot confirms it, and an error rolls it back with a toast.
 export const task = (id: string, action: string, body: object = {}, patch?: Patch) => {
   const op = begin(id, patch);
   return request(`/api/tasks/${id}/${action}`, body).then(({ error, data }) => {
