@@ -14,6 +14,8 @@ const nodeTypes = { step: StepNode };
 const edgeTypes = { step: StepEdge };
 const SAVE_DELAY = 800;
 const DRAG_TYPE = "application/x-tt-step";
+const FIT_VIEW = { padding: 0.15, minZoom: 0.5, maxZoom: 1 };
+const REFIT_DELAY = 120;
 type Selection = { kind: "node" | "edge"; id: string } | null;
 type SaveState = "saved" | "dirty" | "saving" | "invalid" | "error";
 
@@ -46,6 +48,21 @@ function Editor({ workflow, skills, isDefault, onSaved, onSetDefault, onError }:
   const [preview, setPreview] = useState<Workflow | null>(null);
   const saved = useRef(workflow.document);
   const flow = useReactFlow();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  // Side panels and the chat pane resize the canvas; fitView otherwise runs only on mount and leaves the graph clipped.
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let first = true;
+    const observer = new ResizeObserver(() => {
+      if (first) { first = false; return; }
+      clearTimeout(timer);
+      timer = setTimeout(() => { void flow.fitView(FIT_VIEW); }, REFIT_DELAY);
+    });
+    observer.observe(el);
+    return () => { observer.disconnect(); clearTimeout(timer); };
+  }, [flow]);
   const theme = useTheme();
   const doc = preview?.document ?? h.present;
   const errors = useMemo(() => workflowErrors(doc), [doc]);
@@ -150,8 +167,8 @@ function Editor({ workflow, skills, isDefault, onSaved, onSetDefault, onError }:
       </div>
       <div className="wf-body">
         <Palette />
-        <div className="wf-canvas" onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }} onDrop={onDrop}>
-          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} forceColorMode={theme} fitView fitViewOptions={{ padding: 0.15, minZoom: 0.5, maxZoom: 1 }} proOptions={{ hideAttribution: true }}
+        <div className="wf-canvas" ref={canvasRef} onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }} onDrop={onDrop}>
+          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} forceColorMode={theme} fitView fitViewOptions={FIT_VIEW} proOptions={{ hideAttribution: true }}
             nodesDraggable={!preview} nodesConnectable={!preview} elementsSelectable deleteKeyCode={preview ? null : ["Backspace", "Delete"]}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onDelete={onDelete} onPaneClick={() => setSel(null)} minZoom={0.2} maxZoom={2}>
             <Background gap={20} />
