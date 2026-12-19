@@ -1,0 +1,61 @@
+# Concepts
+
+## Projects
+
+A project is a repository on disk. Every root task belongs to one, subtasks inherit it, and agents run inside a worktree of that repository. Register one with `tt project add <name> <path>` or the **+** in the board sidebar. Per-project settings (planner agent and model, board access, auto-merge, auto-resolve, master auto-update, Codex model, default workflow) are described in [Configuration](configuration.md#project-settings).
+
+## Tasks and actors
+
+A task has a title, description, project, optional parent, assignee, status, artifacts (PR links, branches, files) and an event log. Every change is recorded with the actor who made it: `human:<name>` for people and `agent:<session>` for agents. The CLI uses `human:$USER` unless `--as` or `TT_ACTOR` says otherwise.
+
+Rules enforced by the store:
+
+- Task depth is capped at 4.
+- A task assigned to one actor cannot be claimed by another until released.
+- A question (`ask_human`) or poll (`ask_poll`) sets status `blocked`; any status change clears it from the inbox.
+- A GitHub pull request URL attached as an artifact moves the task to `in_review`.
+
+## Columns
+
+| Column | Status | Meaning |
+| --- | --- | --- |
+| Backlog | `backlog` | Parked work. Nothing here starts on its own. |
+| Todo | `todo` | Ready work. An unassigned card is picked up by an agent as soon as a slot is free. |
+| In progress | `in_progress` | Someone holds the task, or an agent is running or queued for a slot. |
+| In review | `in_review` | A pull request is open. The server polls GitHub and marks the task done once it merges. |
+| Needs human | `blocked` | An agent asked a question or opened a poll. |
+| Done | `done` | Finished. `cancelled` cards are also shown here. |
+
+Cards keep a manual order inside each column. Drag a card to a slot, press Alt+↑/↓ on a focused card, or use `tt move <id> [--before <id>] [--status <status>]`. New cards join at the bottom. The order is the priority: automatic pickup and child scheduling take the top card first. Reordering is not recorded in the event log.
+
+## Backlog versus Todo pickup
+
+- New tasks start in **Backlog**. `tt create --ready`, the **Ready for pickup** box in the New task dialog, or `status: "todo"` over the API or MCP put them straight into Todo.
+- Moving a card to **Todo** with no human assignee declares it ready. The scheduler launches an agent when a slot is free and moves the card to In progress. Moving a card straight to In progress queues it the same way.
+- Every unassigned Todo card says why it has not started: `ready for automatic pickup`, `waiting for a slot (3/3 running)`, `waiting on #<id>` for an unfinished dependency, or `ran before · move to Todo again to retry`.
+- A card that already ran is only picked up again after a human moves it back to Todo. Releasing, unassigning or answering an unassigned task returns it to Backlog, never to Todo.
+- A card taken by a person (**Take**, `tt claim`) is never picked up automatically.
+- Dragging a queued In progress card back to Todo cancels the pending launch. Move it to Backlog to keep it out of the queue.
+
+## Parents and children
+
+A task with subtasks is a goal. It never runs while any subtask is unfinished.
+
+- **Run** on a parent (or a Todo parent with subtasks) schedules its ready Todo children and leaves the parent where it is, showing `waiting on x of y subtasks`.
+- Moving a Backlog parent to Todo takes its unfinished, unassigned Backlog subtasks along, nested parents included, so they become eligible in dependency order. Moving a Todo parent back to Backlog returns its Todo subtasks and cancels their pending pickup. Done, cancelled, in-review, in-progress and person-held subtasks stay put. The board shows "Moved parent and n subtasks" with Undo; `cascade: false` on the status and move endpoints moves one card alone.
+- Setting a parent to In progress, or taking it, is refused while subtasks are unfinished.
+- When the last subtask is done or cancelled, the parent moves to Todo as `ready for verification` and gets a single verification session: the agent inspects the children's reports and diffs, runs tests and either sets the parent `in_review` or reports gaps and sets it `blocked`. It never modifies code.
+- Subtasks that share a column with their parent are listed inside the parent card (one level deep, collapsible, collapsed past five) with their own Run and Chat. Subtasks in other columns stay separate cards.
+
+Agent-created tasks nest under the task that spawned them: an agent that discovers follow-up work calls `create_task` with its own task as parent and leaves the new task unassigned.
+
+## Dependencies
+
+`depends_on` lists sibling tasks that must be done before a task is scheduled. Children run in dependency order, a waiting child says `waiting on #<id>`, and independent children run in parallel up to the per-goal cap. The task detail view numbers subtasks in that order with `after <task>` labels and lets you pick which siblings a task runs after. Set them with the detail view, `POST /api/tasks/:id/dependencies`, or the `set_dependencies` MCP tool.
+
+## Finishing and deleting
+
+- **Done** finishes a task. On a card with an open or closed-unmerged PR the board asks for confirmation and leaves the PR untouched. See [Pull request flow](pull-requests.md#done-without-merging).
+- **Cancel** keeps the card and its history.
+- **Delete** (card menu, detail view, `D` in `tt ui`, `tt delete`, `DELETE /api/tasks/:id`, `delete_task`) removes the task with its subtasks, events, polls and session records. It is refused while an agent runs on the task or a subtask. The task's worktree and local `task/<id>` branch are removed; a worktree created elsewhere, or a branch checked out there, is kept. The PR is left alone. Each deletion is recorded in the project's git events.
+- **Reopen** sends a finished card to Backlog.

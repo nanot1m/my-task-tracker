@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="166 1496 1378 948" width="1378" height="948" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<defs><marker id="head" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L10,5 L0,10 z" fill="#1e1e1e"/></marker></defs>
+<rect x="166" y="1496" width="1378" height="948" fill="#fff"/>
+<rect x="200" y="1658" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="545" y="1658" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="890" y="1658" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1235" y="1658" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="200" y="1873" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="545" y="1873" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="890" y="1873" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1235" y="1873" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="200" y="2088" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="545" y="2088" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="890" y="2088" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1235" y="2088" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="200" y="2303" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="545" y="2303" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="890" y="2303" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<rect x="1235" y="2303" width="270" height="104" rx="12" fill="#fff" stroke="#1e1e1e" stroke-width="2"/>
+<polyline points="478,1710 537,1710" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="823,1710 882,1710" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1168,1710 1227,1710" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="478,1925 537,1925" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="823,1925 882,1925" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1168,1925 1227,1925" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="478,2140 537,2140" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="823,2140 882,2140" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1168,2140 1227,2140" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="478,2355 537,2355" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="823,2355 882,2355" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<polyline points="1168,2355 1227,2355" fill="none" stroke="#1e1e1e" stroke-width="2" marker-end="url(#head)"/>
+<text x="200" y="1547" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">my-task-tracker  /  System design  •  Local Node.js server + SQLite</text>
+<text x="200" y="1627" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">01  Scheduling  /  A full queue waits for a slot. Moving back to Todo cancels the request.</text>
+<text x="335" y="1702" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Board or API</text><text x="335" y="1727" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Move to In Progress</text>
+<text x="680" y="1702" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">SQLite queue</text><text x="680" y="1727" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Unassigned tasks</text>
+<text x="1025" y="1702" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Session manager</text><text x="1025" y="1727" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Global + goal limits</text>
+<text x="1370" y="1702" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Claude or Codex</text><text x="1370" y="1727" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Isolated worktree</text>
+<text x="200" y="1842" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">02  Live updates  /  The server checks for database changes every 500 ms.</text>
+<text x="335" y="1917" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Agent or user</text><text x="335" y="1942" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">MCP · CLI · HTTP</text>
+<text x="680" y="1917" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">SQLite store</text><text x="680" y="1942" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Tasks + events</text>
+<text x="1025" y="1917" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Node.js server</text><text x="1025" y="1942" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Build snapshots</text>
+<text x="1370" y="1917" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">React via SSE</text><text x="1370" y="1942" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Board + agent graph</text>
+<text x="200" y="2057" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">03  Project chat  /  Each project has its own conversation and pending messages.</text>
+<text x="335" y="2132" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Chat composer</text><text x="335" y="2157" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Send message</text>
+<text x="680" y="2132" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Chat hub</text><text x="680" y="2157" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Queue if busy</text>
+<text x="1025" y="2132" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Planner session</text><text x="1025" y="2157" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Process next turn</text>
+<text x="1370" y="2132" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Chat via SSE</text><text x="1370" y="2157" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Stream response</text>
+<text x="200" y="2272" font-size="20" font-weight="600" text-anchor="start" fill="#1e1e1e">04  Pull requests  /  Review checks run every minute by default. Open PRs stay in review.</text>
+<text x="335" y="2347" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Task in review</text><text x="335" y="2372" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Linked PR</text>
+<text x="680" y="2347" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Review watcher</text><text x="680" y="2372" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Query GitHub</text>
+<text x="1025" y="2347" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Merge confirmed</text><text x="1025" y="2372" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">by GitHub</text>
+<text x="1370" y="2347" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">SQLite store</text><text x="1370" y="2372" font-size="20" font-weight="400" text-anchor="middle" fill="#1e1e1e">Mark task done</text>
+</svg>

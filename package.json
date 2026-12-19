@@ -28,6 +28,8 @@
     "serve": "node dist/server.js",
     "test": "node scripts/lint-file-length.mjs && vitest run",
     "lint": "node scripts/lint-file-length.mjs",
+    "docs:mcp": "node scripts/gen-mcp-docs.mjs",
+    "docs:check": "node scripts/gen-mcp-docs.mjs --check && node scripts/check-docs-links.mjs",
     "typecheck": "tsc --noEmit",
     "dev:desktop": "node electron/scripts/dev.mjs",
     "build:desktop": "npm run build && npm run build:web && npm --prefix electron run dist",

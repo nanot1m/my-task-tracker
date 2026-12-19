@@ -1,0 +1,68 @@
+# CLI
+
+`tt` talks to the SQLite database directly. Commands marked *board server* call the HTTP API at `TT_SERVER_URL` instead. `tt-serve` starts the server, `tt-mcp` the MCP server.
+
+## Global options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--db <path>` | `TT_DB` or `~/.my-task-tracker/tasks.db` | SQLite file |
+| `--as <actor>` | `TT_ACTOR` or `human:$USER` | actor recorded on changes, for example `human:alice` or `agent:session-123` |
+| `--json` | | machine-readable output |
+
+## Projects
+
+| Command | Meaning |
+| --- | --- |
+| `tt project add <name> <path>` | register a repository as a project |
+| `tt project list` | list projects |
+| `tt project cleanup <name> [-y] [--dry-run]` | remove worktrees and task branches left behind by finished tasks; uncommitted changes are saved as patches first |
+
+## Settings
+
+| Command | Meaning |
+| --- | --- |
+| `tt settings` | show scheduler settings |
+| `tt settings set [--max-sessions N] [--max-per-goal N] [--max-resolvers N]` | change them (1..20); a running server applies the change immediately |
+
+## Tasks
+
+| Command | Meaning |
+| --- | --- |
+| `tt create <title> [-d <text>] [-P <project>] [-p <parent id>] [-a <actor>] [--ready] [--auto-merge\|--no-auto-merge]` | create a task; `--ready` starts it in Todo instead of Backlog |
+| `tt list [-s <status>] [-a <actor>] [-P <project>] [--mine]` | list tasks in board order |
+| `tt tree [id]` | tasks as a tree, optionally under one root |
+| `tt show <id>` | a task with its event log |
+| `tt claim <id>` | take a task and mark it in progress |
+| `tt release <id>` | give a task back |
+| `tt unassign <id>` | clear the assignee |
+| `tt update <id> <message>` | post a progress update |
+| `tt status <id> <status> [-m <text>]` | set status: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `cancelled` |
+| `tt move <id> [-s <status>] [--before <id>]` | reorder within a column or drop into another; omit `--before` for the bottom |
+| `tt done <id> [-m <text>]` | mark done |
+| `tt delete <id>` | permanently delete a task and its subtasks; removes the task worktree and local branch, keeps any PR |
+| `tt auto-merge <id> on\|off` | merge the task's PR automatically once checks pass |
+| `tt artifact <id> <url> [-l <label>]` | attach a PR, branch or file link; a GitHub PR URL moves the task to review |
+| `tt ask <id> <question>` | block a task on a human answer |
+| `tt inbox` | open questions from agents |
+
+## Agents and board
+
+| Command | Meaning |
+| --- | --- |
+| `tt launch <id> [--agent claude\|codex] [--model <id>]` | start an agent on a task (*board server*) |
+| `tt ui [-P <project>]` | interactive terminal board (*board server*); see [Terminal board](../tui.md) |
+
+## Examples
+
+```sh
+tt create "Ship the board" -P my-app
+tt create "Build card component" -p <goal-id>
+tt --as agent:s1 claim <id>
+tt --as agent:s1 update <id> "scaffolded component"
+tt --as agent:s1 artifact <id> https://github.com/o/r/pull/7 -l PR
+tt --as agent:s1 ask <id> "dark mode too?"
+tt inbox
+tt tree
+tt done <id>
+```
