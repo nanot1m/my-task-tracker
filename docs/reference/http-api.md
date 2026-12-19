@@ -32,6 +32,8 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `POST /api/projects/:ref/chat {message}`, `GET …/chat/stream`, `GET …/chat/queue`, `POST …/chat/reset`, `GET\|PUT …/chat/planner` | planner chat |
 | `POST /api/projects/:ref/shell {command, cwd?, timeoutMs?}` | run a maintenance command (shell access level) |
 | `GET\|POST /api/projects/:ref/workflows` | list or create workflows |
+| `GET\|POST /api/projects/:ref/skills`, `PUT\|DELETE …/skills/:id`, `POST …/skills/:id/enable {enabled}` | project skills |
+| `GET /api/skills[?project=<ref>]`, `GET /api/skills/:id` | presets and project skills, one skill with its files |
 
 ## Tasks
 

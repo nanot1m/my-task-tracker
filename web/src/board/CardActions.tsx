@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Ban, CheckCheck, Ellipsis, Hourglass, RotateCcw, ScrollText, Square, Trash2, TriangleAlert, UserMinus, UserPlus, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, CheckCheck, Ellipsis, Hourglass, LoaderCircle, RotateCcw, ScrollText, Square, Trash2, TriangleAlert, UserMinus, UserPlus, Zap } from "lucide-react";
 import { session } from "../api/sessions";
 import { post, removeTask, task } from "../api/tasks";
 import { Popover } from "../popover";
@@ -8,18 +8,20 @@ import { ErrorBanner } from "../ui";
 import { deleteTask, markDone } from "./actions";
 import { useLaunch } from "./hooks/useLaunch";
 import { LaunchControl } from "./LaunchControl";
+import { usePending } from "./optimistic";
 import { latestPr } from "./pr";
 import { movingWith, readyToggle } from "./tasks";
 import "../dialogs.css";
 
 export function SecondaryActions({ t, menu = false }: { t: Task; menu?: boolean }) {
   const item = (label: string, hint: string, icon: ReactNode) => menu ? <><span className="icon">{icon}</span><span className="label">{label}</span><span className="hint">{hint}</span></> : label;
+  const busy = usePending(t.id);
   return <>
-    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" onClick={() => task(t.id, "claim")}>{item("Take", "assign to me", <UserPlus />)}</button>}
-    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" onClick={() => task(t.id, "unassign")}>{item("Unassign", "clear assignee", <UserMinus />)}</button>}
-    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" onClick={() => task(t.id, "status", { status: "done" })}>{item("Mark done", "without merging PR", <CheckCheck />)}</button>}
+    {(t.status === "backlog" || t.status === "todo") && !t.assignee && <button className="quiet" disabled={busy} onClick={() => task(t.id, "claim")}>{item("Take", "assign to me", <UserPlus />)}</button>}
+    {(!t.session || t.session.status === "exited") && t.assignee && t.status !== "done" && t.status !== "cancelled" && <button className="quiet" disabled={busy} onClick={() => task(t.id, "unassign", {}, { assignee: null })}>{item("Unassign", "clear assignee", <UserMinus />)}</button>}
+    {t.status !== "done" && t.status !== "cancelled" && t.status !== "in_review" && <button className="quiet" disabled={busy} onClick={() => task(t.id, "status", { status: "done" }, { status: "done" })}>{item("Mark done", "without merging PR", <CheckCheck />)}</button>}
     {t.status !== "done" && t.status !== "cancelled" && (
-      <button className={menu ? "danger" : "quiet"} onClick={() => task(t.id, "status", { status: "cancelled" })}>{item("Cancel task", "", <Ban />)}</button>
+      <button className={menu ? "danger" : "quiet"} disabled={busy} onClick={() => task(t.id, "status", { status: "cancelled" }, { status: "cancelled" })}>{item("Cancel task", "", <Ban />)}</button>
     )}
   </>;
 }
@@ -38,7 +40,7 @@ export function CardMenu({ t, log, toggleLog }: { t: Task; log: boolean; toggleL
   if (live && t.session!.status === "paused") groups.push(<button key="resume" onClick={() => session(t.session!.id, "resume")}><span className="icon"><Zap /></span><span className="label">Resume agent</span></button>);
   if (live) groups.push(<button key="stop" className="danger" onClick={() => session(t.session!.id, "stop")}><span className="icon"><Square /></span><span className="label">Stop agent</span></button>);
   if (t.session) groups.push(<button key="log" onClick={toggleLog}><span className="icon"><ScrollText /></span><span className="label">{log ? "Hide log" : "Show log"}</span><span className="hint">agent output</span></button>);
-  if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
+  if (t.status === "done" || t.status === "cancelled") groups.push(<button key="reopen" onClick={() => task(t.id, "status", { status: "backlog" }, { status: "backlog" })}><span className="icon"><RotateCcw /></span><span className="label">Reopen</span><span className="hint">back to backlog</span></button>);
   return (
     <div className="card-menu"
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
@@ -82,6 +84,7 @@ export function TaskActions({ t, all, card = false, subtasks = 0, pendingSubtask
     if (err) setError(`Merge failed: ${err}`);
   };
   const s = t.session;
+  const busy = usePending(t.id);
   const live = s !== null && s.status !== "exited";
   const waitingOnChildren = pendingSubtasks > 0 && (t.status === "backlog" || t.status === "todo");
   const toggle = live ? null : readyToggle(t, movingWith(t, all));
@@ -95,16 +98,16 @@ export function TaskActions({ t, all, card = false, subtasks = 0, pendingSubtask
   if (showRun && t.status !== "done" && s?.exit_reason === "lost") row.push(<button key="resume-lost" disabled={launching} title="Continue the previous session in its worktree" onClick={() => launch("resume")}>Resume</button>);
   if (showRun) row.push(<LaunchControl key="launch" label={t.status === "done" ? "Resolve conflicts" : "Run"} agent={agent} model={model} models={models} launching={launching}
     onLaunch={() => launch(t.status === "done" ? "resolve" : "launch")} onChange={pick} />);
-  if (toggle) row.push(<button key="move" className="move" title={toggle.title} onClick={() => task(t.id, "status", { status: toggle.status })}>
-    {toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
+  if (toggle) row.push(<button key="move" className="move" title={toggle.title} disabled={busy} aria-busy={busy || undefined} onClick={() => task(t.id, "status", { status: toggle.status }, { status: toggle.status })}>
+    {busy ? <LoaderCircle className="spin" /> : toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
   </button>);
   if (t.status === "in_review" && canMerge && pr.conflicts && !live && t.conflict_resolution !== "resolving") row.push(<button key="retry" disabled={launching || merging} title="Queue an automatic resolve attempt now, even though master has not moved since the last one" onClick={() => launch("retry-resolve")}>Retry resolve now</button>);
   if (t.status === "in_review" && canMerge) row.push(<button key="merge" className="primary" disabled={merging} onClick={merge}>{merging ? "Merging…" : "Merge PR"}</button>);
-  if (t.status === "in_review") row.push(<button key="done" disabled={merging} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>Done</button>);
+  if (t.status === "in_review") row.push(<button key="done" disabled={merging || busy} aria-busy={busy || undefined} title={pr && pr.pr?.state !== "merged" ? "Finishes the task without merging the PR" : undefined} onClick={() => markDone(t)}>{busy && <LoaderCircle className="spin" />}Done</button>);
   if (canMerge && pr.conflicts && (live || t.status !== "done") && t.status !== "cancelled") row.push(<button key="resolve" disabled={live || launching || merging} onClick={() => launch("resolve")}>Resolve conflicts</button>);
   if (!card) {
     row.push(<SecondaryActions key="secondary" t={t} />);
-    if (t.status === "done" || t.status === "cancelled") row.push(<button key="reopen" className="quiet" onClick={() => task(t.id, "status", { status: "backlog" })}>Reopen</button>);
+    if (t.status === "done" || t.status === "cancelled") row.push(<button key="reopen" className="quiet" disabled={busy} onClick={() => task(t.id, "status", { status: "backlog" }, { status: "backlog" })}>Reopen</button>);
     row.push(<button key="delete" className="quiet danger" disabled={live} title={live ? "Stop the running agent first" : "Permanently delete this task"} onClick={() => setDeleting(true)}>Delete</button>);
   }
   return (

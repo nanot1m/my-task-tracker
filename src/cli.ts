@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { Command } from "commander";
-import { resolve } from "node:path";
+import { basename } from "node:path";
+import { gitInit, inspectPath } from "./folders.js";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { dataDir, defaultActor, defaultDbPath, serverUrl } from "./config.js";
 import { deleteTask } from "./delete.js";
@@ -40,9 +41,26 @@ const out = (opts: Opts, data: unknown, text: () => string) =>
   console.log(opts.json ? JSON.stringify(data, null, 2) : text());
 
 const project = program.command("project").description("manage projects");
-project.command("add <name> <path>").description("register a repository as a project")
-  .action((name: string, path: string) =>
-    withStore((s, _actor, opts) => { const p = s.addProject(name, resolve(path)); out(opts, p, () => `${p.id}  ${p.name}  ${p.path}`); })());
+project.command("add <path> [name]").description("register a repository as a project (name defaults to the folder name)")
+  .option("--init", "run git init when the folder is not a repository yet")
+  .action(async (first: string, second: string | undefined, o: { init?: boolean }) => {
+    const opts = program.opts<Opts>();
+    const store = new Store(opts.db);
+    try {
+      // The original order was `add <name> <path>`; keep it working when only the second argument looks like a path.
+      const [path, name] = second && !first.includes("/") && second.includes("/") ? [second, first] : [first, second];
+      const info = o.init ? await gitInit(path, store.projects()) : await inspectPath(path, store.projects());
+      if (info.error) throw new StoreError(info.error);
+      const p = store.addProject(name ?? basename(info.path), info.path);
+      out(opts, { ...p, branch: info.branch, remote: info.remote }, () => `${p.id}  ${p.name}  ${p.path}\nbranch: ${info.branch ?? "-"}  remote: ${info.remote ?? "-"}`);
+    } catch (e) {
+      if (!(e instanceof StoreError)) throw e;
+      console.error(`error: ${e.message}`);
+      process.exitCode = 1;
+    } finally {
+      store.close();
+    }
+  });
 project.command("list").description("list projects")
   .action(() =>
     withStore((s, _actor, opts) => { const ps = s.projects(); out(opts, ps, () => ps.map((p) => `${p.id}  ${p.name.padEnd(20)} ${p.path}`).join("\n") || "no projects"); })());

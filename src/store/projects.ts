@@ -12,6 +12,8 @@ export class ProjectStore {
     if (!n) throw new StoreError("project name is required");
     if (!path.startsWith("/")) throw new StoreError("project path must be absolute");
     if (this.findProject(n)) throw new StoreError(`project ${n} already exists`);
+    const taken = this.projects().find((p) => p.path === path.replace(/\/+$/, ""));
+    if (taken) throw new StoreError(`path already registered as ${taken.name}`);
     const id = newId();
     this.db.prepare("INSERT INTO projects (id, name, path, created_at) VALUES (?, ?, ?, ?)").run(id, n, path.replace(/\/+$/, ""), now());
     return this.getProject(id);
@@ -53,6 +55,16 @@ export class ProjectStore {
   setAutoUpdateMain(id: string, on: boolean): Project {
     this.getProject(id);
     this.db.prepare("UPDATE projects SET auto_update_main = ? WHERE id = ?").run(on ? 1 : 0, id);
+    return this.getProject(id);
+  }
+
+  setPath(id: string, path: string): Project {
+    this.getProject(id);
+    if (!path.startsWith("/")) throw new StoreError("project path must be absolute");
+    const clean = path.replace(/\/+$/, "");
+    const taken = this.projects().find((p) => p.id !== id && p.path === clean);
+    if (taken) throw new StoreError(`path already registered as ${taken.name}`);
+    this.db.prepare("UPDATE projects SET path = ? WHERE id = ?").run(clean, id);
     return this.getProject(id);
   }
 

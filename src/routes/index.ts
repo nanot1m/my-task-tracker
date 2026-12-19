@@ -10,8 +10,9 @@ import { polls } from "./polls.js";
 import { sessions } from "./sessions.js";
 import { tasks } from "./tasks.js";
 import { workflows } from "./workflows.js";
+import { skills } from "./skills.js";
 
-const resources: Resource[] = [system, projects, git, shell, canvas, chat, polls, sessions, tasks, workflows];
+const resources: Resource[] = [system, projects, skills, git, shell, canvas, chat, polls, sessions, tasks, workflows];
 
 export const handleApi = async (ctx: AppContext, req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");

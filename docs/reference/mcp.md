@@ -21,6 +21,8 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`add_artifact`](#add_artifact)
 - [`ask_human`](#ask_human)
 - [`ask_poll`](#ask_poll)
+- [`list_skills`](#list_skills)
+- [`get_skill`](#get_skill)
 - [`read_canvas`](#read_canvas)
 - [`list_workflows`](#list_workflows)
 - [`get_workflow`](#get_workflow)
@@ -196,6 +198,27 @@ Access level: `manage`
 | `question` | string | yes |  |
 | `options` | string[] | yes | at least 2 items |
 | `multi` | boolean | no |  |
+
+### `list_skills`
+
+List skills: vendored presets (Matt Pocock's skills, read-only) and the project's custom skills. With a project (name or id), each entry says whether it is enabled there; enabled skills are installed into every agent worktree for that project (.claude/skills for Claude Code, .agents/skills plus an AGENTS.md section for Codex).
+
+Access level: `read` · read-only
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `project` | string | no |  |
+
+### `get_skill`
+
+Read a skill's SKILL.md body and the list of its supporting files. Ids come from list_skills (preset:<name> or project:<id>).
+
+Access level: `read` · read-only
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `id` | string | yes |  |
+| `project` | string | no |  |
 
 ### `read_canvas`
 

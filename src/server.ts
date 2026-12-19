@@ -88,11 +88,13 @@ const { autoMerger, cleaner, prStatus, mainUpdater, onMerged } = startWatchers(s
   cleanupMs: ms("TT_CLEANUP_MS", 24 * 60 * 60 * 1000),
 }, broadcast, (projectId) => gitCache.invalidate(store.getProject(projectId).path));
 
+// Launching a session runs git and the package manager synchronously, so clients get the snapshot before scheduling starts.
+const scheduleSoon = () => setImmediate(() => { try { sessions.schedule(); } catch (e) { console.error(e); } });
 let lastVersion = store.dataVersion();
 setInterval(() => {
-  sessions.schedule();
   const v = store.dataVersion();
   if (v !== lastVersion) { lastVersion = v; autoMerger.tick(); cleaner.tick(); broadcast(); }
+  scheduleSoon();
 }, 500).unref();
 
 const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
@@ -106,7 +108,7 @@ createServer(async (req, res) => {
   try {
     if (path.startsWith("/api/")) {
       await handleApi(ctx, req, res, path);
-      if (req.method === "POST" || req.method === "DELETE") { sessions.schedule(); broadcast(); }
+      if (req.method === "POST" || req.method === "DELETE") { broadcast(); scheduleSoon(); }
     } else if (vite) vite.middlewares(req, res, () => { res.writeHead(404); res.end(); });
     else await serveStatic(WEB_DIR, res, path);
   } catch (e) {

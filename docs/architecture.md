@@ -19,7 +19,8 @@ Both diagrams are exported from the project's own canvas with `scripts/export-ca
 
 | Path | What |
 | --- | --- |
-| `src/server.ts`, `src/routes/` | HTTP API and SSE streams, one resource module per area (tasks, projects, sessions, chat, polls, canvas, git, shell, workflows, system) |
+| `src/server.ts`, `src/routes/` | HTTP API and SSE streams, one resource module per area (tasks, projects, sessions, chat, polls, canvas, git, shell, workflows, skills, system) |
+| `skills/vendor/` | pinned copy of the preset skills library |
 | `src/store/` | SQLite schema, tasks, board snapshots, scheduling entries, sessions, polls, pull requests, canvases, workflows |
 | `src/sessions/` | launcher, scheduler and queue, worktree preparation, dependency clone and install, Claude permission files, prompts, cleanup |
 | `src/watchers/` | review poller, PR status, auto-merge, conflict auto-resolve, worktree cleaner |

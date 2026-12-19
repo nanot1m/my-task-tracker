@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { AGENT_NAMES, type Agent } from "../AgentModelPicker";
 import { createTask } from "../api/tasks";
 import { ModelPicker, useModels } from "../ModelPicker";
+import { PathField, usePathInspection } from "../PathField";
 import { usePersistedState } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Limits } from "../types";
@@ -27,7 +28,7 @@ function LimitInput({ label, title, value, onSave }: { label: string; title: str
 
 export interface ComposerHandle { open: () => void }
 
-export function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel }: {
+export function TaskComposer({ ref, active, projects, models, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath }: {
   ref?: Ref<ComposerHandle>;
   active?: Project;
   projects: Project[];
@@ -40,6 +41,7 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
   toggleAutoUpdateMain: (project: Project, enabled: boolean) => Promise<void>;
   setUpdateCommand: (project: Project, command: string) => Promise<void>;
   setCodexModel: (project: Project, model: string) => Promise<void>;
+  setPath: (project: Project, path: string) => Promise<void>;
 }) {
   const [destination, setDestination] = useState("");
   const project = active ?? (projects.length === 1 ? projects[0] : projects.find(p => p.id === destination));
@@ -123,6 +125,7 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
             </label>
           )}
           {project && <UpdateCommandInput key={`cmd-${project.id}`} project={project} save={setUpdateCommand} />}
+          {project && <ProjectPathInput key={`path-${project.id}`} project={project} save={setPath} />}
           {!active && projects.length > 1 && project &&
             <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>
@@ -154,5 +157,22 @@ function UpdateCommandInput({ project, save }: { project: Project; save: (p: Pro
         onChange={(e) => setValue(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />
       {error && <small role="alert">{error}</small>}
     </label>
+  );
+}
+
+function ProjectPathInput({ project, save }: { project: Project; save: (p: Project, path: string) => Promise<void> }) {
+  const [value, setValue] = useState(project.path);
+  const [info, setInfo] = usePathInspection(value === project.path ? "" : value);
+  const [error, setError] = useState("");
+  const commit = () => {
+    if (value.trim() === project.path || !info || info.error) return;
+    save(project, value.trim()).then(() => setError(""), (e: Error) => setError(e.message));
+  };
+  return (
+    <div className="update-command" title="Repository checkout the project's agents and git page work in">
+      Repository path
+      <PathField value={value} onChange={setValue} info={info} setInfo={setInfo} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } }} />
+      {error && <small role="alert">{error}</small>}
+    </div>
   );
 }

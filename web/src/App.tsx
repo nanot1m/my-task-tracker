@@ -18,6 +18,7 @@ import { repoOf } from "./markdown/render";
 import { CommandPalette } from "./CommandPalette";
 import { useDesktopBadge } from "./desktop";
 import { GitPage } from "./GitPage";
+import { SkillsPage } from "./SkillsPage";
 import { isTyping, shortcutFor, stepFocus, type Command } from "./keys";
 import { Divider, useLayout } from "./layout";
 import { useModels } from "./ModelPicker";
@@ -55,7 +56,7 @@ export function App() {
   const setFilter = (id: string) => {
     setFilterState(id);
     localStorage.setItem("tt.project", id);
-    const m = /^#\/(git|canvas)\//.exec(location.hash);
+    const m = /^#\/(git|canvas|skills)\//.exec(location.hash);
     if (m) location.hash = id ? `#/${m[1]}/${id}` : "";
   };
   const layout = useLayout();
@@ -167,7 +168,7 @@ export function App() {
     if (location.pathname !== taskPath(id)) history.pushState(null, "", taskPath(id));
     layout.show("detail", id);
   };
-  const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : "board";
+  const page: PageKey = active && page0 === `#/git/${active.id}` ? "git" : active && page0 === `#/canvas/${active.id}` ? "canvas" : active && page0 === `#/skills/${active.id}` ? "skills" : "board";
   const commands: Command[] = [
     { id: "create", label: "New task", hint: "C", run: () => composer.current?.open() },
     { id: "search", label: "Search tasks", hint: "/", run: focusSearch },
@@ -183,6 +184,7 @@ export function App() {
     ...(active ? [
       { id: "page-git", label: "Git", group: "Go to", run: () => { location.hash = `#/git/${active.id}`; } },
       { id: "page-canvas", label: "Canvas", group: "Go to", run: () => { location.hash = `#/canvas/${active.id}`; } },
+      { id: "page-skills", label: "Skills", group: "Go to", run: () => { location.hash = `#/skills/${active.id}`; } },
     ] : []),
     { id: "project-all", label: "All projects", group: "Project", run: () => setFilter("") },
     ...projects.map(p => ({ id: `project-${p.id}`, label: p.name, group: "Project", run: () => setFilter(p.id) })),
@@ -210,6 +212,7 @@ export function App() {
         </div>
       )}
       {page === "git" && active ? <GitPage project={active} onBack={() => { location.hash = ""; }} />
+      : page === "skills" && active ? <SkillsPage project={active} onBack={() => { location.hash = ""; }} />
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
         <Toolbar composer={composer} search={search} active={active} data={data} models={models} view={view} flagged={flagged.length} focusSearch={focusSearch} />

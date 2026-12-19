@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(".");
-const SKIP = new Set(["node_modules", "dist", "release", ".git", ".vite"]);
+const SKIP = new Set(["node_modules", "dist", "release", ".git", ".vite", "vendor"]);
 const files = [];
 const walk = (dir) => {
   for (const e of readdirSync(dir, { withFileTypes: true })) {

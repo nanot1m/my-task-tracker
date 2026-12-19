@@ -42,7 +42,7 @@ The dev watcher reinstalls dependencies when the manifests change, restarts the 
 1. Register a repository as a project:
 
    ```sh
-   tt project add my-app ~/dev/my-app
+   tt project add ~/dev/my-app
    ```
 
 2. Start the board server (skip with the desktop app or `npm run dev`):

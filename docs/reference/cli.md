@@ -14,7 +14,7 @@
 
 | Command | Meaning |
 | --- | --- |
-| `tt project add <name> <path>` | register a repository as a project |
+| `tt project add <path> [name] [--init]` | register a repository as a project; the name defaults to the folder name, `--init` runs `git init` when the folder is not a repository yet |
 | `tt project list` | list projects |
 | `tt project cleanup <name> [-y] [--dry-run]` | remove worktrees and task branches left behind by finished tasks; uncommitted changes are saved as patches first |
 

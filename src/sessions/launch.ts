@@ -12,6 +12,8 @@ import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resume
 import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
 import { orphanMessage, prepareWorktree, reconcileOrphans } from "./worktree.js";
 import { writeSessionSettings } from "./permissions.js";
+import { enabledSkillsFor } from "../skills/registry.js";
+import { installSkills } from "../skills/install.js";
 import type { DepsStatus } from "./deps.js";
 import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
 
@@ -148,11 +150,13 @@ export class ProcessLauncher implements Launcher {
     const model = o.model ?? (o.onResolved ? null : previous?.model) ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
     const actor = previous?.actor;
     const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, resolving: !!o.onResolved, ...(actor ? { actor } : {}) });
-    const text = o.messages === null
+    let text = o.messages === null
       ? initialPrompt(this.store, task, session.actor, o.branch, o.resumed)
       : o.onResolved
         ? resolvePrompt(task, session.actor, o.messages[0]!.text)
         : resumePrompt(task, session.actor, o.messages, !canResume);
+    const skills = project && o.branch ? this.installSkills(task.id, project.id, o.cwd, o.agent) : null;
+    if (skills && !canResume) text += `\n\n${skills}`;
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
     const settings = o.agent === "claude" ? writeSessionSettings(session.id, { worktreeDir: this.cfg.worktreeDir, cwd: o.cwd, repo: project?.path ?? null }) : null;
     const [bin, args] = this.command(o.agent, text, env, conversationId, canResume, model, settings);
@@ -201,6 +205,17 @@ export class ProcessLauncher implements Launcher {
     if (o.deps?.changes.length) this.install(task.id, session, o.cwd, o.deps, start);
     else start();
     return this.store.getSession(session.id);
+  }
+
+  // A failed install must not block the launch; the card says which skills are missing.
+  private installSkills(taskId: string, projectId: string, cwd: string, agent: Agent): string | null {
+    const skills = enabledSkillsFor(this.store, projectId);
+    try {
+      return installSkills(cwd, agent, skills);
+    } catch (e) {
+      this.store.update("system", taskId, `could not install skills ${skills.map((s) => s.name).join(", ")}: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
   }
 
   // The agent starts once its dependencies are in place; a failed install still starts it so it can repair the worktree.

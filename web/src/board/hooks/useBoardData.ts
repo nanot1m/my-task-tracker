@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchProjects, updateProject } from "../../api/projects";
 import { openStream } from "../../api/stream";
 import { fetchLimits, updateLimits } from "../../api/settings";
 import type { Project } from "../../Sidebar";
 import type { Limits, Task } from "../../types";
+import { apply, reconcile, useOverlay } from "../optimistic";
 
 export function useBoardData() {
-  const [all, setAll] = useState<Task[] | null>(null);
+  const [snapshot, setSnapshot] = useState<Task[] | null>(null);
+  const overlay = useOverlay();
+  const all = useMemo(() => snapshot && apply(snapshot, overlay), [snapshot, overlay]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -58,6 +61,13 @@ export function useBoardData() {
     setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
   };
 
+  const setPath = async (p: Project, path: string) => {
+    const r = await updateProject(p.id, "path", { path });
+    const body = (await r.json()) as Project & { error?: string };
+    if (!r.ok) throw new Error(body.error || "Try again.");
+    setProjects((ps) => ps.map((x) => (x.id === p.id ? body : x)));
+  };
+
   const loadProjects = () => fetchProjects().then((ps) => { setProjects(ps); setProjectsLoaded(true); });
   const loadLimits = () => fetchLimits().then(setLimits).catch(() => {});
   const saveLimits = async (patch: Partial<Limits>) => {
@@ -71,7 +81,9 @@ export function useBoardData() {
     loadProjects();
     return openStream("/api/stream", {
       message: (data) => {
-        setAll(JSON.parse(data));
+        const tasks = JSON.parse(data) as Task[];
+        reconcile(tasks);
+        setSnapshot(tasks);
         setConnected(true);
         loadProjects();
         loadLimits();
@@ -80,7 +92,7 @@ export function useBoardData() {
     });
   }, []);
 
-  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, saveLimits };
+  return { all, projects, projectsLoaded, connected, limits, addProject, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath, saveLimits };
 }
 
 export type BoardData = ReturnType<typeof useBoardData>;

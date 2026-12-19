@@ -1,6 +1,6 @@
 # Pages
 
-The web UI has four pages, switchable from the header or with `⌘/Ctrl+K`. In the desktop app `⌘1`–`⌘4` do the same.
+The web UI has five pages, switchable from the header or with `⌘/Ctrl+K`. In the desktop app `⌘1`–`⌘4` open the first four.
 
 ## Board
 
@@ -32,6 +32,12 @@ The server does not render PNGs, since Excalidraw's export needs a browser DOM. 
 ## Git
 
 `/#/git/<project>` shows the project checkout: current branch, status, recent commits, branches and worktrees, with fetch, stash and branch controls. Below it is the log of every git action the tracker took on your behalf: merges, master fast-forwards and skips, cleanups, deletions, `run_shell` commands and stash conflicts. A banner with **Pull now** appears when master could not be updated automatically. HTTP: `GET /api/projects/:ref/git`, `GET …/git/log`, `GET …/git/events`, `POST …/git/update-main`.
+
+## Skills
+
+A skill is a named Markdown instruction set (a `SKILL.md` with optional supporting files) that agents read when its description matches their work. `/#/skills/<project>` lists presets and the project's own skills, each with an enable checkbox and a preview; project skills are created and edited there in a Markdown editor. Presets are a pinned copy of [mattpocock/skills](https://github.com/mattpocock/skills) under `skills/vendor/mattpocock` (MIT; `SOURCE.json` records the commit), refreshed with `node scripts/update-vendored-skills.mjs [ref]`. Presets are read-only; project skills live in the database.
+
+Enabled skills are installed into the agent's worktree at launch and before each resume: Claude Code gets `.claude/skills/<name>/` plus a `# Skills` section in its prompt, Codex gets `.agents/skills/<name>/` and the same list in a managed block of `AGENTS.md`. Only folders the tracker wrote are removed when a skill is disabled, so skills committed in the repository are untouched. HTTP: `GET /api/skills[?project=<ref>]`, `GET /api/skills/:id`, `GET|POST /api/projects/:ref/skills`, `PUT|DELETE /api/projects/:ref/skills/:id`, `POST /api/projects/:ref/skills/:id/enable {enabled}`. MCP: `list_skills`, `get_skill`.
 
 ## Workflows
 

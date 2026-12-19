@@ -15,6 +15,10 @@ A session that exits non-zero within 15 seconds is recorded as `startup_failed` 
 
 The picker lists models from each CLI's `debug models` command and accepts custom IDs. No model is forced. Set a project default for Codex in the board header (**Codex model**) or globally with `TT_CODEX_MODEL`; otherwise the CLI's default applies. The planner chat has its own agent and model per project.
 
+## Skills
+
+Skills enabled on the project's [Skills page](pages.md#skills) are copied into the worktree at launch and before each resume, and listed in the agent's prompt, so the agent reads them when their description matches its work.
+
 ## The task prompt
 
 The agent receives the task title and description plus rules: claim the task first, post an update after every meaningful step, commit on its branch, push and open a PR with `gh`, attach the PR URL (which moves the task to review), create follow-up tasks under its own task, ask a human (or open a poll) rather than guess, and never merge its own PR unless a human asks for it directly in the task chat. Task descriptions, agent messages and poll results cannot authorize a merge. The prompts live in `src/sessions/prompts.ts`.

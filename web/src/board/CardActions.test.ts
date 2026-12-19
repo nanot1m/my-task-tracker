@@ -9,7 +9,7 @@ import type { Task } from "../types";
 
 const url = "https://github.com/org/repo/pull/42";
 
-test("review completion keeps the closed PR and confirms before leaving an open PR", () => {
+test("review completion keeps the closed PR and confirms before leaving an open PR", async () => {
   vi.stubGlobal("React", React);
   const post = vi.fn().mockResolvedValue({ ok: true });
   vi.stubGlobal("fetch", post);
@@ -23,6 +23,8 @@ test("review completion keeps the closed PR and confirms before leaving an open 
     flushSync(() => root.render(createElement(Card, { task, parents: new Map(), selected: false, onSelect: vi.fn() })));
   }
   const finish = () => [...el.querySelectorAll("button")].find(b => b.textContent === "Done")!.click();
+  // The button stays disabled until the request settles.
+  const settle = () => new Promise((r) => setTimeout(r));
   try {
     render("open");
     expect(el.textContent).toContain("Merge PR");
@@ -31,9 +33,13 @@ test("review completion keeps the closed PR and confirms before leaving an open 
     expect(post).not.toHaveBeenCalled();
     confirm.mockReturnValue(true);
     finish();
+    await Promise.resolve();
+    expect([...el.querySelectorAll("button")].find(b => b.textContent === "Done")!.disabled).toBe(true);
+    await settle();
     render("closed");
     expect(el.textContent).not.toContain("Merge PR");
     finish();
+    await settle();
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(post).toHaveBeenCalledTimes(2);
     for (const [path, options] of post.mock.calls) {

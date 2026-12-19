@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, screen, shell, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, utilityProcess, type MenuItemConstructorOptions, type UtilityProcess } from "electron";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
@@ -136,6 +136,12 @@ const buildMenu = () => {
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 };
+
+ipcMain.handle("desktop:pick-folder", async (_e, defaultPath: unknown) => {
+  if (!win) return null;
+  const r = await dialog.showOpenDialog(win, { properties: ["openDirectory", "createDirectory"], ...(typeof defaultPath === "string" && defaultPath ? { defaultPath } : {}) });
+  return r.canceled ? null : r.filePaths[0] ?? null;
+});
 
 ipcMain.on("desktop:badge", (_e, count: unknown) => {
   app.setBadgeCount(typeof count === "number" && count > 0 ? Math.floor(count) : 0);
