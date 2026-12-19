@@ -22,6 +22,7 @@ export const startWatchers = (store: Store, sessions: SessionManager, cfg: Watch
   const onMerged = (taskId: string) => void mainUpdater.afterMerge(taskId);
   const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); }, onMerged);
   sessions.onConflictResolved = (taskId) => void prStatus.refreshTask(taskId);
+  sessions.onPrCheck = (taskId) => void prStatus.refreshTask(taskId);
   setInterval(() => void prStatus.tick(), cfg.prPollMs).unref();
   setTimeout(() => void prStatus.tick(), 2000).unref();
   setInterval(() => checkReviews(store, broadcast, onMerged), cfg.reviewPollMs).unref();

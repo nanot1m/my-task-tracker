@@ -152,6 +152,42 @@ CREATE TABLE IF NOT EXISTS project_skills (
   skill TEXT NOT NULL,
   PRIMARY KEY (project_id, skill)
 );
+CREATE TABLE IF NOT EXISTS workflow_runs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  workflow_id TEXT NOT NULL,
+  workflow_name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  document TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'running',
+  current TEXT,
+  iterations TEXT NOT NULL DEFAULT '{}',
+  outputs TEXT NOT NULL DEFAULT '{}',
+  message TEXT,
+  started_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS workflow_runs_task ON workflow_runs(task_id);
+CREATE TABLE IF NOT EXISTS workflow_steps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+  task_id TEXT NOT NULL REFERENCES tasks(id),
+  node TEXT NOT NULL,
+  type TEXT NOT NULL,
+  label TEXT NOT NULL,
+  attempt INTEGER NOT NULL DEFAULT 1,
+  session_id TEXT,
+  status TEXT NOT NULL DEFAULT 'running',
+  outcome TEXT,
+  detail TEXT,
+  result TEXT,
+  started_at TEXT NOT NULL,
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS workflow_steps_run ON workflow_steps(run_id);
 CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;

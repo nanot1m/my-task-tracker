@@ -39,7 +39,7 @@ export class AutoResolver implements ConflictResolver {
     const base = this.store.prStatuses().get(normalizeUrl(url))?.base_oid ?? "unknown";
     this.store.recordConflict("system", taskId, `auto-resolve started (base ${base}) ${url}`);
     try {
-      return this.launcher.launch(taskId, { onResolved: () => this.onResolved(taskId) });
+      return this.launcher.launch(taskId, { onResolved: () => this.onResolved(taskId) }) as Session;
     } catch (e) {
       this.store.recordConflict("system", taskId, `auto-resolve failed: ${e instanceof Error ? e.message : String(e)} (${url})`);
       return null;

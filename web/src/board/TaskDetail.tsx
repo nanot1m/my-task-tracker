@@ -22,6 +22,7 @@ import { conflictLabel, latestPr } from "./pr";
 import { AutoMergeToggle, PickupBadge, QueuedBadge } from "./StatusChips";
 import { FollowUp, PollView, Question } from "./TaskChat";
 import { orderChildren, siblingsOf } from "./tasks";
+import { WorkflowProgress } from "./WorkflowProgress";
 import "../detail.css";
 
 function RunLog({ run, focused }: { run: Run; focused: boolean }) {
@@ -150,6 +151,7 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
           {conflictLabel(pr.pr) && <div>{conflictLabel(pr.pr)} · GitHub reported conflicts with the base branch {ago(pr.pr.fetched_at)}.</div>}
           {pr.pr.error && <div>PR refresh failed · {pr.pr.error}</div>}
         </div>}
+        {t.workflow_run && <WorkflowProgress taskId={t.id} run={t.workflow_run} />}
         <Question t={t} />
         <TaskActions t={t} all={parents} subtasks={children.length} pendingSubtasks={children.filter((c) => c.status !== "done" && c.status !== "cancelled").length} onDeleted={onClose} />
         <div className="task-tabs">

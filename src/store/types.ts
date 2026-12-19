@@ -3,7 +3,7 @@ import type { WorkflowDocument } from "../workflow.js";
 export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "artifact_removed", "needs_human", "poll", "answer", "message", "merge", "conflict"] as const;
+export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "artifact_removed", "needs_human", "poll", "answer", "message", "merge", "conflict", "step"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -34,6 +34,54 @@ export interface Workflow {
 }
 
 export interface WorkflowVersion { workflow_id: string; version: number; actor: string; created_at: string }
+
+export const RUN_STATUSES = ["running", "waiting", "done", "failed", "cancelled"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+export const STEP_STATUSES = ["running", "waiting", "done", "failed", "skipped"] as const;
+export type StepStatus = (typeof STEP_STATUSES)[number];
+
+// ok is the step's own verdict (exit code, agent outcome); outcome is the agent- or runner-reported label edges branch on.
+export interface StepResult { ok: boolean; outcome: string | null; exit_code: number | null; detail: string | null }
+
+export interface RunOutputs { tests_passed?: boolean; answer?: string; pr_mergeable?: boolean; outcome?: string }
+
+export interface WorkflowRun {
+  id: string;
+  task_id: string;
+  workflow_id: string;
+  workflow_name: string;
+  version: number;
+  document: WorkflowDocument;
+  actor: string;
+  options: { agent?: Agent; model?: string };
+  status: RunStatus;
+  current: string | null;
+  iterations: Record<string, number>;
+  outputs: RunOutputs;
+  message: string | null;
+  started_at: string;
+  updated_at: string;
+  ended_at: string | null;
+}
+
+export interface WorkflowStep {
+  id: number;
+  run_id: string;
+  task_id: string;
+  node: string;
+  type: string;
+  label: string;
+  attempt: number;
+  session_id: string | null;
+  status: StepStatus;
+  outcome: string | null;
+  detail: string | null;
+  result: StepResult | null;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface RunView extends WorkflowRun { steps: WorkflowStep[] }
 
 export interface ProjectSkill {
   id: string;
@@ -183,6 +231,7 @@ export interface BoardTask extends Task {
   poll: Poll | null;
   session: Session | null;
   conflict_resolution: "resolving" | "manual" | null;
+  workflow_run: RunView | null;
 }
 
 export const MAX_AUTO_RESOLVE_ATTEMPTS = 2;

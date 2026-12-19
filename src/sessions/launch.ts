@@ -8,14 +8,15 @@ import { missingToolMessage } from "../tools.js";
 import { loggedOutcome, sessionLogPath, startupError } from "../log.js";
 import { releaseWorktree } from "./cleanup.js";
 import { assertLaunchable, assertModel } from "./guards.js";
-import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt } from "./prompts.js";
+import { AGENT_NAMES, conflictInstructions, initialPrompt, resolvePrompt, resumePrompt, taskPrompt } from "./prompts.js";
 import { installDeps, retryGuidance, signalGroup, type InstallHandle } from "./install.js";
 import { orphanMessage, prepareWorktree, reconcileOrphans } from "./worktree.js";
 import { writeSessionSettings } from "./permissions.js";
-import { enabledSkillsFor } from "../skills/registry.js";
+import { allSkills, enabledSkillsFor } from "../skills/registry.js";
 import { installSkills } from "../skills/install.js";
 import type { DepsStatus } from "./deps.js";
-import type { CapCheck, FollowUp, LaunchOptions, Launcher, SessionConfig } from "./types.js";
+import type { CapCheck, FollowUp, Launched, LaunchOptions, Launcher, SessionConfig, StepOptions } from "./types.js";
+import type { WorkflowRunner } from "../workflow/runner.js";
 
 export interface LaunchHooks {
   // Called after a session's process has exited and its worktree was released.
@@ -25,7 +26,7 @@ export interface LaunchHooks {
 
 interface SpawnRequest {
   cwd: string; branch: string | null; resumed: boolean; deps: DepsStatus | null; agent: Agent; model?: string | null;
-  parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void; lost?: Session | null;
+  parentSessionId: string | null; messages: FollowUp[] | null; previous?: Session | null; onResolved?: () => void; lost?: Session | null; step?: StepOptions;
 }
 
 const resumeNote = (lost: Session) => `resumed ${AGENT_NAMES[lost.agent]} as session ${lost.id} after a server restart`;
@@ -45,6 +46,7 @@ export class ProcessLauncher implements Launcher {
   private adopted = new Set<string>();
   private stopping = new Set<string>();
   readonly cfg: SessionConfig;
+  runner: WorkflowRunner | null = null;
 
   constructor(private store: Store, cfg: SessionConfig, private caps: CapCheck, private hooks: LaunchHooks) {
     mkdirSync(dirname(sessionLogPath("x")), { recursive: true });
@@ -105,11 +107,15 @@ export class ProcessLauncher implements Launcher {
     return session;
   }
 
-  launch(taskId: string, opts: LaunchOptions = {}): Session {
+  launch(taskId: string, opts: LaunchOptions = {}): Launched {
     const parentSessionId = opts.parent ?? null;
     assertModel(opts.model);
     const agent: Agent = opts.agent ?? "claude";
     const task = assertLaunchable(this.store, taskId, !!opts.onResolved);
+    if (!opts.onResolved && !opts.step && this.runner) {
+      const run = this.runner.start(taskId, { agent: opts.agent, model: opts.model });
+      if (run) return this.store.sessionsForTask(taskId).findLast((s) => s.actor === run.actor) ?? this.store.get(taskId);
+    }
     this.caps.checkCaps(taskId, !!opts.onResolved);
     const url = opts.onResolved && this.store.pullRequest(taskId);
     if (opts.onResolved && (!url || !task.project_id || !this.store.board().find(t => t.id === taskId)?.artifacts.some(a => a.url === url && a.conflicts))) {
@@ -122,8 +128,10 @@ export class ProcessLauncher implements Launcher {
       const text = conflictInstructions(url, branch);
       return this.spawn(task, { cwd, branch, resumed, deps, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
     }
-    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed, deps });
+    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed, deps, step: opts.step });
   }
+
+  checkoutDir(task: Task): string { return this.checkout(task).cwd; }
 
   resume(task: Task, messages: FollowUp[], lost: Session | null = null): Session {
     this.caps.checkCaps(task.id, false);
@@ -148,14 +156,16 @@ export class ProcessLauncher implements Launcher {
     const conversationId = canResume ? previous!.conversation_id : o.agent === "claude" ? randomUUID() : null;
     const project = task.project_id ? this.store.getProject(task.project_id) : null;
     const model = o.model ?? (o.onResolved ? null : previous?.model) ?? (o.agent === "codex" ? project?.codex_model || this.cfg.codexModel || null : null);
-    const actor = previous?.actor;
+    const actor = o.step?.actor ?? previous?.actor;
     const session = this.store.createSession(task.id, o.cwd, { parentId: o.parentSessionId, agent: o.agent, model, conversationId, resolving: !!o.onResolved, ...(actor ? { actor } : {}) });
-    let text = o.messages === null
-      ? initialPrompt(this.store, task, session.actor, o.branch, o.resumed)
-      : o.onResolved
-        ? resolvePrompt(task, session.actor, o.messages[0]!.text)
-        : resumePrompt(task, session.actor, o.messages, !canResume);
-    const skills = project && o.branch ? this.installSkills(task.id, project.id, o.cwd, o.agent) : null;
+    let text = o.step
+      ? `${taskPrompt(task, session.actor, o.branch, o.resumed)}\n\n${o.step.prompt}`
+      : o.messages === null
+        ? initialPrompt(this.store, task, session.actor, o.branch, o.resumed)
+        : o.onResolved
+          ? resolvePrompt(task, session.actor, o.messages[0]!.text)
+          : resumePrompt(task, session.actor, o.messages, !canResume);
+    const skills = project && o.branch ? this.installSkills(task.id, project.id, o.cwd, o.agent, o.step?.skills ?? []) : null;
     if (skills && !canResume) text += `\n\n${skills}`;
     const env = { TT_ACTOR: session.actor, TT_DB: this.cfg.dbPath };
     const settings = o.agent === "claude" ? writeSessionSettings(session.id, { worktreeDir: this.cfg.worktreeDir, cwd: o.cwd, repo: project?.path ?? null }) : null;
@@ -180,7 +190,7 @@ export class ProcessLauncher implements Launcher {
         if (early) {
           const err = startupError(session.id);
           this.store.update("system", task.id, `${AGENT_NAMES[o.agent]} failed to start (exit ${code})${err ? `: ${err}` : ""}`);
-        } else if (t.assignee === session.actor && t.status === "in_progress") {
+        } else if (t.assignee === session.actor && t.status === "in_progress" && !o.step) {
           this.store.update("system", task.id, `agent session exited with code ${code ?? "?"} before finishing`);
         }
         if (o.onResolved) {
@@ -208,8 +218,14 @@ export class ProcessLauncher implements Launcher {
   }
 
   // A failed install must not block the launch; the card says which skills are missing.
-  private installSkills(taskId: string, projectId: string, cwd: string, agent: Agent): string | null {
+  private installSkills(taskId: string, projectId: string, cwd: string, agent: Agent, extra: string[]): string | null {
     const skills = enabledSkillsFor(this.store, projectId);
+    if (extra.length) {
+      const known = allSkills(this.store, projectId);
+      const missing = extra.filter((name) => !known.some((s) => s.name === name || s.id === name));
+      if (missing.length) this.store.update("system", taskId, `workflow step asks for unknown skills: ${missing.join(", ")}`);
+      for (const s of known) if ((extra.includes(s.name) || extra.includes(s.id)) && !skills.some((k) => k.name === s.name)) skills.push(s);
+    }
     try {
       return installSkills(cwd, agent, skills);
     } catch (e) {

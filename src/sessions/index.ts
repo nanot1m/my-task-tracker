@@ -6,10 +6,13 @@ import { ProcessLauncher } from "./launch.js";
 import { LaunchQueue } from "./queue.js";
 import { Scheduler, type QueuedLaunch } from "./scheduler.js";
 import { agentGraph, conversation, type AgentGraphView, type ConversationItem } from "./views.js";
-import type { FollowUp, LaunchOptions, SessionConfig } from "./types.js";
+import type { FollowUp, Launched, LaunchOptions, SessionConfig } from "./types.js";
+import { WorkflowRunner, type StepAction } from "../workflow/runner.js";
+import { runCommand } from "../workflow/command.js";
 
 export { AGENT_NAMES } from "./prompts.js";
-export type { SessionConfig, LaunchOptions } from "./types.js";
+export type { SessionConfig, LaunchOptions, Launched } from "./types.js";
+export { isSession } from "./types.js";
 export type { QueuedLaunch } from "./scheduler.js";
 export type { AgentNode, AgentGraphView, ConversationItem } from "./views.js";
 
@@ -19,14 +22,25 @@ export class SessionManager {
   private launcher: ProcessLauncher;
   private scheduler: Scheduler;
   private resolver: AutoResolver;
+  private runner: WorkflowRunner;
+  onPrCheck: (taskId: string) => void = () => {};
 
   constructor(private store: Store, cfg: SessionConfig, onChange: () => void) {
     this.onChange = onChange;
     this.queue = new LaunchQueue(store, () => ({ max_sessions: cfg.maxSessions, max_per_goal: cfg.maxPerGoal, max_resolvers: cfg.maxResolvers ?? 1 }));
     this.launcher = new ProcessLauncher(store, cfg, this.queue, {
       onChange,
-      onExit: (taskId) => { onChange(); this.flushPending(taskId); },
+      onExit: (taskId) => { onChange(); this.runner.tick(); this.flushPending(taskId); },
     });
+    this.runner = new WorkflowRunner(store, {
+      launchStep: (task, step) => this.launcher.launch(task.id, { agent: step.agent, model: step.model, step: { prompt: step.prompt, actor: step.actor, skills: step.skills } }) as Session,
+      stopSession: (id) => { try { this.launcher.signal(id, "stop"); } catch { /* already gone */ } },
+      checkout: (task) => this.launcher.checkoutDir(task),
+      runCommand,
+      refreshPr: (taskId) => this.onPrCheck(taskId),
+      onChange,
+    });
+    this.launcher.runner = this.runner;
     this.resolver = new AutoResolver(store, this.launcher);
     this.scheduler = new Scheduler(store, {
       launcher: this.launcher,
@@ -40,10 +54,11 @@ export class SessionManager {
   set onConflictResolved(fn: (taskId: string) => void) { this.resolver.onResolved = fn; }
   get onConflictResolved() { return this.resolver.onResolved; }
 
-  launch(taskId: string, opts: LaunchOptions = {}): Session { return this.launcher.launch(taskId, opts); }
-  run(actor: string, id: string, opts: LaunchOptions = {}): Session | Task | QueuedLaunch { return this.scheduler.run(actor, id, opts); }
+  launch(taskId: string, opts: LaunchOptions = {}): Launched { return this.launcher.launch(taskId, opts); }
+  run(actor: string, id: string, opts: LaunchOptions = {}): Launched | QueuedLaunch { return this.scheduler.run(actor, id, opts); }
   cancelQueued(actor: string, id: string): Task { return this.scheduler.cancelQueued(actor, id); }
-  schedule(): Session[] { return this.scheduler.schedule(); }
+  schedule(): Session[] { this.runner.tick(); return this.scheduler.schedule(); }
+  workflowStep(actor: string, taskId: string, action: StepAction) { return this.runner.control(actor, taskId, action); }
   waiting(): string[] { return this.scheduler.waiting(); }
   isQueued(id: string, order?: string[]): boolean { return this.scheduler.isQueued(id, order); }
   queuedState(id: string, active?: Session[], order?: string[]): string | null { return this.scheduler.queuedState(id, active, order); }
@@ -82,6 +97,9 @@ export class SessionManager {
   // Hands text to the task's agent without logging it; the caller has already recorded the event.
   deliver(taskId: string, text: string, human = false, eventId: number | null = null): { session: Session | null; queued: boolean } {
     const task = this.store.get(taskId);
+    const run = this.store.activeRun(taskId);
+    // The runner reads human answers itself and starts the next step; waking the last step agent would run it twice.
+    if (run && this.store.openStep(run.id)?.type === "ask_human" && eventId === null) return { session: null, queued: false };
     const last = this.store.sessionsForTask(taskId).at(-1);
     const live = !!last && last.status !== "exited";
     if (live || !this.queue.hasSlot(taskId, undefined, true)) {

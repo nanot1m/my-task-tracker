@@ -15,6 +15,7 @@ import { NestedSubtasks } from "./NestedSubtasks";
 import { conflictLabel, latestPr, prNumber } from "./pr";
 import { AutoMergeToggle, Chip, PickupBadge, PrStatusChip, QueuedBadge, RunState } from "./StatusChips";
 import { TaskChat, Question } from "./TaskChat";
+import { WorkflowProgress } from "./WorkflowProgress";
 import { pickupHint, readyToggle } from "./tasks";
 import "../card.css";
 
@@ -84,6 +85,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
         </div>
       )}
       <ChildProgress parent={t} tasks={subtasks} />
+      {t.workflow_run && <WorkflowProgress taskId={t.id} run={t.workflow_run} compact />}
       {nested.length > 0 && <NestedSubtasks parent={t} children={nested} selectedId={selectedId} onSelect={onSelect} onReorder={onReorder} line={line} />}
       {prChip && (
         <div className="badges">

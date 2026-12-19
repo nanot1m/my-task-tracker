@@ -99,6 +99,10 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
       return json(res, 200, sessions.run(actor, id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
     }
     case "cancel-queue": return json(res, 200, sessions.cancelQueued(actor, id));
+    case "workflow-step": {
+      if (body.action !== "skip" && body.action !== "retry") throw new StoreError("action must be skip or retry");
+      return json(res, 200, store.runView(sessions.workflowStep(actor, id, body.action).id));
+    }
     case "stop": {
       const s = store.activeSessions().find((x) => x.task_id === id);
       if (!s) throw new StoreError(`task ${id} has no running session`);
