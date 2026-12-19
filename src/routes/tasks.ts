@@ -1,4 +1,5 @@
 import { StoreError, STATUSES, AGENTS, type Agent, type Status } from "../store.js";
+import { validateHooks, type TaskHook } from "../hooks.js";
 import { taskChanges } from "../git.js";
 import { mergeTaskPr } from "../merge.js";
 import { deleteTask } from "../delete.js";
@@ -19,6 +20,7 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
       parent_id: typeof body.parent_id === "string" ? body.parent_id : undefined,
       status: body.status === "todo" || body.status === "backlog" ? body.status : undefined,
       auto_merge: typeof body.auto_merge === "boolean" ? body.auto_merge : undefined,
+      hooks: body.hooks as TaskHook[] | undefined,
     }));
   }
   const qm = /^\/api\/tasks\/([^/]+)\/queue\/([^/]+)$/.exec(path);
@@ -78,6 +80,7 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
       if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
       return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
     }
+    case "hooks": return json(res, 200, store.setHooks(actor, id, validateHooks(body.hooks)));
     case "workflow": {
       if (body.workflow_id !== null && typeof body.workflow_id !== "string") throw new StoreError("workflow_id must be a string or null");
       return json(res, 200, store.setTaskWorkflow(actor, id, body.workflow_id));

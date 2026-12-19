@@ -323,6 +323,7 @@ export class ChatManager {
   }
 
   echo(e: Extract<ChatEvent, { type: "shell" }>) { this.emit(e); }
+  post(text: string) { this.emit({ type: "text", text }); }
 
   private emit(e: ChatEvent) {
     if (e.type !== "planner" && e.type !== "done" && e.type !== "queued" && e.type !== "unqueued") this.store.appendChatEvent(this.projectId, this.sessionId, e);

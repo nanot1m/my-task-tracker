@@ -9,6 +9,7 @@ import { agentGraph, conversation, type AgentGraphView, type ConversationItem } 
 import type { FollowUp, Launched, LaunchOptions, SessionConfig } from "./types.js";
 import { WorkflowRunner, type StepAction } from "../workflow/runner.js";
 import { runCommand } from "../workflow/command.js";
+import { HookRunner, defaultShell, type HookDeps } from "../hooks/runner.js";
 
 export { AGENT_NAMES } from "./prompts.js";
 export type { SessionConfig, LaunchOptions, Launched } from "./types.js";
@@ -23,6 +24,9 @@ export class SessionManager {
   private scheduler: Scheduler;
   private resolver: AutoResolver;
   private runner: WorkflowRunner;
+  readonly hooks: HookRunner;
+  // The server swaps these for versions that echo into the project chat and refresh its git view.
+  hookEnv: Pick<HookDeps, "runShell" | "postChat">;
   onPrCheck: (taskId: string) => void = () => {};
   private reasons: string[] = [];
   private scheduled = false;
@@ -35,12 +39,22 @@ export class SessionManager {
       onChange,
       onExit: (taskId) => { onChange(); this.runner.tick(); this.flushPending(taskId); this.requestSchedule(`session of ${taskId} exited`); },
     });
+    this.hookEnv = { runShell: defaultShell(store, cfg.worktreeDir), postChat: () => { throw new StoreError("chat is not available"); } };
+    this.hooks = new HookRunner(store, {
+      moveTask: (id, status, why) => { store.setStatus("system", id, status, `hook: ${why}`); },
+      messageAgent: (id, message) => { this.message(id, message, "system"); },
+      launchTask: (id, opts) => { this.run("system", id, opts); },
+      runShell: (task, input) => this.hookEnv.runShell(task, input),
+      postChat: (task, text) => this.hookEnv.postChat(task, text),
+      fetch: (...args) => fetch(...args),
+    });
     this.runner = new WorkflowRunner(store, {
       launchStep: (task, step) => this.launcher.launch(task.id, { agent: step.agent, model: step.model, step: { prompt: step.prompt, actor: step.actor, skills: step.skills } }) as Session,
       stopSession: (id) => { try { this.launcher.signal(id, "stop"); } catch { /* already gone */ } },
       checkout: (task) => this.launcher.checkoutDir(task),
       runCommand,
       refreshPr: (taskId) => this.onPrCheck(taskId),
+      fireHooks: (task, hooks, trigger, key) => { void this.hooks.fireOnce(task, hooks, trigger, key)?.then(onChange); },
       onChange,
     });
     this.launcher.runner = this.runner;
@@ -60,7 +74,11 @@ export class SessionManager {
   launch(taskId: string, opts: LaunchOptions = {}): Launched { return this.launcher.launch(taskId, opts); }
   run(actor: string, id: string, opts: LaunchOptions = {}): Launched | QueuedLaunch { return this.scheduler.run(actor, id, opts); }
   cancelQueued(actor: string, id: string): Task { return this.scheduler.cancelQueued(actor, id); }
-  schedule(): Session[] { this.runner.tick(); return this.scheduler.schedule(); }
+  schedule(): Session[] {
+    this.runner.tick();
+    for (const run of this.hooks.tick()) void run.then(this.onChange);
+    return this.scheduler.schedule();
+  }
 
   // Every completion path funnels here; signals within one tick coalesce into a single scheduler run.
   requestSchedule(reason: string) {

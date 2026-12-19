@@ -53,6 +53,15 @@ Agent-created tasks nest under the task that spawned them: an agent that discove
 
 `depends_on` lists sibling tasks that must be done before a task is scheduled. Children run in dependency order, a waiting child says `waiting on #<id>`, and independent children run in parallel up to the per-goal cap. The task detail view numbers subtasks in that order with `after <task>` labels and lets you pick which siblings a task runs after. Set them with the detail view, `POST /api/tasks/:id/dependencies`, or the `set_dependencies` MCP tool.
 
+## Hooks
+
+A task can list actions to run once it finishes. Each hook is `{on, action, target?, args?}`:
+
+- `on`: `done` or `cancelled` when the task closes; `failed` when one of its agent sessions exits with an error or its workflow run fails.
+- `action`: `move_task` (`target` task id, `args.status` `todo` or `in_progress`; In progress starts an agent), `message_agent` (`target` task id, `args.message`), `launch_task` (`target` task id, optional `args.agent`, `args.model`), `run_shell` (`args.command` in the project's main checkout or a `target` directory inside it or the worktrees dir, optional `args.timeout_seconds`, same guard rails as the planner's `run_shell`), `post_chat` (`args.message` into the project chat), `webhook` (`target` URL, optional `args.method`, `args.body`; the default body is JSON with the task and trigger).
+
+Hooks are edited under **When done** in the task detail, `tt create --hook` / `tt hooks`, `POST /api/tasks/:id/hooks`, `hooks` on `create_task` and `set_hooks`. Workflow nodes take the same list in their settings and fire it when the step finishes (`done`, `failed`, or `cancelled` when skipped). The scheduler runs hooks after the completion signal, once per closing: reopening a task and closing it again fires them again, and adding hooks to an already closed task does not fire them for that closing. Every hook is logged as a `hook` event on the task with its result; a failing hook never changes the task's status.
+
 ## Finishing and deleting
 
 - **Done** finishes a task. On a card with an open or closed-unmerged PR the board asks for confirmation and leaves the PR untouched. See [Pull request flow](pull-requests.md#done-without-merging).

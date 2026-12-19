@@ -22,7 +22,7 @@ test("J/K walk the cards, Enter opens, C creates, / searches, ⌘K opens the pal
     return new Promise<Response>(() => {});
   });
   localStorage.setItem("tt.layout", JSON.stringify({ open: false, sidebarOpen: false }));
-  const base = { session: null, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
+  const base = { session: null, artifacts: [], hooks: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
     assignee: null, waiting: false, pickup: null, position: 0, updated_at: new Date().toISOString() };
   const tasks = [
     { ...base, id: "a", title: "Alpha", status: "todo", position: 1 },

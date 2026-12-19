@@ -1,4 +1,5 @@
 import type { Agent } from "./AgentModelPicker";
+import type { TaskHook } from "../../src/hooks";
 
 export type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
 export interface Task {
@@ -16,6 +17,7 @@ export interface Task {
   auto_merge: boolean | null;
   auto_merge_effective: boolean;
   workflow_id: string | null;
+  hooks: TaskHook[];
   updated_at: string;
   artifacts: Artifact[];
   merge: { outcome: "merged" | "skipped" | "failed"; auto: boolean; reason: string | null; url: string } | null;

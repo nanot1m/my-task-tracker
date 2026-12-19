@@ -21,7 +21,7 @@ test("stream updates a three-child goal on the board and in open details", async
   const host = document.createElement("div");
   const root = createRoot(host);
   const goal = { id: "aba220", title: "Goal", status: "todo", session: null,
-    artifacts: [], poll: null, question: null, description: "", updated_at: new Date().toISOString() };
+    artifacts: [], hooks: [], poll: null, question: null, description: "", updated_at: new Date().toISOString() };
   const emit = (updates: object[]) => act(() => {
     const children = updates.map((update, i) => ({ ...goal, parent_id: goal.id, id: String(i), title: "Child", ...update }));
     stream.onmessage!(new MessageEvent("message", { data: JSON.stringify([goal, ...children]) }));

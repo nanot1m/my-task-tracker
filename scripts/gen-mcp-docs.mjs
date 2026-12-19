@@ -24,7 +24,7 @@ rmSync(tmp, { recursive: true, force: true });
 // Mirrors the access gates in src/mcp.ts; tools missing here are registered at the manage level.
 const ACCESS = {
   read: ["list_projects", "list_tasks", "get_task", "task_tree", "read_canvas", "list_workflows", "get_workflow", "list_skills", "get_skill", "list_sessions", "agent_log"],
-  plan: ["create_task", "post_update", "move_task", "set_dependencies", "save_workflow", "duplicate_workflow", "write_canvas"],
+  plan: ["create_task", "post_update", "move_task", "set_dependencies", "set_hooks", "save_workflow", "duplicate_workflow", "write_canvas"],
   shell: ["run_shell"],
 };
 const accessOf = (name) => Object.entries(ACCESS).find(([, names]) => names.includes(name))?.[0] ?? "manage";

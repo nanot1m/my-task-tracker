@@ -4,6 +4,7 @@ import type { WorkflowNode } from "../workflow.js";
 import { duration, isAgentStep, isCommandStep, needsPrStatus, nextEdge, nodeOf } from "./conditions.js";
 import { stepPrompt } from "./prompts.js";
 import type { CommandRun, CommandRunner } from "./command.js";
+import type { HookTrigger, TaskHook } from "../hooks.js";
 
 export const MAX_STEPS = 50;
 const DEFAULT_COMMAND_TIMEOUT_MIN = 30;
@@ -16,6 +17,7 @@ export interface RunnerDeps {
   checkout(task: Task): string;
   runCommand: CommandRunner;
   refreshPr(taskId: string): void;
+  fireHooks?(task: Task, hooks: TaskHook[], trigger: HookTrigger, key: string): void;
   onChange(): void;
 }
 
@@ -59,6 +61,7 @@ export class WorkflowRunner {
       this.abandon(step);
       const finished = this.store.finishStep(step.id, "skipped", { ok: true, outcome: "skipped", exit_code: null, detail: `skipped by ${actor}` });
       this.store.logStep(actor, taskId, `${step.label} skipped`);
+      this.stepHooks(finished, nodeOf(run.document, step.node), "cancelled");
       this.recordOutputs(run.id, finished, nodeOf(run.document, step.node));
       this.advance(run.id, finished);
     } else {
@@ -211,6 +214,7 @@ export class WorkflowRunner {
     const run = this.store.getRun(runId);
     const summary = `${step.label} ${result.ok ? "done" : "failed"} in ${duration(finished)}${result.outcome && result.outcome !== "done" ? ` · ${result.outcome}` : ""}`;
     this.store.logStep(run.actor, run.task_id, result.detail ? `${summary}\n${result.detail}` : summary);
+    this.stepHooks(finished, node, result.ok ? "done" : "failed");
     if (!result.ok && node.type !== "run_command" && node.type !== "test") {
       const retries = node.settings?.retries ?? 0;
       if (step.attempt <= retries) { this.store.logStep(run.actor, run.task_id, `${step.label} retrying (${step.attempt}/${retries})`); return this.enter(run.id, node.id); }
@@ -218,6 +222,11 @@ export class WorkflowRunner {
     }
     this.recordOutputs(run.id, finished, node);
     this.advance(run.id, finished);
+  }
+
+  private stepHooks(step: WorkflowStep, node: WorkflowNode, trigger: HookTrigger): void {
+    const hooks = node.settings?.hooks;
+    if (hooks?.length) this.deps.fireHooks?.(this.store.get(step.task_id), hooks, trigger, `step:${step.id}`);
   }
 
   private recordOutputs(runId: string, step: WorkflowStep, node: WorkflowNode): void {

@@ -33,7 +33,7 @@ test("#/task/<id>/logs/<run> opens the task detail on the focused run log and cl
   const host = document.createElement("div");
   const root = createRoot(host);
   const session = { id: "s2", agent: "claude", status: "running", exit_code: null, exit_reason: null, started_at: new Date().toISOString(), ended_at: null, model: null };
-  const task = { id: "abc", title: "Deep", status: "in_progress", session, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "q", assignee: "agent:s2", waiting: false, pickup: null, updated_at: new Date().toISOString() };
+  const task = { id: "abc", title: "Deep", status: "in_progress", session, artifacts: [], hooks: [], poll: null, question: null, description: "", parent_id: null, project_id: "q", assignee: "agent:s2", waiting: false, pickup: null, updated_at: new Date().toISOString() };
   try {
     await act(async () => root.render(<App />));
     await act(async () => stream.onmessage!(new MessageEvent("message", { data: JSON.stringify([task]) })));

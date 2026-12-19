@@ -28,7 +28,7 @@ test("Backlog precedes Todo, Todo explains pickup, and dropping queued work on B
   });
   const host = document.createElement("div");
   const root = createRoot(host);
-  const base = { session: null, artifacts: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
+  const base = { session: null, artifacts: [], hooks: [], poll: null, question: null, description: "", parent_id: null, project_id: "p",
     assignee: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], updated_at: new Date().toISOString() };
   const tasks = [
     { ...base, id: "idea", title: "Idea", status: "backlog" },

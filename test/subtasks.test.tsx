@@ -25,7 +25,7 @@ test("subtask and parent links route per task id and open the linked task", asyn
   });
   const host = document.createElement("div");
   const root = createRoot(host);
-  const base = { status: "todo", session: null, artifacts: [], poll: null, question: null, description: "", depends_on: [], blocked_by: [], updated_at: new Date().toISOString() };
+  const base = { status: "todo", session: null, artifacts: [], hooks: [], poll: null, question: null, description: "", depends_on: [], blocked_by: [], updated_at: new Date().toISOString() };
   const goal = { ...base, id: "aba220", title: "Goal" };
   const child = { ...base, id: "c1", title: "Child", parent_id: goal.id, status: "in_progress", assignee: "agent:781a4e" };
   const later = { ...base, id: "c2", title: "Later", parent_id: goal.id, status: "in_progress", depends_on: ["c1"], blocked_by: ["c1"] };

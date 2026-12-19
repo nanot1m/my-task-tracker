@@ -3,6 +3,7 @@ import { TaskRow, hydrateTask, log, newId, now, transaction } from "./db.js";
 import { MAX_DEPTH, STATUSES, StoreError } from "./types.js";
 import type { CreateInput, Event, InitialStatus, Status, Task } from "./types.js";
 import type { Store } from "../store.js";
+import { validateHooks } from "../hooks.js";
 
 export class TaskStore {
   constructor(private db: DatabaseSync, private store: Store) {}
@@ -81,11 +82,12 @@ export class TaskStore {
     const id = newId();
     const ts = now();
     const autoMerge = input.auto_merge ?? (projectId ? this.store.getProject(projectId).auto_merge : null);
+    const hooks = input.hooks === undefined ? [] : validateHooks(input.hooks);
     transaction(this.db, () => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, hooks, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, JSON.stringify(hooks), ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       log(this.db, id, actor, "created", title);

@@ -29,7 +29,7 @@
 
 | Command | Meaning |
 | --- | --- |
-| `tt create <title> [-d <text>] [-P <project>] [-p <parent id>] [-a <actor>] [--ready] [--auto-merge\|--no-auto-merge]` | create a task; `--ready` starts it in Todo instead of Backlog |
+| `tt create <title> [-d <text>] [-P <project>] [-p <parent id>] [-a <actor>] [--ready] [--auto-merge\|--no-auto-merge] [--hook <json>]...` | create a task; `--ready` starts it in Todo instead of Backlog; `--hook` adds a completion hook |
 | `tt list [-s <status>] [-a <actor>] [-P <project>] [--mine]` | list tasks in board order |
 | `tt tree [id]` | tasks as a tree, optionally under one root |
 | `tt show <id>` | a task with its event log |
@@ -42,6 +42,7 @@
 | `tt done <id> [-m <text>]` | mark done |
 | `tt delete <id>` | permanently delete a task and its subtasks; removes the task worktree and local branch, keeps any PR |
 | `tt auto-merge <id> on\|off` | merge the task's PR automatically once checks pass |
+| `tt hooks <id> [json...]` | replace the task's completion hooks, e.g. `'{"on":"done","action":"move_task","target":"a1b2c3"}'`; no arguments clears them |
 | `tt artifact <id> <url> [-l <label>]` | attach a PR, branch or file link; a GitHub PR URL moves the task to review |
 | `tt ask <id> <question>` | block a task on a human answer |
 | `tt inbox` | open questions from agents |

@@ -3,6 +3,7 @@ import { useContext } from "react";
 import { AgentModelPicker, type Agent } from "../AgentModelPicker";
 import type { SkillMeta } from "../api/skills";
 import { CodexModels } from "../board/hooks/useLaunch";
+import { HooksEditor } from "../board/HooksEditor";
 import { AGENT_NODE_TYPES, CONDITION_LABELS, NODE_HINTS, NODE_LABELS, conditionsFor, type EdgeCondition, type NodeSettings, type WorkflowDocument, type WorkflowEdge, type WorkflowNode } from "./graph";
 
 interface NodeProps { doc: WorkflowDocument; node: WorkflowNode; errors: string[]; skills: SkillMeta[]; onLabel: (label: string) => void; onSettings: (patch: Partial<NodeSettings>) => void; onEntry: () => void; onDelete: () => void; onClose: () => void }
@@ -49,6 +50,9 @@ export function NodePanel({ doc, node, errors, skills, onLabel, onSettings, onEn
         <label>Retries <input className="input" type="number" min={0} step={1} value={s.retries ?? ""} placeholder="0" onChange={(e) => onSettings({ retries: int(e.target.value) })} /></label>
         <label>Timeout (min) <input className="input" type="number" min={1} step={1} value={s.timeout_minutes ?? ""} placeholder="none" onChange={(e) => onSettings({ timeout_minutes: int(e.target.value) })} /></label>
       </div>}
+      <div className="wf-field"><span>When this step finishes {s.hooks?.length ? <span className="badge accent">{s.hooks.length}</span> : null}</span>
+        <HooksEditor compact hooks={s.hooks ?? []} onChange={(hooks) => onSettings({ hooks: hooks.length ? hooks : undefined })} />
+      </div>
       <div className="wf-panel-actions">
         <button type="button" disabled={doc.entry === node.id} onClick={onEntry}><Flag /> {doc.entry === node.id ? "Entry node" : "Make entry"}</button>
         <button type="button" className="danger" onClick={onDelete}><Trash2 /> Delete</button>

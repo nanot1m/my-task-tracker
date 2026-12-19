@@ -1,9 +1,10 @@
 import type { WorkflowDocument } from "../workflow.js";
+import type { TaskHook } from "../hooks.js";
 
 export const STATUSES = ["backlog", "todo", "in_progress", "in_review", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
 
-export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "artifact_removed", "needs_human", "poll", "answer", "message", "merge", "conflict", "step"] as const;
+export const EVENT_KINDS = ["manual_done", "created", "claimed", "released", "status", "update", "artifact", "artifact_removed", "needs_human", "poll", "answer", "message", "merge", "conflict", "step", "hook"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
@@ -120,6 +121,7 @@ export interface Task {
   auto_merge: boolean | null;
   // null falls back to the project default workflow; see Store.workflowForTask.
   workflow_id: string | null;
+  hooks: TaskHook[];
   created_at: string;
   updated_at: string;
 }
@@ -154,6 +156,7 @@ export interface CreateInput {
   parent_id?: string | null;
   assignee?: string | null;
   auto_merge?: boolean;
+  hooks?: TaskHook[];
 }
 
 export const AGENTS = ["claude", "codex"] as const;

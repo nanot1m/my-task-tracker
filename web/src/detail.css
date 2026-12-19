@@ -131,3 +131,15 @@
 .workflow-chip { display: inline-flex; align-items: center; gap: var(--sp-1-5); font-size: var(--fs-sm); color: var(--muted); }
 .workflow-chip a { color: var(--accent); }
 .workflow-chip select { height: var(--control-h); font-size: var(--fs-sm); }
+.hooks { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-sm); }
+.hook-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); }
+.hook-list li { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.hook-list .badge.failed { background: var(--danger-soft); color: var(--danger); }
+.hook-list .badge.cancelled { background: var(--surface-2); }
+.hook-list .hook-text { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hook-form { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2-5); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); }
+.hook-form label { display: flex; flex-direction: column; gap: var(--sp-1); flex: 1 1 0; min-width: 0; color: var(--muted); }
+.hook-form textarea { font: inherit; font-size: var(--fs-sm); }
+.hook-row { display: flex; gap: var(--sp-2); }
+.hook-actions { display: flex; gap: var(--sp-2); }
+.hook-error { color: var(--danger); }

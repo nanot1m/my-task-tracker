@@ -13,6 +13,7 @@ import { SkeletonLines } from "../ui";
 import { Markdown } from "../markdown/Markdown";
 import { useWindow } from "../virtual";
 import { ArtifactList } from "./ArtifactList";
+import { HooksEditor } from "./HooksEditor";
 import { TaskActions } from "./CardActions";
 import { Actor, TaskLink } from "./CardMeta";
 import { CardTitle } from "./CardTitle";
@@ -165,6 +166,9 @@ export function TaskDetail({ t, parents, project, focus, onClose, onOpen }: { t:
             activity.runs.map(run => <RunLog key={run.id} run={run} focused={run.id === focus?.run} />) : <p>No sessions yet.</p>
           : <>
         {t.description && <Markdown text={t.description} />}
+        <div className="section"><h3>When done {t.hooks.length > 0 && <span className="n">{t.hooks.length}</span>}</h3>
+          <HooksEditor hooks={t.hooks} tasks={[...parents.values()].filter((o) => o.id !== t.id).map(({ id, title }) => ({ id, title }))} onChange={(hooks) => task(t.id, "hooks", { hooks })} />
+        </div>
         {children.length > 0 && (
           <div className="section"><h3>Subtasks <span className="n">{children.filter((c) => c.status === "done").length}/{children.length}</span></h3>
             <ol className="subtasks">{orderChildren(children).map((c) => <li key={c.id} className={c.status}>
