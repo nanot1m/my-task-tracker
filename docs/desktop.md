@@ -48,9 +48,9 @@ env -i HOME="$HOME" USER="$USER" SHELL="$SHELL" PATH=/usr/bin:/bin:/usr/sbin:/sb
 npm run release:patch   # or release:minor / release:major
 ```
 
-Run from a clean `master` checkout. `npm version` bumps `package.json` and `electron/package.json` together, commits `v<version>`, tags it and pushes the tag. The tag starts [`release.yml`](../.github/workflows/release.yml): it checks that the tag equals both versions, builds the server and web UI, packages with electron-builder for macOS (arm64 and x64 dmg + zip), Linux (AppImage, deb) and Windows (nsis), verifies the Mac signatures and stapled notarization tickets, then creates a GitHub Release from the tag with auto-generated notes, the installers and the electron-updater feeds (`latest-mac.yml`, `latest-linux.yml`, `latest.yml`).
+Run from a clean `master` checkout. If the release changes anything visible in the UI, [refresh the landing page screenshots](#refreshing-the-screenshots) first. `npm version` bumps `package.json` and `electron/package.json` together, commits `v<version>`, tags it and pushes the tag. The tag starts [`release.yml`](../.github/workflows/release.yml): it checks that the tag equals both versions, builds the server and web UI, packages with electron-builder for macOS (arm64 and x64 dmg + zip), Linux (AppImage, deb) and Windows (nsis), verifies the Mac signatures and stapled notarization tickets, then publishes `@nanot1m/task-tracker` to npm (`prepack` builds `dist/` and `web/dist/`) and creates a GitHub Release from the tag with auto-generated notes, the installers and the electron-updater feeds (`latest-mac.yml`, `latest-linux.yml`, `latest.yml`).
 
-If a build fails, delete the release and tag, fix, and tag again.
+If a build fails, delete the release and tag, fix, and tag again. The npm publish runs after the installers build, so a failed build never leaves a version on npm.
 
 ### Signing secrets
 
@@ -64,6 +64,7 @@ Added by a human in repository Settings → Secrets → Actions, never committed
 | `APPLE_APP_SPECIFIC_PASSWORD` | app-specific password from appleid.apple.com |
 | `APPLE_TEAM_ID` | 10-character team id |
 | `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` | optional Windows Authenticode `.pfx` |
+| `NPM_TOKEN` | npm granular access token with publish rights on `@nanot1m/task-tracker` |
 
 All five Apple secrets are required. Without a Windows certificate the installer is unsigned and may trigger SmartScreen.
 
@@ -85,6 +86,25 @@ The log shows `Found version 0.1.1` and `New version 0.1.1 has been downloaded`.
 
 ## Landing page
 
-The landing page at https://nanot1m.github.io/my-task-tracker/ is built from `site/` by [`pages.yml`](../.github/workflows/pages.yml) on every push to `master` that touches `site/`, or manually. It needs GitHub Pages enabled with source "GitHub Actions"; the `PAGES_CNAME` repository variable serves a custom domain.
+The landing page at https://nanot1m.github.io/my-task-tracker/ is built from `site/` by [`pages.yml`](../.github/workflows/pages.yml) on every push to `master` that touches `site/` or `docs/`, or manually. It needs GitHub Pages enabled with source "GitHub Actions"; the `PAGES_CNAME` repository variable serves a custom domain.
 
-`npm run build:site` builds to `site/dist`. Screenshots in `site/public/shots` come from a scratch database, never real data: seed one with `TT_DB=/tmp/tt-demo/demo.db npx tsx site/scripts/seed-demo.ts <throwaway repo>`, start the server against it (`TT_DB=... PORT=4799 TT_DEV=1 npx tsx src/server.ts`), then run `npx tsx site/scripts/capture.mjs http://localhost:4799 <project id> <task id>` (headless Chrome, light and dark). `site/scripts/capture-tui.py` records a `tt ui` frame and `site/scripts/ansi-to-html.mjs` turns it into `site/src/tui.html`.
+`npm run build:site` builds to `site/dist`, then `site/scripts/build-docs.mjs` renders `docs/` into `site/dist/docs/` with the same theme and header, so the docs are served at https://nanot1m.github.io/my-task-tracker/docs/. Screenshots in `site/public/shots` come from a scratch database, never real data. See [Refreshing the screenshots](#refreshing-the-screenshots).
+
+### Refreshing the screenshots
+
+Retake the shots after any visible change to the board, chat panel, Agents page, Canvas, Git page or `tt ui`.
+
+```sh
+rm -rf /tmp/tt-demo && mkdir -p /tmp/tt-demo/repo
+git -C /tmp/tt-demo/repo init -b master      # any throwaway repo with a few commits works
+TT_DB=/tmp/tt-demo/demo.db npx tsx site/scripts/seed-demo.ts /tmp/tt-demo/repo
+# prints {"project": "<project id>", "dark": "<task id>", ...}
+
+TT_DB=/tmp/tt-demo/demo.db PORT=4799 TT_DEV=1 npx tsx src/server.ts &
+CANVAS_OPS=site/scripts/demo-canvas.json node site/scripts/capture.mjs http://localhost:4799 <project id> <task id>
+
+TT_SERVER_URL=http://localhost:4799 python3 site/scripts/capture-tui.py /tmp/tt-demo/tui-frame.txt
+node site/scripts/ansi-to-html.mjs /tmp/tt-demo/tui-frame.txt site/src/tui.html
+```
+
+`capture.mjs` drives headless Chrome (`CHROME` overrides the binary) at 1440×900, device scale factor 2, and writes board, chat, agents, canvas and git in light and dark. Rounded corners and the shadow come from the page CSS, so the PNGs stay plain captures. Before committing, open every image: no chip or nested row may overflow its card, no text may be clipped, and nothing from a real project may appear.

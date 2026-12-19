@@ -1,7 +1,7 @@
 {
-  "name": "my-task-tracker",
+  "name": "@nanot1m/task-tracker",
   "version": "0.1.2",
-  "private": true,
+  "description": "Local task board that runs Claude Code and Codex agents in isolated worktrees",
   "license": "MIT",
   "author": "Timur Khazamov",
   "repository": {
@@ -13,6 +13,14 @@
     "url": "https://github.com/nanot1m/my-task-tracker/issues"
   },
   "type": "module",
+  "files": [
+    "dist",
+    "web/dist",
+    "skills"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "bin": {
     "tt": "./dist/cli.js",
     "tt-mcp": "./dist/mcp.js",
@@ -24,7 +32,8 @@
     "dev:mcp": "tsx src/mcp.ts",
     "dev": "node scripts/dev.mjs",
     "build:web": "vite build web",
-    "build:site": "vite build site",
+    "build:site": "vite build site && node site/scripts/build-docs.mjs",
+    "prepack": "npm run build && npm run build:web",
     "serve": "node dist/server.js",
     "test": "node scripts/lint-file-length.mjs && vitest run",
     "lint": "node scripts/lint-file-length.mjs",

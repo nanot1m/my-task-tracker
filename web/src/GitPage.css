@@ -26,7 +26,8 @@
 .git-output.fail { background: var(--danger-soft); color: var(--danger); }
 .git-row-actions { width: 1%; white-space: nowrap; text-align: right; }
 .git-row-actions button { padding: 1px var(--sp-2); font-size: var(--fs-sm); }
-.git-event-body { max-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-event-body { width: 100%; }
+.git td.muted:last-child { white-space: nowrap; }
 .git .st { width: 80px; font-size: var(--fs-sm); color: var(--muted); }
 .git .st-A { color: var(--ok); } .git .st-D { color: var(--danger); } .git .st-M { color: var(--warn); } .git .st-U { color: var(--danger); }
 @media (max-width: 900px) {

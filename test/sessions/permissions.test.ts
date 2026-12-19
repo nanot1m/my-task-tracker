@@ -44,8 +44,9 @@ describe("session permissions", () => {
     const store = new Store(join(dir, "t.db"));
     const mgr = new SessionManager(store, { worktreeDir: join(dir, "wt"), fallbackCwd: dir, dbPath: join(dir, "t.db"), maxSessions: 1, maxPerGoal: 1, claudeBin: bin, extraArgs: [], codexBin: bin, codexArgs: [] }, () => {});
     const task = store.create("human:a", { title: "t" });
-    const session = mgr.run("human:a", task.id);
+    mgr.run("human:a", task.id);
     await until(() => existsSync(argsFile) && readFileSync(argsFile, "utf8").includes("--settings"));
+    const session = store.sessionsForTask(task.id)[0]!;
     const args = readFileSync(argsFile, "utf8").split("\n");
     const path = args[args.indexOf("--settings") + 1]!;
     expect(path).toBe(sessionSettingsPath(session.id));

@@ -6,7 +6,7 @@
 
 One board for your team and your coding agents. Describe a goal, let Claude Code or Codex break it into tasks and pick them up, then review their pull requests. Each agent works in its own git worktree, reports progress to its card, asks when it needs a decision and opens a PR when done. Local-only: a Node.js server, SQLite, no accounts.
 
-[Landing page](https://nanot1m.github.io/my-task-tracker/) · [Documentation](docs/README.md) · [Releases](https://github.com/nanot1m/my-task-tracker/releases)
+[Landing page](https://nanot1m.github.io/my-task-tracker/) · [Documentation](https://nanot1m.github.io/my-task-tracker/docs/) · [Releases](https://github.com/nanot1m/my-task-tracker/releases)
 
 ![The board with Backlog, Todo, In progress and In review columns. Cards show running agent sessions, a task queued for a slot and a pull request waiting for review.](site/public/shots/board-light.png)
 
@@ -19,11 +19,7 @@ Needs Node 24 or newer, `git`, the `claude` CLI (and optionally `codex`), and `g
 **CLI and board server.**
 
 ```sh
-git clone https://github.com/nanot1m/my-task-tracker.git
-cd my-task-tracker
-npm install
-npm run build && npm run build:web
-npm link                                   # tt, tt-serve, tt-mcp
+npm install -g @nanot1m/task-tracker       # tt, tt-serve, tt-mcp
 
 tt project add ~/dev/my-app
 tt-serve                                   # board on http://localhost:4747

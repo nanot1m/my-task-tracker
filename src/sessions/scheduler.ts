@@ -19,6 +19,8 @@ export interface SchedulerDeps {
 }
 
 export class Scheduler {
+  private starting = new Set<string>();
+
   constructor(private store: Store, private deps: SchedulerDeps) {}
 
   // Automatic entries are reachable only through their still-queued goal; a goal waits in its column until every child has finished.
@@ -83,6 +85,8 @@ export class Scheduler {
   }
 
   schedule(): Session[] {
+    // A Run still creating its worktree holds the slot it was granted.
+    if (this.starting.size) return [];
     const launched: Session[] = [];
     const chats = this.deps.startWaitingChats();
     let active = this.store.activeSessions();
@@ -114,11 +118,13 @@ export class Scheduler {
   isQueued(id: string, order = this.waiting()): boolean {
     if (order.includes(id)) return true;
     const task = this.store.get(id);
-    return !!this.store.scheduling(id) && task.status !== "done" && task.status !== "cancelled";
+    if (!this.store.scheduling(id) || task.status === "done" || task.status === "cancelled") return false;
+    return !this.store.activeSessions().some((s) => s.task_id === id);
   }
 
   // Why a queued task has not started; null once it is no longer queued. Never null while queued.
   queuedState(id: string, active = this.store.activeSessions(), order = this.waiting()): string | null {
+    if (this.starting.has(id)) return "starting";
     if (!this.isQueued(id, order)) return null;
     const deps = this.store.unmetDependencies(id);
     if (deps.length) return deps.map((d) => `waiting for ${d} ${this.store.get(d).title}`).join(", ");
@@ -139,24 +145,39 @@ export class Scheduler {
     return this.deps.slots.slotReason(task.id, active) ?? "ready for automatic pickup";
   }
 
-  // Explicit Run keeps the direct session response for leaves and conflict resolution; a full pool queues the leaf instead.
+  // Explicit Run keeps the direct session response for conflict resolution; a leaf is reserved and started on the next tick
+  // so the response does not wait for the worktree, and a full pool queues it instead.
   run(actor: string, id: string, opts: LaunchOptions = {}): Launched | QueuedLaunch {
     if (opts.onResolved) return this.deps.launcher.launch(id, opts);
     if (!this.store.list({ parent_id: id }).length) {
-      if (this.deps.slots.slotReason(id) || !this.store.ready(id)) {
-        assertLaunchable(this.store, id, false);
-        if (this.store.activeSessions().some((s) => s.task_id === id)) throw new StoreError(`task ${id} already has a running session`);
-        assertModel(opts.model);
+      assertLaunchable(this.store, id, false);
+      if (this.starting.has(id) || this.store.activeSessions().some((s) => s.task_id === id)) throw new StoreError(`task ${id} already has a running session`);
+      assertModel(opts.model);
+      if (this.starting.size || this.deps.slots.slotReason(id) || !this.store.ready(id)) {
         this.store.enqueue(actor, id, false, { agent: opts.agent, model: opts.model, parent: opts.parent });
         const state = this.queuedState(id) ?? "waiting for a slot";
         this.store.update("system", id, `queued, ${state}`);
         this.deps.onChange();
         return { ...this.store.get(id), queued: true, slot: state };
       }
-      const session = this.deps.launcher.launch(id, opts);
-      // A manual launch also consumes any pending scheduler attempt.
-      this.store.reserveLaunch(id);
-      return session;
+      // In progress without a session is what the scheduler retries, so a start lost to a restart is picked up again.
+      if (this.store.get(id).status !== "in_progress") this.store.setStatus(actor, id, "in_progress");
+      this.starting.add(id);
+      this.store.update("system", id, "starting agent");
+      this.deps.onChange();
+      setImmediate(() => {
+        try {
+          this.deps.launcher.launch(id, opts);
+        } catch (e) {
+          this.store.update("system", id, `could not start agent: ${e instanceof Error ? e.message : String(e)}`);
+        } finally {
+          // Marks the attempt either way so the scheduler neither retries a failure nor launches twice.
+          this.store.reserveLaunch(id);
+          this.starting.delete(id);
+          this.deps.onChange();
+        }
+      });
+      return this.store.get(id);
     }
     const task = this.store.get(id);
     if (task.status === "done" || task.status === "cancelled") throw new StoreError(`task ${id} is ${task.status}`);

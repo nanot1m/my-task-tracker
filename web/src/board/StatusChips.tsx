@@ -67,6 +67,7 @@ export function AutoMergeToggle({ t }: { t: Task }) {
 
 // Short "Queued · 3/3 running · #2" for the card; the server's long form stays in the tooltip.
 export function queuedLabel(slot: string | null) {
+  if (slot === "starting") return { short: "Starting…", long: "Starting the agent" };
   const long = `Queued, ${slot ?? "waiting for a slot"}`;
   if (!slot) return { short: "Queued", long };
   const running = /\((\d+\/\d+) running/.exec(slot)?.[1] ?? /(\d+) of (\d+) resolving/.exec(slot)?.slice(1, 3).join("/");
@@ -86,7 +87,7 @@ export function QueuedBadge({ t, all, onOpen }: { t: Task; all: Map<string, Task
   const cancel = async () => { setError(null); setError(await post(`/api/tasks/${t.id}/cancel-queue`)); };
   return <>
     <Chip className="session waiting" title={`${queuedLabel(t.slot).long}\nAgent starts once its dependencies are done and a concurrency slot is free`} icon={<Hourglass />}
-      action={<button className="chip-action" title="Remove this task from the launch queue" aria-label="Cancel queue" onClick={cancel}><X /></button>}>{queuedReason(t, all, onOpen)}</Chip>
+      action={t.slot === "starting" ? undefined : <button className="chip-action" title="Remove this task from the launch queue" aria-label="Cancel queue" onClick={cancel}><X /></button>}>{queuedReason(t, all, onOpen)}</Chip>
     {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
   </>;
 }

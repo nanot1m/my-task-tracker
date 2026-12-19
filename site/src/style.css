@@ -145,3 +145,37 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: cente
 footer a { color: var(--muted); }
 footer a:hover { color: var(--text); }
 footer .spacer { flex: 1; }
+
+/* docs */
+.docs-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 48px; padding: 40px 0 56px; align-items: start; }
+.docs-nav { position: sticky; top: 76px; font-size: 14px; }
+.docs-nav h3 { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 18px 0 6px; }
+.docs-nav h3:first-child { margin-top: 0; }
+.docs-nav ul { list-style: none; margin: 0; padding: 0; }
+.docs-nav a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--muted); text-decoration: none; }
+.docs-nav a:hover { background: var(--surface-2); color: var(--text); }
+.docs-nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+@media (max-width: 760px) {
+  .docs-layout { grid-template-columns: 1fr; gap: 24px; }
+  .docs-nav { position: static; border-bottom: 1px solid var(--line); padding-bottom: 16px; }
+}
+.prose { max-width: 76ch; font-size: 16px; }
+.prose h1 { font-size: clamp(28px, 4vw, 38px); margin-bottom: 16px; }
+.prose h2 { font-size: 24px; margin: 40px 0 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.prose h3 { font-size: 18px; margin: 28px 0 8px; }
+.prose h4 { font-size: 16px; margin: 20px 0 6px; }
+.prose h1 a, .prose h2 a, .prose h3 a, .prose h4 a { color: inherit; text-decoration: none; }
+.prose .anchor:hover::after { content: " #"; color: var(--muted); }
+.prose p, .prose ul, .prose ol { margin: 0 0 14px; }
+.prose li + li { margin-top: 4px; }
+.prose li > ul, .prose li > ol { margin: 4px 0 0; }
+.prose pre { margin: 0 0 16px; padding: 14px 16px; background: var(--code-bg); color: var(--code-text); border-radius: var(--r-lg); overflow-x: auto; font-size: 13.5px; line-height: 1.6; }
+.prose code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: .88em; }
+.prose pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+.prose table { display: block; width: max-content; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 16px; font-size: 14px; }
+.prose th, .prose td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.prose th { background: var(--surface-2); }
+.prose blockquote { margin: 0 0 14px; padding: 2px 16px; border-left: 3px solid var(--line-strong); color: var(--muted); }
+.prose img { margin: 8px 0 16px; border: 1px solid var(--line); border-radius: var(--r-lg); background: #fff; }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
+.prose .edit { margin-top: 40px; font-size: 14px; }
