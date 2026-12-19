@@ -1,4 +1,4 @@
-import { Background, Controls, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type EdgeChangeset, type NodeChangeset } from "@xyflow/react";
+import { Background, Controls, ReactFlow, ReactFlowProvider, useReactFlow, type Connection, type EdgeChangeset, type NodeChangeset, type OnDelete } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { History as HistoryIcon, Redo2, Star, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -97,17 +97,21 @@ function Editor({ workflow, skills, isDefault, onSaved, onSetDefault, onError }:
   const onNodesChange = useCallback((changes: NodeChangeset<GraphNode>) => {
     for (const c of changes) {
       if (c.type === "position" && c.position) apply((d) => moveNode(d, c.id, c.position!), c.dragging ? c.id : undefined);
-      else if (c.type === "remove") { apply((d) => removeNodes(d, [c.id])); setSel((s) => (s?.id === c.id ? null : s)); }
       else if (c.type === "select" && c.selected) setSel({ kind: "node", id: c.id });
       else if (c.type === "select") setSel((s) => (s?.kind === "node" && s.id === c.id ? null : s));
     }
   }, [apply]);
   const onEdgesChange = useCallback((changes: EdgeChangeset<GraphEdge>) => {
     for (const c of changes) {
-      if (c.type === "remove") { apply((d) => removeEdges(d, [c.id])); setSel((s) => (s?.id === c.id ? null : s)); }
-      else if (c.type === "select" && c.selected) setSel({ kind: "edge", id: c.id });
+      if (c.type === "select" && c.selected) setSel({ kind: "edge", id: c.id });
       else if (c.type === "select") setSel((s) => (s?.kind === "edge" && s.id === c.id ? null : s));
     }
+  }, [apply]);
+  // Backspace on a node emits separate node and edge removals; folding them here keeps the deletion a single undo step.
+  const onDelete = useCallback<OnDelete<GraphNode, GraphEdge>>(({ nodes, edges }) => {
+    const gone = new Set([...nodes, ...edges].map((x) => x.id));
+    apply((d) => removeEdges(removeNodes(d, nodes.map((n) => n.id)), edges.map((e) => e.id)));
+    setSel((s) => (s && gone.has(s.id) ? null : s));
   }, [apply]);
   const onConnect = useCallback((c: Connection) => { if (c.source && c.target) apply((d) => connect(d, c.source, c.target)); }, [apply]);
   const onDrop = useCallback((e: React.DragEvent) => {
@@ -147,9 +151,9 @@ function Editor({ workflow, skills, isDefault, onSaved, onSetDefault, onError }:
       <div className="wf-body">
         <Palette />
         <div className="wf-canvas" onDragOver={(e) => { if (e.dataTransfer.types.includes(DRAG_TYPE)) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } }} onDrop={onDrop}>
-          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} forceColorMode={theme} fitView proOptions={{ hideAttribution: true }}
+          <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} forceColorMode={theme} fitView fitViewOptions={{ padding: 0.15, minZoom: 0.5, maxZoom: 1 }} proOptions={{ hideAttribution: true }}
             nodesDraggable={!preview} nodesConnectable={!preview} elementsSelectable deleteKeyCode={preview ? null : ["Backspace", "Delete"]}
-            onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onPaneClick={() => setSel(null)} minZoom={0.2} maxZoom={2}>
+            onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} onDelete={onDelete} onPaneClick={() => setSel(null)} minZoom={0.2} maxZoom={2}>
             <Background gap={20} />
             <Controls showInteractive={false} />
           </ReactFlow>
