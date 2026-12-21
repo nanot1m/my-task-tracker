@@ -36,6 +36,7 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`list_sessions`](#list_sessions)
 - [`agent_log`](#agent_log)
 - [`delete_task`](#delete_task)
+- [`import_project`](#import_project)
 - [`unassign_task`](#unassign_task)
 - [`launch_agent`](#launch_agent)
 - [`message_agent`](#message_agent)
@@ -378,6 +379,19 @@ Access level: `manage` · destructive
 | Argument | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `id` | string | yes |  |
+
+### `import_project`
+
+Clone a GitHub repository with gh (SSH or HTTPS per gh config) and register it as a project. Accepts a URL or owner/name. Clones into dir/<name>; dir defaults to the parent folder of the most recent project, else ~/dev. Fails when gh is missing or not logged in (the result names the command to fix it), or when the destination exists; a failed clone is removed. Set install=true to install dependencies afterwards.
+
+Access level: `manage`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `repo` | string | yes |  |
+| `dir` | string | no |  |
+| `name` | string | no | Project name; defaults to the repository name |
+| `install` | boolean | no |  |
 
 ### `unassign_task`
 

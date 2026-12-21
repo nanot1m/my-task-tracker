@@ -1,5 +1,6 @@
 import { Activity, CircleHelp, Plus } from "lucide-react";
 import { useEffect, useState } from "react";
+import { GitHubImport } from "./GitHubImport";
 import { PathField, canInit, usePathInspection } from "./PathField";
 import { ErrorBanner, Skeleton } from "./ui";
 import "./Sidebar.css";
@@ -19,6 +20,7 @@ const short = (p: string) => p.replace(/^\/Users\/[^/]+/, "~");
 
 export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated }: Props) {
   const [adding, setAdding] = useState(false);
+  const [source, setSource] = useState<"folder" | "github">("folder");
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -59,15 +61,26 @@ export function Sidebar({ projects, loaded, active, counts, onSelect, onCreated 
         </button>
       ))}
       {adding ? (
-        <form className="add-proj" onSubmit={submit}>
-          <PathField autoFocus value={path} onChange={setPath} info={info} setInfo={setInfo} />
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Project name" />
-          {error && <ErrorBanner onDismiss={() => setError("")}>{error}</ErrorBanner>}
-          <div className="row">
-            <button className="primary" type="submit" disabled={!name.trim() || !path.trim() || !!info?.error || canInit(info)}>Create</button>
-            {projects.length > 0 && <button type="button" className="quiet" onClick={() => { setAdding(false); setError(""); }}>Cancel</button>}
+        <div className="add-proj">
+          <div className="tabs" role="tablist" aria-label="Project source">
+            <button type="button" role="tab" className={`quiet ${source === "folder" ? "on" : ""}`} aria-selected={source === "folder"} onClick={() => setSource("folder")}>Local folder</button>
+            <button type="button" role="tab" className={`quiet ${source === "github" ? "on" : ""}`} aria-selected={source === "github"} onClick={() => setSource("github")}>Import from GitHub</button>
           </div>
-        </form>
+          {source === "github" ? (
+            <GitHubImport onImported={(p) => { onCreated(p); setAdding(false); setSource("folder"); }} onRegisterExisting={(p) => { setPath(p); setSource("folder"); }}
+              onCancel={projects.length > 0 ? () => { setAdding(false); setSource("folder"); } : undefined} />
+          ) : (
+            <form onSubmit={submit}>
+              <PathField autoFocus value={path} onChange={setPath} info={info} setInfo={setInfo} />
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Project name" />
+              {error && <ErrorBanner onDismiss={() => setError("")}>{error}</ErrorBanner>}
+              <div className="row">
+                <button className="primary" type="submit" disabled={!name.trim() || !path.trim() || !!info?.error || canInit(info)}>Create</button>
+                {projects.length > 0 && <button type="button" className="quiet" onClick={() => { setAdding(false); setError(""); }}>Cancel</button>}
+              </div>
+            </form>
+          )}
+        </div>
       ) : (
         <button className="quiet add" onClick={() => setAdding(true)}><Plus /> New project</button>
       )}

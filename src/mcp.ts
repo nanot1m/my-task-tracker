@@ -6,6 +6,7 @@ import { Store, StoreError, STATUSES, AGENTS } from "./store.js";
 import { defaultActor, defaultDbPath, serverUrl as resolveServerUrl } from "./config.js";
 import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
+import { cloneRepo, defaultDestinationDir, parseRepo } from "./github.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
 import { ARROWHEADS, FILL_STYLES, FONT_FAMILIES, ROUNDNESS, SHAPE_ROLES, STROKE_STYLES, TEXT_ALIGNS, TEXT_ROLES, VERTICAL_ALIGNS } from "./canvas-style.js";
 import { getSkill, listSkills } from "./skills/registry.js";
@@ -287,6 +288,25 @@ if (manage) server.registerTool("delete_task", {
   description: "Permanently delete a task together with its subtasks, event log, polls and session records. Fails while any of them has a running session. Also removes the task's worktree and local branch; any GitHub PR is left as is. Logged in the project git events. Prefer set_status cancelled unless the task was created by mistake.",
   inputSchema: { id: z.string() },
 }, ({ id }) => run(() => deleteTask(store, actor, id)));
+
+if (manage) server.registerTool("import_project", {
+  annotations: { openWorldHint: true },
+  description: "Clone a GitHub repository with gh (SSH or HTTPS per gh config) and register it as a project. Accepts a URL or owner/name. Clones into dir/<name>; dir defaults to the parent folder of the most recent project, else ~/dev. Fails when gh is missing or not logged in (the result names the command to fix it), or when the destination exists; a failed clone is removed. Set install=true to install dependencies afterwards.",
+  inputSchema: { repo: z.string(), dir: z.string().optional(), name: z.string().optional().describe("Project name; defaults to the repository name"), install: z.boolean().optional() },
+}, async ({ repo, dir, name, install }) => {
+  const output: string[] = [];
+  try {
+    const projectName = name ?? parseRepo(repo).name;
+    if (store.findProject(projectName)) throw new StoreError(`project ${projectName} already exists`);
+    const r = await cloneRepo(repo, { dir: dir ?? defaultDestinationDir(store.projects()), install, projects: store.projects(), onEvent: (e) => { if (e.type === "status") output.push(e.message); } });
+    const project = store.addProject(projectName, r.path);
+    return { content: [{ type: "text" as const, text: JSON.stringify({ project, branch: r.branch, remote: r.remote, manager: r.manager, install: r.install, log: output }, null, 2) }] };
+  } catch (e) {
+    if (!(e instanceof StoreError)) throw e;
+    const fix = (e as { fix?: string | null }).fix;
+    return { isError: true, content: [{ type: "text" as const, text: fix ? `${e.message}; run: ${fix}` : e.message }] };
+  }
+});
 
 if (manage) server.registerTool("unassign_task", {
   description: "Clear a task's assignee so it can be taken or launched again. Use when the assignee's session is dead.",
