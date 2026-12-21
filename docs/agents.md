@@ -13,7 +13,7 @@ A session that exits non-zero within 15 seconds is recorded as `startup_failed` 
 
 ### Models
 
-The picker lists models from each CLI's `debug models` command and accepts custom IDs. No model is forced. Set a project default for Codex in the board header (**Codex model**) or globally with `TT_CODEX_MODEL`; otherwise the CLI's default applies. The planner chat has its own agent and model per project.
+The picker lists models from each CLI's `debug models` command and accepts custom IDs. No model is forced. Set a project default for Codex in the board header (**Codex model**) or globally with `TT_CODEX_MODEL`; otherwise the CLI's default applies. The planner chat has its own agent and model per project. The choice made in a card's picker is stored on that task; a parent's choice applies to every subtask without one of its own (**Set for all subtasks** clears their overrides), and the nested row's caption shows what will run. Automatic pickup and child-first scheduling use the same selection.
 
 ## Skills
 

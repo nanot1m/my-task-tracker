@@ -123,6 +123,9 @@ export interface Task {
   auto_merge: boolean | null;
   // null falls back to the project default workflow; see Store.workflowForTask.
   workflow_id: string | null;
+  // null inherits the nearest ancestor's choice; see Store.agentModel.
+  agent: Agent | null;
+  model: string | null;
   hooks: TaskHook[];
   created_at: string;
   updated_at: string;
@@ -158,6 +161,8 @@ export interface CreateInput {
   parent_id?: string | null;
   assignee?: string | null;
   auto_merge?: boolean;
+  agent?: Agent;
+  model?: string;
   hooks?: TaskHook[];
 }
 
@@ -230,6 +235,9 @@ export interface BoardTask extends Task {
   depends_on: string[];
   blocked_by: string[];
   auto_merge_effective: boolean;
+  // Nearest explicit selection up the parent chain; null when none is set.
+  agent_effective: Agent | null;
+  model_effective: string | null;
   artifacts: { label: string | null; url: string; actor: string; created_at: string; pr: CachedPrStatus | null; conflicts?: boolean }[];
   merge: MergeDecision | null;
   question: string | null;

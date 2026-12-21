@@ -218,6 +218,8 @@ export function openDatabase(path: string): DatabaseSync {
   if (!columns("projects").includes("default_workflow_id")) db.exec("ALTER TABLE projects ADD COLUMN default_workflow_id TEXT REFERENCES workflows(id)");
   if (!columns("tasks").includes("hooks")) db.exec("ALTER TABLE tasks ADD COLUMN hooks TEXT NOT NULL DEFAULT '[]'");
   if (!columns("tasks").includes("workflow_id")) db.exec("ALTER TABLE tasks ADD COLUMN workflow_id TEXT REFERENCES workflows(id)");
+  if (!columns("tasks").includes("agent")) db.exec("ALTER TABLE tasks ADD COLUMN agent TEXT");
+  if (!columns("tasks").includes("model")) db.exec("ALTER TABLE tasks ADD COLUMN model TEXT");
   if (!columns("sessions").includes("parent_id")) db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
   if (!columns("sessions").includes("agent")) db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
   if (!columns("sessions").includes("model")) db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");

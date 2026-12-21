@@ -3,3 +3,5 @@
 .agent-model-trigger .lucide:last-child { width: var(--sp-3); height: var(--sp-3); color: var(--muted); }
 .agent-model-panel { display: grid; gap: var(--sp-2); min-width: 220px; padding: var(--sp-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .agent-model-panel select { height: var(--control-h); font-size: var(--fs-sm); }
+.agent-model.compact .agent-model-trigger { padding: 0 var(--sp-1); }
+.agent-model-panel .quiet { justify-self: start; }

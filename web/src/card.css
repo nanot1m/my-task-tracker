@@ -103,3 +103,4 @@ button.title:hover:not(:disabled) { background: none; color: var(--accent); }
 }
 .card .actions .spin, .actions .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.nested-agent { margin-top: var(--sp-0-5); font-size: var(--fs-sm); color: var(--muted); }

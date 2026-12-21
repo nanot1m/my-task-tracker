@@ -24,7 +24,7 @@ const announceMove = (id: string, data: Record<string, unknown>) => {
     undo: () => { for (const target of [id, ...moved]) post(`/api/tasks/${target}/status`, { status: previous, cascade: false }); },
   });
 };
-const VERBS: Record<string, string> = { status: "move the task", move: "move the task", claim: "take the task", unassign: "unassign the task", "auto-merge": "change auto-merge", launch: "start the agent" };
+const VERBS: Record<string, string> = { status: "move the task", move: "move the task", claim: "take the task", unassign: "unassign the task", "auto-merge": "change auto-merge", "agent-model": "change the agent", launch: "start the agent" };
 export const task = (id: string, action: string, body: object = {}, patch?: Patch) => {
   const op = begin(id, patch);
   return request(`/api/tasks/${id}/${action}`, body).then(({ error, data }) => {

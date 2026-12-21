@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import type { Agent } from "../../AgentModelPicker";
-import { post } from "../../api/tasks";
+import { post, task } from "../../api/tasks";
 import { begin } from "../optimistic";
 import type { Task } from "../../types";
 
@@ -37,8 +37,14 @@ export function useAgentModel(projectId?: string | null) {
   return { agent, model, models, pick };
 }
 
+// A selection on the task or an ancestor wins over the browser's project default; picking stores it on the task.
 export function useLaunch(t: Task) {
-  const choice = useAgentModel(t.project_id);
+  const fallback = useAgentModel(t.project_id);
+  const choice = t.agent_effective
+    ? { ...fallback, agent: t.agent_effective, model: t.model_effective ?? "" }
+    : fallback;
+  const pick = (agent: Agent, model: string, subtasks = false) =>
+    task(t.id, "agent-model", { agent, model, subtasks }, { agent, model: model || null, agent_effective: agent, model_effective: model || null });
   const [error, setError] = useState<string | null>(null);
   const [launching, setLaunching] = useState(false);
   const launch = async (action = "launch") => {
@@ -49,5 +55,5 @@ export function useLaunch(t: Task) {
     setLaunching(false);
     if (err) { op.rollback(); setError(`Launch failed: ${err}`); } else op.settle();
   };
-  return { ...choice, error, setError, launching, launch };
+  return { ...choice, pick, error, setError, launching, launch };
 }

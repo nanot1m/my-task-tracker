@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { TaskRow, hydrateTask, log, newId, now, transaction } from "./db.js";
 import { MAX_DEPTH, STATUSES, StoreError } from "./types.js";
-import type { CreateInput, Event, InitialStatus, Status, Task } from "./types.js";
+import type { Agent, CreateInput, Event, InitialStatus, Status, Task } from "./types.js";
 import type { Store } from "../store.js";
 import { validateHooks } from "../hooks.js";
 
@@ -18,6 +18,29 @@ export class TaskStore {
   autoMerge(task: Task): boolean {
     if (task.auto_merge !== null) return task.auto_merge;
     return task.project_id ? this.store.getProject(task.project_id).auto_merge : false;
+  }
+
+  agentModel(task: Task): { agent: Agent | null; model: string | null } {
+    for (let t: Task | null = task; t; t = t.parent_id ? this.get(t.parent_id) : null) {
+      if (t.agent) return { agent: t.agent, model: t.model };
+    }
+    return { agent: null, model: null };
+  }
+
+  // With subtasks, descendants lose their own choice so they follow the parent's.
+  setAgentModel(actor: string, id: string, agent: Agent | null, model: string | null, subtasks = false): Task {
+    this.get(id);
+    return transaction(this.db, () => {
+      const ts = now();
+      this.db.prepare("UPDATE tasks SET agent = ?, model = ?, updated_at = ? WHERE id = ?").run(agent, agent ? model : null, ts, id);
+      const label = agent ? `${agent} · ${model || "default"}` : "inherited";
+      log(this.db, id, actor, "update", `agent ${label}${subtasks ? " for all subtasks" : ""}`);
+      if (subtasks) {
+        const ids = this.store.subtree(id).slice(1).map((t) => t.id);
+        if (ids.length) this.db.prepare(`UPDATE tasks SET agent = NULL, model = NULL, updated_at = ? WHERE id IN (${ids.map(() => "?").join(",")})`).run(ts, ...ids);
+      }
+      return this.get(id);
+    });
   }
 
   setTaskAutoMerge(actor: string, id: string, on: boolean): Task {
@@ -85,9 +108,9 @@ export class TaskStore {
     const hooks = input.hooks === undefined ? [] : validateHooks(input.hooks);
     transaction(this.db, () => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, hooks, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, JSON.stringify(hooks), ts, ts);
+        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, agent, model, hooks, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?, ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, input.agent ?? null, input.agent ? input.model ?? null : null, JSON.stringify(hooks), ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       log(this.db, id, actor, "created", title);
