@@ -1,9 +1,10 @@
 import type { Task } from "../types";
 
-export function filterTasks(tasks: Task[], query: string, status: string, assignment: string) {
+export function filterTasks(tasks: Task[], query: string, status: string, assignment: string, type = "") {
   const needle = query.trim().replace(/^#/, "").toLowerCase();
   return tasks.filter(t =>
     (!status || t.status === status) &&
+    (!type || (t.type ?? "task") === type) &&
     (!assignment || Boolean(t.assignee) === (assignment === "assigned")) &&
     (!needle || [t.id, t.title, t.description, t.assignee, t.last_update]
       .some(value => value?.toLowerCase().includes(needle))));

@@ -9,6 +9,7 @@ import { fmtSize, planSweep, runSweep } from "./sessions/cleanup.js";
 import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
 import { describeHook, HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks, type TaskHook } from "./hooks.js";
+import { importFromGitHub, type IssueState } from "./issues.js";
 
 const program = new Command()
   .name("tt")
@@ -131,6 +132,33 @@ program.command("create <title>")
       const t = s.create(actor, { title, description: o.description, project: o.project, parent_id: o.parent, assignee: o.assignee, status: o.ready ? "todo" : "backlog", auto_merge: o.autoMerge, hooks: o.hook.length ? parseHooks(o.hook) : undefined });
       out(opts, t, () => fmt(t));
     })());
+
+const importCmd = program.command("import").description("import work from outside the tracker");
+importCmd.command("issues").description("create tasks from the project's GitHub issues via gh; pass --ids or at least one filter")
+  .option("-P, --project <name>", "project (required when more than one exists)")
+  .option("--ids <numbers>", "comma-separated issue numbers")
+  .option("--filter <text>", "text matched against number, title and body")
+  .option("--label <name>", "require a label, repeatable", (v: string, all: string[]) => [...all, v], [] as string[])
+  .option("--assignee <login>")
+  .option("--milestone <title>")
+  .option("--state <state>", "open, closed or all", "open")
+  .option("--ready", "start in todo instead of backlog")
+  .option("--comment", "comment on the issue with the PR link when the task is done")
+  .action(async (o: { project?: string; ids?: string; filter?: string; label: string[]; assignee?: string; milestone?: string; state: string; ready?: boolean; comment?: boolean }) => {
+    const opts = program.opts<Opts>();
+    const store = new Store(opts.db);
+    try {
+      const all = store.projects();
+      const project = o.project ? store.resolveProject(o.project) : all.length === 1 ? all[0]! : null;
+      if (!project) throw new StoreError(`--project is required; known: ${all.map((p) => p.name).join(", ")}`);
+      if (!["open", "closed", "all"].includes(o.state)) throw new StoreError("--state must be open, closed or all");
+      const ids = o.ids?.split(",").map((n) => Number(n.trim())).filter(Boolean);
+      const r = await importFromGitHub(store, opts.as, project, { ids, text: o.filter, labels: o.label, assignee: o.assignee, milestone: o.milestone, state: o.state as IssueState, status: o.ready ? "todo" : "backlog", comment: o.comment });
+      out(opts, r, () => [...r.created.map(fmt), ...r.skipped.map((x) => `skipped ${r.repo}#${x.number}: already imported as ${x.task_id}`)].join("\n") || "nothing to import");
+    } catch (e) {
+      if (e instanceof StoreError) { console.error(`error: ${e.message}`); process.exitCode = 1; } else throw e;
+    } finally { store.close(); }
+  });
 
 program.command("list")
   .description("list tasks")

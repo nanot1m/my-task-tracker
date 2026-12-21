@@ -2,10 +2,14 @@ import type { Agent } from "./AgentModelPicker";
 import type { TaskHook } from "../../src/hooks";
 
 export type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
+export type TaskType = "task" | "issue";
 export interface Task {
   id: string;
   title: string;
   description: string;
+  type?: TaskType;
+  source_url?: string | null;
+  source_id?: string | null;
   status: Status;
   project_id: string | null;
   parent_id: string | null;
@@ -74,4 +78,9 @@ export interface Limits { max_sessions: number; max_per_goal: number; max_resolv
 export interface DetailFocus { id: string; tab: "Activity" | "Logs"; run?: string }
 export type PickEvent = Pick<React.MouseEvent, "shiftKey" | "metaKey" | "ctrlKey">;
 export interface CleanupItem { kind: "worktree" | "branch" | "stale"; name: string; path: string | null; size: number | null; task_id: string | null; reason: string }
+export interface Issue {
+  number: number; title: string; body: string; state: "open" | "closed"; url: string; author: string;
+  labels: string[]; assignees: string[]; milestone: string | null; created_at: string; updated_at: string; task_id: string | null;
+}
+export interface ImportResult { repo: string; created: { id: string }[]; skipped: { number: number; task_id: string }[] }
 export interface SweepResult { removed: string[]; patches: string[]; errors: string[]; summary: string }

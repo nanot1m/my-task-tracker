@@ -39,7 +39,7 @@ export function App() {
   const { all, projects, projectsLoaded, connected, limits } = data;
   const [filter, setFilterState] = useState<string>(() => localStorage.getItem("tt.project") ?? "");
   const view = useBoardView(filter);
-  const { query, statusFilter, assignment, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
+  const { query, statusFilter, assignment, type, attention, setAttention, hideEmpty, setHideEmpty, setSearchOpen, resetFilters, resetView } = view;
 
   useDesktopBadge(all?.filter(needsAttention).length ?? 0);
   const [toast, setToast] = useState<Toast | null>(null);
@@ -154,7 +154,7 @@ export function App() {
   const byId = new Map(projects.map((p) => [p.id, p]));
   const active = byId.get(filter);
   const scoped = active ? all.filter((t) => t.project_id === filter) : all;
-  const matches = filterTasks(scoped, query, statusFilter, assignment);
+  const matches = filterTasks(scoped, query, statusFilter, assignment, type);
   const flagged = matches.filter(needsAttention);
   const tasks = attention ? flagged : matches;
   const live = all.filter((t) => t.session && t.session.status !== "exited");
@@ -224,7 +224,7 @@ export function App() {
       : page === "workflows" && active ? <Suspense fallback={<main className="wf" aria-busy><SkeletonLines n={4} /></main>}><WorkflowsPage project={active} selectedId={workflowRoute?.[1] ?? null} onBack={() => { location.hash = ""; }} /></Suspense>
       : page === "canvas" && active ? <Suspense fallback={<main className="canvas" aria-busy><div className="canvas-head"><SkeletonLines n={1} /></div><div className="canvas-body skeleton-fill" /></main>}><CanvasPage project={active} onBack={() => { location.hash = ""; }} /></Suspense>
       : <main className="board-page">
-        <Toolbar composer={composer} search={search} active={active} data={data} models={models} view={view} flagged={flagged.length} focusSearch={focusSearch} />
+        <Toolbar composer={composer} search={search} active={active} data={data} models={models} view={view} flagged={flagged.length} focusSearch={focusSearch} openTask={openTask} />
         <Board all={all} parents={parents} tasks={tasks} projects={projects} byId={byId} active={active} filter={filter} selectedId={selectedId}
           openTask={openTask} closeDetail={closeDetail} view={view} selection={selection} boardEl={boardEl} />
       </main>}

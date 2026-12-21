@@ -28,6 +28,8 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `POST /api/projects/:id/codex-model {model}` | project Codex model |
 | `POST /api/projects/:id/default-workflow {workflow_id}` | default workflow |
 | `POST /api/projects/:id/cleanup` | sweep finished tasks' worktrees and branches |
+| `GET /api/projects/:id/issues?state=open\|closed\|all` | the repository's GitHub issues via `gh`, each with the `task_id` it was imported as or `null` |
+| `POST /api/projects/:id/import-issues {ids?, text?, labels?, assignee?, milestone?, state?, status?, comment?}` | import issues as tasks; returns `{repo, created, skipped}` |
 | `GET /api/projects/:ref/git[?refresh]`, `GET …/git/log?skip&limit`, `GET …/git/events` | checkout status, commits, tracker git actions |
 | `POST /api/projects/:ref/git/fetch\|pull\|checkout\|branch\|stash\|stash-pop\|discard\|update-main` | Git page actions |
 | `GET /api/projects/:ref/canvas`, `GET …/canvas/summary`, `PATCH …/canvas {ops}`, `GET …/canvas/stream` | canvas document, summary, drawing ops, live updates |
@@ -41,7 +43,7 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 
 | Method and path | Meaning |
 | --- | --- |
-| `POST /api/tasks` | create `{title, description?, project?, parent_id?, depends_on?, status?, auto_merge?, hooks?}` |
+| `POST /api/tasks` | create `{title, description?, type?, source_url?, source_id?, project?, parent_id?, depends_on?, status?, auto_merge?, hooks?}` |
 | `GET /api/tasks/:id` | task with events |
 | `GET /api/tasks/:id/activity`, `…/conversation`, `…/polls`, `…/changes`, `…/file?path=` | timeline, chat, polls, branch diff summary, artifact file preview |
 | `DELETE /api/tasks/:id` | delete with subtasks, worktree and branch |

@@ -9,6 +9,9 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
 
+export const TASK_TYPES = ["task", "issue"] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
 export interface Project {
   id: string;
   name: string;
@@ -111,6 +114,10 @@ export interface Task {
   id: string;
   title: string;
   description: string;
+  type: TaskType;
+  // Where an imported task came from; source_id (e.g. owner/repo#12) deduplicates re-imports.
+  source_url: string | null;
+  source_id: string | null;
   status: Status;
   project_id: string | null;
   parent_id: string | null;
@@ -157,6 +164,9 @@ export interface CreateInput {
   status?: InitialStatus;
   title: string;
   description?: string;
+  type?: TaskType;
+  source_url?: string;
+  source_id?: string;
   project?: string | null;
   parent_id?: string | null;
   assignee?: string | null;
