@@ -1,6 +1,6 @@
 {
   "name": "@nanot1m/task-tracker",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Local task board that runs Claude Code and Codex agents in isolated worktrees",
   "license": "MIT",
   "author": "Timur Khazamov",
