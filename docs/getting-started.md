@@ -19,10 +19,14 @@ Download the installer for macOS, Windows or Linux from [GitHub Releases](https:
 ### CLI and board server
 
 ```sh
-npm install -g @nanot1m/task-tracker   # exposes tt, tt-serve and tt-mcp
+git clone https://github.com/nanot1m/my-task-tracker.git
+cd my-task-tracker
+npm install
+npm run build && npm run build:web
+npm link            # exposes tt, tt-serve and tt-mcp
 ```
 
-To run a checkout instead: `npm install && npm run build && npm run build:web && npm link`.
+The CLI is installed from a checkout; it is not published to npm.
 
 ### From source, with hot reload
 

@@ -19,7 +19,11 @@ Needs Node 24 or newer, `git`, the `claude` CLI (and optionally `codex`), and `g
 **CLI and board server.**
 
 ```sh
-npm install -g @nanot1m/task-tracker       # tt, tt-serve, tt-mcp
+git clone https://github.com/nanot1m/my-task-tracker.git
+cd my-task-tracker
+npm install
+npm run build && npm run build:web
+npm link                                   # tt, tt-serve, tt-mcp
 
 tt project add ~/dev/my-app
 tt-serve                                   # board on http://localhost:4747
