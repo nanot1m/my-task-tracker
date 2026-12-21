@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { Task } from "../types";
 
-export type Patch = Partial<Pick<Task, "status" | "position" | "assignee" | "auto_merge" | "auto_merge_effective">>;
+export type Patch = Partial<Pick<Task, "status" | "position" | "assignee" | "auto_merge" | "auto_merge_effective" | "agent" | "model" | "agent_effective" | "model_effective">>;
 interface Entry { patch: Patch; settled: boolean }
 
 // A settled overlay that no snapshot has confirmed is dropped after this long so a lost SSE message cannot pin stale state.

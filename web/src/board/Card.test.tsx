@@ -19,7 +19,7 @@ afterEach(() => vi.useRealTimers());
 const base: Task = {
   id: "t1", title: "Fix card layout", description: "", status: "backlog", project_id: "p", parent_id: null, depth: 0,
   created_by: "human:timur", assignee: null, last_update: null, position: 1, updated_at: new Date(now.getTime() - 5 * 60_000).toISOString(),
-  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], conflict_resolution: null,
+  artifacts: [], merge: null, question: null, poll: null, session: null, waiting: false, pickup: null, slot: null, depends_on: [], blocked_by: [], conflict_resolution: null, agent: null, model: null, agent_effective: null, model_effective: null,
 };
 const session = { id: "s1", agent: "claude" as const, model: null, started_at: new Date(now.getTime() - 90_000).toISOString(), ended_at: null, status: "running" as const, exit_code: null, exit_reason: null };
 const pr = { url: "https://github.com/acme/repo/pull/42", label: null, actor: "agent:bf23c3", created_at: now.toISOString(), pr: { state: "open" as const, checks: { state: "passing" as const, total: 1, pending: 0, failed: 0 }, review: "approved" as const, mergeability: "clean" as const, error: null, fetched_at: now.toISOString() } };
@@ -212,5 +212,54 @@ test("a Backlog parent offers Ready with the subtasks it carries along and moves
     expect(host.querySelector(".card > .actions > button.move")!.textContent!.trim()).toBe("Back to backlog (+1)");
     await show("in_progress");
     expect(host.querySelector(".card > .actions > button.move")).toBeNull();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("a parent card offers the agent picker next to Ready and can set it for all subtasks", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetchMock);
+  const all = new Map<string, Task>([["kid", { ...base, id: "kid", title: "Kid", parent_id: "goal" }]]);
+  const { Card } = await import("./Card");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Card task={{ ...base, id: "goal", title: "Goal", agent: "codex", model: "gpt-5.5", agent_effective: "codex", model_effective: "gpt-5.5" }} parents={all} selected={false} onSelect={() => {}} />));
+    const actions = host.querySelector(".card > .actions")!;
+    const trigger = actions.querySelector<HTMLButtonElement>(".agent-model-trigger")!;
+    expect(trigger.textContent).toContain("Codex · gpt");
+    expect(trigger.nextElementSibling ?? actions.querySelector("button.move")).toBeTruthy();
+    await act(async () => trigger.click());
+    const agent = document.querySelector<HTMLSelectElement>('select[aria-label="Goal agent"]')!;
+    await act(async () => { agent.value = "claude"; agent.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/goal/agent-model", expect.objectContaining({ body: JSON.stringify({ agent: "claude", model: "", subtasks: false }) }));
+    const forAll = [...document.querySelectorAll("button")].find((b) => b.textContent === "Set for all subtasks")!;
+    await act(async () => forAll.click());
+    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/goal/agent-model", expect.objectContaining({ body: JSON.stringify({ agent: "codex", model: "gpt-5.5", subtasks: true }) }));
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("a nested row shows the inherited agent as a caption and its icon-only picker overrides it for the child", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetchMock);
+  const inherits: Task = { ...base, id: "kid", title: "Kid", parent_id: "goal", status: "todo", agent_effective: "codex", model_effective: "gpt-5.5" };
+  const own: Task = { ...base, id: "own", title: "Own", parent_id: "goal", status: "todo", agent: "claude", model: "claude-haiku-5-5", agent_effective: "claude", model_effective: "claude-haiku-5-5" };
+  const all = new Map<string, Task>([["kid", inherits], ["own", own]]);
+  const { Card } = await import("./Card");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Card task={{ ...base, id: "goal", title: "Goal", status: "todo", agent: "codex", model: "gpt-5.5", agent_effective: "codex", model_effective: "gpt-5.5" }} parents={all} nested={[inherits, own]} selected={false} onSelect={() => {}} />));
+    const rows = host.querySelectorAll<HTMLLIElement>(".nested-child");
+    expect(rows[0]!.querySelector(".nested-agent")!.textContent).toBe("Codex · gpt-5.5 · inherited");
+    expect(rows[1]!.querySelector(".nested-agent")!.textContent).toBe("Claude · haiku");
+    const trigger = rows[0]!.querySelector<HTMLButtonElement>(".agent-model.compact .agent-model-trigger")!;
+    expect(trigger.textContent!.trim()).toBe("");
+    expect(trigger.querySelector(".lucide-square-terminal")).toBeTruthy();
+    expect(rows[1]!.querySelector(".agent-model-trigger .lucide-asterisk")).toBeTruthy();
+    await act(async () => trigger.click());
+    const agent = document.querySelector<HTMLSelectElement>('select[aria-label="Kid agent"]')!;
+    await act(async () => { agent.value = "claude"; agent.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(fetchMock).toHaveBeenCalledWith("/api/tasks/kid/agent-model", expect.objectContaining({ body: JSON.stringify({ agent: "claude", model: "", subtasks: false }) }));
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/tasks/goal/agent-model", expect.anything());
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

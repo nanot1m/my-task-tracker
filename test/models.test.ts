@@ -70,7 +70,10 @@ it("keeps saved planner and Run models independent behind compact agent/model bu
     expect(picker("Agent").value).toBe("codex");
     expect(picker("Model").value).toBe("saved-run");
     set("Model", "new-run");
-    await vi.waitFor(() => expect(localStorage.getItem("tt.model.p.codex")).toBe("new-run"));
+    await vi.waitFor(() => expect(trigger("Agent and model").textContent).toContain("Codex · new-run"));
+    const picked = request.mock.calls.find(([url]) => url === "/api/tasks/t/agent-model");
+    expect(JSON.parse(String(picked?.[1]?.body))).toEqual({ agent: "codex", model: "new-run", subtasks: false });
+    expect(localStorage.getItem("tt.model.p.codex")).toBe("saved-run");
     const run = trigger("Agent and model");
     root.render(createElement(App, { key: "reload" }));
     await vi.waitFor(() => {

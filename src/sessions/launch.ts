@@ -109,11 +109,13 @@ export class ProcessLauncher implements Launcher {
 
   launch(taskId: string, opts: LaunchOptions = {}): Launched {
     const parentSessionId = opts.parent ?? null;
-    assertModel(opts.model);
-    const agent: Agent = opts.agent ?? "claude";
     const task = assertLaunchable(this.store, taskId, !!opts.onResolved);
+    const chosen = this.store.agentModel(task);
+    const agent: Agent = opts.agent ?? chosen.agent ?? "claude";
+    const model = opts.model ?? (opts.agent ? undefined : chosen.model ?? undefined);
+    assertModel(model);
     if (!opts.onResolved && !opts.step && this.runner) {
-      const run = this.runner.start(taskId, { agent: opts.agent, model: opts.model });
+      const run = this.runner.start(taskId, { agent, model });
       if (run) return this.store.sessionsForTask(taskId).findLast((s) => s.actor === run.actor) ?? this.store.get(taskId);
     }
     this.caps.checkCaps(taskId, !!opts.onResolved);
@@ -126,9 +128,9 @@ export class ProcessLauncher implements Launcher {
       if (!branch) throw new StoreError("expected a git worktree");
       const previous = this.store.sessionsForTask(taskId).at(-1);
       const text = conflictInstructions(url, branch);
-      return this.spawn(task, { cwd, branch, resumed, deps, agent, model: opts.model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
+      return this.spawn(task, { cwd, branch, resumed, deps, agent, model, previous, parentSessionId, messages: [{ text, human: false }], onResolved: opts.onResolved });
     }
-    return this.spawn(task, { cwd, agent, model: opts.model ?? null, parentSessionId, messages: null, branch, resumed, deps, step: opts.step });
+    return this.spawn(task, { cwd, agent, model: model ?? null, parentSessionId, messages: null, branch, resumed, deps, step: opts.step });
   }
 
   checkoutDir(task: Task): string { return this.checkout(task).cwd; }

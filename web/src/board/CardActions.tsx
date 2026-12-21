@@ -4,6 +4,7 @@ import { session } from "../api/sessions";
 import { post, removeTask, task } from "../api/tasks";
 import { Popover } from "../popover";
 import type { Task } from "../types";
+import { AgentModelPicker } from "../AgentModelPicker";
 import { ErrorBanner } from "../ui";
 import { deleteTask, markDone } from "./actions";
 import { useLaunch } from "./hooks/useLaunch";
@@ -104,6 +105,8 @@ export function TaskActions({ t, all, card = false, subtasks = 0, pendingSubtask
   if (showRun && t.status !== "done" && s?.exit_reason === "lost") row.push(<button key="resume-lost" disabled={launching} title="Continue the previous session in its worktree" onClick={() => launch("resume")}>Resume</button>);
   if (showRun) row.push(<LaunchControl key="launch" label={t.status === "done" ? "Resolve conflicts" : "Run"} agent={agent} model={model} models={models} launching={launching}
     onLaunch={() => launch(t.status === "done" ? "resolve" : "launch")} onChange={pick} />);
+  if (toggle && waitingOnChildren) row.push(<AgentModelPicker key="agent" label="Goal agent and model" agent={agent} model={model} codexModels={models} onChange={pick}
+    footer={<button type="button" className="quiet" onClick={() => pick(agent, model, true)}>Set for all subtasks</button>} />);
   if (toggle) row.push(<button key="move" className="move" title={toggle.title} disabled={busy} aria-busy={busy || undefined} onClick={() => task(t.id, "status", { status: toggle.status }, { status: toggle.status })}>
     {busy ? <LoaderCircle className="spin" /> : toggle.status === "todo" ? <ArrowRight /> : <ArrowLeft />} {toggle.label}
   </button>);

@@ -1,5 +1,5 @@
 import { Asterisk, ChevronDown, SquareTerminal } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { Popover } from "./popover";
 import "./AgentModelPicker.css";
 
@@ -17,7 +17,7 @@ export function shortLabel(agent: Agent, model: string) {
   return `${name} · ${short || "default"}`;
 }
 
-export function AgentModelPicker({ agent, model, codexModels, codexStatus, disabled, label, className, onChange }: {
+export function AgentModelPicker({ agent, model, codexModels, codexStatus, disabled, label, className, compact, footer, onChange }: {
   agent: Agent;
   model: string;
   codexModels: string[];
@@ -25,6 +25,8 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
   disabled?: boolean;
   label: string;
   className?: string;
+  compact?: boolean;
+  footer?: ReactNode;
   onChange: (agent: Agent, model: string) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -35,7 +37,7 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
   const prefix = label.replace(/\s*agent and model$/i, "");
   const name = (field: string) => prefix ? `${prefix} ${field.toLowerCase()}` : field;
   return (
-    <span className={`agent-model${className ? " " + className : ""}`}
+    <span className={`agent-model${compact ? " compact" : ""}${className ? " " + className : ""}`}
       onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && !panel.current?.contains(e.relatedTarget)) setOpen(false); }}
       onKeyDown={e => {
         if (open && e.key === "Escape") {
@@ -48,7 +50,7 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
         aria-expanded={open} aria-controls={open ? panelId : undefined} disabled={disabled}
         title={`Choose agent and model · ${AGENT_NAMES[agent]} · ${model || "default"}`}
         onClick={e => { e.currentTarget.focus(); setOpen(!open); }}>
-        <AgentIcon agent={agent} /> {shortLabel(agent, model)} <ChevronDown />
+        <AgentIcon agent={agent} />{!compact && <> {shortLabel(agent, model)} <ChevronDown /></>}
       </button>
       {open && <Popover anchor={trigger} id={panelId} role="dialog" aria-label={label} className="agent-model-panel"
         ref={el => { panel.current = el; el?.querySelector("select")?.focus(); }}>
@@ -62,6 +64,7 @@ export function AgentModelPicker({ agent, model, codexModels, codexStatus, disab
           {agent === "codex" && !codexModels.length && codexStatus &&
             <option disabled>{codexStatus === "loading" ? "Loading models…" : "No models returned by Codex CLI"}</option>}
         </select>
+        {footer}
       </Popover>}
     </span>
   );

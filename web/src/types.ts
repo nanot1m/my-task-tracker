@@ -16,6 +16,10 @@ export interface Task {
   position: number;
   auto_merge: boolean | null;
   auto_merge_effective: boolean;
+  agent: Agent | null;
+  model: string | null;
+  agent_effective: Agent | null;
+  model_effective: string | null;
   workflow_id: string | null;
   hooks: TaskHook[];
   updated_at: string;

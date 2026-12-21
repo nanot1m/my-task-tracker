@@ -7,6 +7,7 @@ import { createReadStream, statSync } from "node:fs";
 import { basename } from "node:path";
 import { artifactContentType, artifactRoots, MAX_ARTIFACT_BYTES, resolveArtifactPath } from "../artifacts.js";
 import { json, notAllowed, notFound, readBody, type Resource } from "./context.js";
+import { assertModel } from "../sessions/guards.js";
 
 export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
   const { store, sessions, prStatus, actor } = ctx;
@@ -79,6 +80,13 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
     case "auto-merge": {
       if (typeof body.enabled !== "boolean") throw new StoreError("enabled must be true or false");
       return json(res, 200, store.setTaskAutoMerge(actor, id, body.enabled));
+    }
+    case "agent-model": {
+      const agent = body.agent === null ? null : body.agent as Agent;
+      if (agent !== null && !AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
+      assertModel(typeof body.model === "string" ? body.model : undefined);
+      store.setAgentModel(actor, id, agent, typeof body.model === "string" && body.model ? body.model : null, body.subtasks === true);
+      return json(res, 200, current());
     }
     case "hooks": return json(res, 200, store.setHooks(actor, id, validateHooks(body.hooks)));
     case "workflow": {

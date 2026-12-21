@@ -52,7 +52,7 @@ export function board(db: DatabaseSync, store: Store): BoardTask[] {
       : (({ count, retry }) => count >= MAX_AUTO_RESOLVE_ATTEMPTS && !retry)(store.autoResolveAttempts(t.id, conflicting.url, conflicting.pr?.base_oid ?? null)) ? "manual"
       : null;
     return {
-      ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], auto_merge_effective: store.autoMerge(t), artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution, workflow_run: runs.get(t.id) ?? null,
+      ...t, depends_on: dependsOn.get(t.id) ?? [], blocked_by: blockedBy.get(t.id) ?? [], auto_merge_effective: store.autoMerge(t), agent_effective: store.agentModel(t).agent, model_effective: store.agentModel(t).model, artifacts: arts, merge: merges.get(t.id) ?? null, question: questions.get(t.id) ?? null, poll: t.status === "blocked" ? polls.get(t.id) ?? null : null, session, conflict_resolution, workflow_run: runs.get(t.id) ?? null,
     };
   });
 }

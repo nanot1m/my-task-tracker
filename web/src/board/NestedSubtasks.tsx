@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
-import { AGENT_NAMES } from "../AgentModelPicker";
+import { AGENT_NAMES, AgentModelPicker, shortLabel } from "../AgentModelPicker";
 import { childReason } from "../ChildProgress";
 import { usePersistedState } from "../persist";
 import type { Task } from "../types";
@@ -14,13 +14,14 @@ import { TaskChat } from "./TaskChat";
 export function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; selected: boolean; onSelect: (id: string) => void; onReorder?: (id: string, direction: -1 | 1) => void }) {
   const [showChat, setShowChat] = usePersistedState(`tt.nest-chat.${t.id}`, false, "session");
   const [dragging, setDragging] = useState(false);
-  const { agent, launching, error, setError, launch } = useLaunch(t);
+  const { agent, model, models, pick, launching, error, setError, launch } = useLaunch(t);
   const el = useRef<HTMLLIElement>(null);
   useEffect(() => { if (selected) el.current?.scrollIntoView({ block: "nearest" }); }, [selected]);
   const s = t.session;
   const live = s !== null && s.status !== "exited";
   const needsAnswer = t.question !== null || (t.poll !== null && t.poll.status === "open");
   const cls = ["nested-child", t.status, selected && "selected", dragging && "dragging", needsAnswer && "needs-answer"].filter(Boolean).join(" ");
+  const canRun = !live && !t.waiting && t.status !== "done" && t.status !== "cancelled";
   return (
     <li className={cls} ref={el} draggable tabIndex={0} data-task-id={t.id} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
       onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/task-id", t.id); e.dataTransfer.effectAllowed = "move"; setDragging(true); }}
@@ -36,10 +37,13 @@ export function NestedChild({ t, selected, onSelect, onReorder }: { t: Task; sel
         <button className="title" onClick={() => onSelect(t.id)} title="Open details"><CardTitle title={t.title} /></button>
         {live ? <RunState session={s} /> : <Chip className={`badge ${needsAnswer ? "warn" : ""}`}>{childReason(t)}</Chip>}
         <Avatar id={t.assignee} />
-        {!live && !t.waiting && t.status !== "done" && t.status !== "cancelled" &&
-          <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]}`} onClick={() => launch()}>{launching ? "Starting…" : "Run"}</button>}
+        {canRun && <>
+          <button className="quiet" disabled={launching} title={`Run with ${AGENT_NAMES[agent]} · ${model || "default"}`} onClick={() => launch()}>{launching ? "Starting…" : "Run"}</button>
+          <AgentModelPicker compact label={`${t.title} agent and model`} agent={agent} model={model} codexModels={models} disabled={launching} onChange={pick} />
+        </>}
         {t.status !== "cancelled" && <button className="quiet" aria-pressed={showChat} onClick={() => setShowChat(v => !v)}>Chat</button>}
       </div>
+      {canRun && <div className="nested-agent">{shortLabel(agent, model)}{!t.agent && t.agent_effective ? " · inherited" : ""}</div>}
       {error && <ErrorBanner onDismiss={() => setError(null)}>{error}</ErrorBanner>}
       {showChat && <TaskChat id={t.id} live={live} />}
     </li>

@@ -73,6 +73,8 @@ if (plan) server.registerTool("create_task", {
     assignee: z.string().optional(),
     status: z.enum(["backlog", "todo"]).optional(),
     auto_merge: z.boolean().optional().describe("Squash-merge the task's PR automatically once checks pass; defaults to the project's auto-merge toggle"),
+    agent: z.enum(AGENTS).optional().describe("Agent that runs this task and, unless they choose their own, its subtasks"),
+    model: z.string().optional().describe("Model for that agent; omit for its default"),
     hooks: z.array(hookSchema).optional().describe(HOOKS_HELP),
   },
 }, (input) => run(() => store.create(actor, input)));

@@ -98,6 +98,8 @@ export class Store {
   get(id: string): Task { return this.tasks.get(id); }
   autoMerge(task: Task): boolean { return this.tasks.autoMerge(task); }
   setTaskAutoMerge(actor: string, id: string, on: boolean): Task { return this.tasks.setTaskAutoMerge(actor, id, on); }
+  agentModel(task: Task): { agent: Agent | null; model: string | null } { return this.tasks.agentModel(task); }
+  setAgentModel(actor: string, id: string, agent: Agent | null, model: string | null, subtasks = false): Task { return this.tasks.setAgentModel(actor, id, agent, model, subtasks); }
   list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] { return this.tasks.list(filter); }
   events(taskId: string): Event[] { return this.tasks.events(taskId); }
   eventsAfter(id: number): Event[] { return this.tasks.eventsAfter(id); }

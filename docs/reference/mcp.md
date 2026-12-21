@@ -98,6 +98,8 @@ Access level: `plan`
 | `assignee` | string | no |  |
 | `status` | `backlog` \| `todo` | no |  |
 | `auto_merge` | boolean | no | Squash-merge the task's PR automatically once checks pass; defaults to the project's auto-merge toggle |
+| `agent` | `claude` \| `codex` | no | Agent that runs this task and, unless they choose their own, its subtasks |
+| `model` | string | no | Model for that agent; omit for its default |
 | `hooks` | object[] | no | Each hook runs once per completion signal and is logged as a task event; failures never block the task. |
 
 ### `set_hooks`
