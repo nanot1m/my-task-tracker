@@ -9,7 +9,7 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
   const { store } = ctx;
   if (method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
   if (method === "GET" && path === "/api/folders") {
-    return json(res, 200, listFolders(url.searchParams.get("path") ?? undefined, { hidden: url.searchParams.get("hidden") === "1", query: url.searchParams.get("q") ?? undefined }));
+    return json(res, 200, listFolders(url.searchParams.get("path") ?? undefined, { hidden: url.searchParams.get("hidden") === "1", query: url.searchParams.get("q") ?? undefined, projects: store.projects() }));
   }
   if (method === "GET" && path === "/api/projects/inspect") return json(res, 200, await inspectPath(url.searchParams.get("path") ?? "", store.projects()));
   if (method === "POST" && path === "/api/projects/init") return json(res, 200, await gitInit(String((await readBody(req)).path ?? ""), store.projects()));

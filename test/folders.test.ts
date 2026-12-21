@@ -32,13 +32,25 @@ describe("listFolders", () => {
     expect(listFolders(h, { home: h, hidden: true }).entries.map((e) => e.name)).toEqual([".config", "dev"]);
     const dev = listFolders(join(h, "dev"), { home: h });
     expect(dev.entries).toEqual([
-      { name: "plain", path: join(h, "dev", "plain"), git: false, hidden: false },
-      { name: "repo", path: join(h, "dev", "repo"), git: true, hidden: false },
+      { name: "plain", path: join(h, "dev", "plain"), git: false, hidden: false, registered: false },
+      { name: "repo", path: join(h, "dev", "repo"), git: true, hidden: false, registered: false },
     ]);
+    expect(dev).toMatchObject({ git: false, registered: false });
     expect(dev.crumbs.slice(-2).map((c) => c.name)).toEqual(["home", "dev"]);
     expect(dev.parent).toBe(h);
-    expect(dev.roots[0]).toEqual({ name: "Home", path: h });
+    expect(dev.shortcuts.filter((s) => s.kind !== "volume")).toEqual([{ name: "Home", path: h, kind: "home" }, { name: "dev", path: join(h, "dev"), kind: "folder" }]);
     expect(listFolders("~/dev", { home: h, query: "RE" }).entries.map((e) => e.name)).toEqual(["repo"]);
+  });
+
+  it("marks registered projects and lists their parents as recent shortcuts", () => {
+    const { h } = home();
+    mkdirSync(join(h, "work", "proj"), { recursive: true });
+    sh(join(h, "work", "proj"), "init", "-q");
+    const projects = [{ id: "p", name: "proj", path: join(h, "work", "proj"), created_at: "2026-01-01" }] as never[];
+    const work = listFolders(join(h, "work"), { home: h, projects });
+    expect(work.entries[0]).toMatchObject({ name: "proj", git: true, registered: true });
+    expect(work.shortcuts.filter((s) => s.kind !== "volume").map((s) => [s.kind, s.name])).toEqual([["home", "Home"], ["folder", "dev"], ["recent", "work"]]);
+    expect(listFolders(join(h, "work", "proj"), { home: h, projects })).toMatchObject({ git: true, registered: true });
   });
 
   it("denies paths outside the roots, including .. and symlink escapes", () => {
