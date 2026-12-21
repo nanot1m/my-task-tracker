@@ -265,7 +265,7 @@ if (manage) server.registerTool("unassign_task", {
 }, ({ id }) => run(() => store.unassign(actor, id)));
 
 if (manage) server.registerTool("launch_agent", {
-  description: "Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. When every agent slot is busy the task is queued instead (result has queued: true and its position) and starts as soon as a slot frees.",
+  description: "Start an agent session on a task: Claude Code or OpenAI Codex CLI, defaulting to the agent and model set on the task or its parent, then Claude Code. The agent claims the task, works in a branch, and reports back on the board. When every agent slot is busy the task is queued instead (result has queued: true and its position) and starts as soon as a slot frees.",
   inputSchema: { id: z.string(), agent: z.enum(AGENTS).optional(), model: z.string().optional() },
 }, ({ id, agent, model }) => board(`/api/tasks/${id}/launch`, { agent, model }));
 

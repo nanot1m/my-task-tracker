@@ -2,7 +2,7 @@ import { Store, StoreError, type Task } from "../store.js";
 import { MODEL_ID } from "./types.js";
 
 export const assertModel = (model: unknown) => {
-  if (model !== undefined && (typeof model !== "string" || !MODEL_ID.test(model))) throw new StoreError("invalid model id");
+  if (model !== undefined && (typeof model !== "string" || !MODEL_ID.test(model))) throw new StoreError(`invalid model id ${JSON.stringify(model)}`);
 };
 
 // An agent assignee only holds a task while its session is alive; a human assignee always does.

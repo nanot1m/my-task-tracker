@@ -4,7 +4,7 @@ An agent session is a Claude Code or Codex process started by the server on a ta
 
 ## Claude Code and Codex
 
-Each launch picks an agent: Claude Code (default) or the OpenAI Codex CLI. Choose it in the **Run** menu on a card, with `tt launch <id> --agent codex`, or with the `agent` argument of `launch_agent`.
+Each launch picks an agent: Claude Code or the OpenAI Codex CLI, defaulting to the choice stored on the task or its parent. Set it with the picker next to **Run** on a card, with `tt launch <id> --agent codex`, or with the `agent` argument of `launch_agent`.
 
 - **Claude Code** runs with `--permission-mode auto` plus a per-session settings file that allows it to remove tracker-owned worktrees, patches and `task/*` branches without prompts (`~/.my-task-tracker/sessions/<id>.settings.json`). Nothing else is widened. `TT_CLAUDE_BIN` and `TT_CLAUDE_ARGS` override the executable and add flags.
 - **Codex** runs with `--dangerously-bypass-approvals-and-sandbox`. `TT_CODEX_BIN` overrides the executable; otherwise the ChatGPT app's bundled CLI is preferred on macOS, falling back to `codex` on `PATH`. Extra flags via `TT_CODEX_ARGS`.
