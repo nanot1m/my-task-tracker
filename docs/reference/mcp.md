@@ -250,7 +250,7 @@ Access level: `read` · read-only
 
 ### `read_canvas`
 
-Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.
+Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups; each entry carries a brief style (role preset or non-default tokens) when styled. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.
 
 Access level: `read` · read-only
 
@@ -319,7 +319,7 @@ Access level: `manage` · destructive
 
 ### `write_canvas`
 
-Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?}; add_arrow {from, to, label?} where from/to are element ids or labels; update {id, label?, x?, y?}; delete {id}; clear. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.
+Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?,style?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?, style?}; add_arrow {from, to, label?, style?} where from/to are element ids or labels; update {id, label?, x?, y?, style?}; delete {id}; clear. style: {role?} picks a preset (text: title|subtitle|note|caption; shapes/arrows: primary|secondary|muted|success|warning|danger|container, all legible in light and dark themes) or raw fields: strokeColor, backgroundColor, fillStyle solid|hachure|cross-hatch, strokeWidth, strokeStyle solid|dashed|dotted, roughness 0-2, roundness sharp|round, opacity 0-100, startArrowhead/endArrowhead arrow|bar|dot|triangle|none; text: fontSize, fontFamily hand-drawn|normal|code, textAlign, verticalAlign, strokeColor. The top-level style is the default for every op in the batch. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.
 
 Access level: `plan` · needs the board server
 
@@ -327,6 +327,7 @@ Access level: `plan` · needs the board server
 | --- | --- | --- | --- |
 | `project` | string | yes |  |
 | `ops` | object[] | yes | at least 1 items, op is one of `add_text`, `add_shape`, `add_arrow`, `update`, `delete`, `clear` |
+| `style` | object | no | Default style for every op in this batch; per-op style overrides it |
 
 ### `list_sessions`
 

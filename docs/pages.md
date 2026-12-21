@@ -25,7 +25,7 @@ Each session records its task, status, start and end time, exit code, exit reaso
 
 ## Canvas
 
-Every project has an Excalidraw canvas (`/#/canvas/<project>`), stored in the database and pushed live to open pages. Agents read it as a summary (`read_canvas`: texts, labelled shapes, arrows as from/to, frames, groups) and draw on it with `write_canvas` (add text, labelled shapes, arrows between ids or labels, update, delete, clear). HTTP: `GET /api/projects/:ref/canvas`, `GET …/canvas/summary`, `PATCH …/canvas {ops}`, `GET …/canvas/stream`.
+Every project has an Excalidraw canvas (`/#/canvas/<project>`), stored in the database and pushed live to open pages. Agents read it as a summary (`read_canvas`: texts, labelled shapes, arrows as from/to, frames, groups) and draw on it with `write_canvas` (add text, labelled shapes, arrows between ids or labels, update, delete, clear). Every op takes an optional `style`: a role preset (`title`, `subtitle`, `note`, `caption` for text; `primary`, `secondary`, `muted`, `success`, `warning`, `danger`, `container` for shapes and arrows) or raw Excalidraw fields (colors, fill and stroke style, roughness, roundness, opacity, arrowheads, font size and family, alignment). A top-level `style` sets the batch default. Summaries report each element's role or non-default tokens. HTTP: `GET /api/projects/:ref/canvas`, `GET …/canvas/summary`, `PATCH …/canvas {ops}`, `GET …/canvas/stream`.
 
 The server does not render PNGs, since Excalidraw's export needs a browser DOM. `scripts/export-canvas-svg.mjs` renders regions of the raw element list to plain SVG; the diagrams in [Architecture](architecture.md) were made that way.
 

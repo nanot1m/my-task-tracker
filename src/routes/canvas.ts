@@ -1,5 +1,6 @@
 import { StoreError } from "../store.js";
 import { applyCanvasOps, summarizeCanvas, type CanvasOp } from "../canvas.js";
+import type { CanvasStyle } from "../canvas-style.js";
 import { json, notAllowed, push, readBody, sse, type Resource } from "./context.js";
 
 export const canvas: Resource = async ({ req, res, method, path, ctx }) => {
@@ -16,7 +17,8 @@ export const canvas: Resource = async ({ req, res, method, path, ctx }) => {
     const body = await readBody(req);
     if (!Array.isArray(body.ops) || body.ops.length === 0) throw new StoreError("ops must be a non-empty array");
     let result;
-    try { result = applyCanvasOps(store.getCanvas(project.id).document, body.ops as CanvasOp[]); } catch (e) { throw new StoreError(e instanceof Error ? e.message : String(e)); }
+    const style = body.style && typeof body.style === "object" ? (body.style as CanvasStyle) : undefined;
+    try { result = applyCanvasOps(store.getCanvas(project.id).document, body.ops as CanvasOp[], style); } catch (e) { throw new StoreError(e instanceof Error ? e.message : String(e)); }
     const doc = store.putCanvas(project.id, result.document);
     push(ctx.canvasPool(project.id), doc);
     return json(res, 200, { project_id: doc.project_id, updated_at: doc.updated_at, created: result.created });

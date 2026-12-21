@@ -7,6 +7,7 @@ import { defaultActor, defaultDbPath, serverUrl as resolveServerUrl } from "./co
 import { readSessionLog } from "./log.js";
 import { deleteTask } from "./delete.js";
 import { elementsOf, summarizeCanvas } from "./canvas.js";
+import { ARROWHEADS, FILL_STYLES, FONT_FAMILIES, ROUNDNESS, SHAPE_ROLES, STROKE_STYLES, TEXT_ALIGNS, TEXT_ROLES, VERTICAL_ALIGNS } from "./canvas-style.js";
 import { getSkill, listSkills } from "./skills/registry.js";
 import { WORKFLOW_TEMPLATES } from "./workflow.js";
 import { HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks } from "./hooks.js";
@@ -148,7 +149,7 @@ server.registerTool("get_skill", {
 
 server.registerTool("read_canvas", {
   annotations: { readOnlyHint: true, openWorldHint: false },
-  description: "Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.",
+  description: "Read a project's canvas (Excalidraw drawing). Returns a summary: standalone text, labelled shapes, arrows as from/to between labelled elements, frames and groups; each entry carries a brief style (role preset or non-default tokens) when styled. Set raw=true to also get the full element list (can be large). No PNG rendering: Excalidraw's export needs a browser DOM.",
   inputSchema: { project: z.string(), raw: z.boolean().optional() },
 }, ({ project, raw }) => run(() => {
   const canvas = store.getCanvas(store.resolveProject(project).id);
@@ -211,19 +212,29 @@ const board = async (path: string, payload: object = {}, method = "POST") => {
 };
 
 const shape = z.enum(["rectangle", "ellipse", "diamond"]);
+const arrowhead = z.enum(ARROWHEADS as [string, ...string[]]).optional();
+const canvasStyle = z.object({
+  role: z.enum([...TEXT_ROLES, ...SHAPE_ROLES]).optional().describe("Named preset; text roles title|subtitle|note|caption, shape roles primary|secondary|muted|success|warning|danger|container. Explicit fields below override the preset."),
+  strokeColor: z.string().optional(), backgroundColor: z.string().optional(),
+  fillStyle: z.enum(FILL_STYLES as [string, ...string[]]).optional(), strokeWidth: z.number().optional(), strokeStyle: z.enum(STROKE_STYLES as [string, ...string[]]).optional(),
+  roughness: z.number().min(0).max(2).optional(), roundness: z.enum(ROUNDNESS as [string, ...string[]]).optional(), opacity: z.number().min(0).max(100).optional(),
+  startArrowhead: arrowhead, endArrowhead: arrowhead,
+  fontSize: z.number().optional(), fontFamily: z.enum(FONT_FAMILIES as [string, ...string[]]).optional(),
+  textAlign: z.enum(TEXT_ALIGNS as [string, ...string[]]).optional(), verticalAlign: z.enum(VERTICAL_ALIGNS as [string, ...string[]]).optional(),
+}).optional().describe("Shape fields apply to the shape or arrow, text fields to the text or label");
 const canvasOp = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("add_text"), text: z.string(), x: z.number().optional(), y: z.number().optional() }),
-  z.object({ op: z.literal("add_shape"), shape, label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional() }),
-  z.object({ op: z.literal("add_arrow"), from: z.string(), to: z.string(), label: z.string().optional() }),
-  z.object({ op: z.literal("update"), id: z.string(), label: z.string().optional(), x: z.number().optional(), y: z.number().optional() }),
+  z.object({ op: z.literal("add_text"), text: z.string(), x: z.number().optional(), y: z.number().optional(), style: canvasStyle }),
+  z.object({ op: z.literal("add_shape"), shape, label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), width: z.number().optional(), height: z.number().optional(), style: canvasStyle }),
+  z.object({ op: z.literal("add_arrow"), from: z.string(), to: z.string(), label: z.string().optional(), style: canvasStyle }),
+  z.object({ op: z.literal("update"), id: z.string(), label: z.string().optional(), x: z.number().optional(), y: z.number().optional(), style: canvasStyle }),
   z.object({ op: z.literal("delete"), id: z.string() }),
   z.object({ op: z.literal("clear") }),
 ]);
 
 if (plan) server.registerTool("write_canvas", {
-  description: "Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?}; add_arrow {from, to, label?} where from/to are element ids or labels; update {id, label?, x?, y?}; delete {id}; clear. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.",
-  inputSchema: { project: z.string(), ops: z.array(canvasOp).min(1) },
-}, ({ project, ops }) => board(`/api/projects/${encodeURIComponent(project)}/canvas`, { ops }, "PATCH"));
+  description: "Draw on a project's canvas (Excalidraw). ops run in order: add_text {text,x?,y?,style?}; add_shape {shape: rectangle|ellipse|diamond, label?, x?, y?, width?, height?, style?}; add_arrow {from, to, label?, style?} where from/to are element ids or labels; update {id, label?, x?, y?, style?}; delete {id}; clear. style: {role?} picks a preset (text: title|subtitle|note|caption; shapes/arrows: primary|secondary|muted|success|warning|danger|container, all legible in light and dark themes) or raw fields: strokeColor, backgroundColor, fillStyle solid|hachure|cross-hatch, strokeWidth, strokeStyle solid|dashed|dotted, roughness 0-2, roundness sharp|round, opacity 0-100, startArrowhead/endArrowhead arrow|bar|dot|triangle|none; text: fontSize, fontFamily hand-drawn|normal|code, textAlign, verticalAlign, strokeColor. The top-level style is the default for every op in the batch. Omitted positions are laid out on a grid. Returns the ids of created elements (a labelled shape creates the shape then its text). Open canvas pages update live.",
+  inputSchema: { project: z.string(), ops: z.array(canvasOp).min(1), style: canvasStyle.describe("Default style for every op in this batch; per-op style overrides it") },
+}, ({ project, ops, style }) => board(`/api/projects/${encodeURIComponent(project)}/canvas`, { ops, ...(style ? { style } : {}) }, "PATCH"));
 
 server.registerTool("list_sessions", {
   annotations: { readOnlyHint: true, openWorldHint: false },
