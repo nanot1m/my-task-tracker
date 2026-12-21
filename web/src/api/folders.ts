@@ -1,5 +1,9 @@
-export interface FolderEntry { name: string; path: string; git: boolean; hidden: boolean }
-export interface FolderListing { path: string; parent: string | null; crumbs: { name: string; path: string }[]; entries: FolderEntry[]; roots: { name: string; path: string }[] }
+export interface FolderEntry { name: string; path: string; git: boolean; hidden: boolean; registered: boolean }
+export interface FolderShortcut { name: string; path: string; kind: "home" | "folder" | "recent" | "volume" }
+export interface FolderListing {
+  path: string; parent: string | null; git: boolean; registered: boolean;
+  crumbs: { name: string; path: string }[]; entries: FolderEntry[]; shortcuts: FolderShortcut[];
+}
 export interface PathInspection {
   path: string; exists: boolean; directory: boolean; git: boolean;
   registered: { id: string; name: string } | null; branch: string | null; remote: string | null; error: string | null;

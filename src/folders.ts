@@ -8,8 +8,12 @@ import type { Project } from "./store/types.js";
 
 const run = promisify(execFile);
 
-export interface FolderEntry { name: string; path: string; git: boolean; hidden: boolean }
-export interface FolderListing { path: string; parent: string | null; crumbs: { name: string; path: string }[]; entries: FolderEntry[]; roots: { name: string; path: string }[] }
+export interface FolderEntry { name: string; path: string; git: boolean; hidden: boolean; registered: boolean }
+export interface FolderShortcut { name: string; path: string; kind: "home" | "folder" | "recent" | "volume" }
+export interface FolderListing {
+  path: string; parent: string | null; git: boolean; registered: boolean;
+  crumbs: { name: string; path: string }[]; entries: FolderEntry[]; shortcuts: FolderShortcut[];
+}
 export interface PathInspection {
   path: string;
   exists: boolean;
@@ -21,7 +25,9 @@ export interface PathInspection {
   error: string | null;
 }
 
-const COMMON_ROOTS = ["/Volumes", "/mnt", "/home", "/Users", "/opt", "/srv", "/workspace", "/workspaces"];
+const COMMON_ROOTS = ["/Volumes", "/mnt", "/media", "/home", "/Users", "/opt", "/srv", "/workspace", "/workspaces"];
+const DEV_FOLDERS = ["Desktop", "Developer", "dev", "Development", "Projects", "src", "code", "repos"];
+const VOLUME_ROOTS = ["/Volumes", "/mnt", "/media"];
 
 const real = (p: string): string | null => { try { return realpathSync(p); } catch { return null; } };
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
@@ -39,9 +45,23 @@ export const withinRoots = (target: string, home = homedir()) => {
   return browseRoots(home).some((r) => { const root = real(r.path); return root !== null && (resolved === root || resolved.startsWith(root.endsWith("/") ? root : `${root}/`)); });
 };
 
-export const listFolders = (requested: string | undefined, opts: { hidden?: boolean; query?: string; home?: string } = {}): FolderListing => {
+const listDirs = (p: string) => { try { return readdirSync(p).map((n) => join(p, n)).filter(isDir); } catch { return []; } };
+
+export const browseShortcuts = (projects: Project[], home = homedir()): FolderShortcut[] => {
+  const out: FolderShortcut[] = [{ name: "Home", path: home, kind: "home" }];
+  const seen = new Set([real(home)]);
+  const add = (s: FolderShortcut) => { const r = real(s.path); if (r && !seen.has(r) && isDir(s.path)) { seen.add(r); out.push(s); } };
+  for (const name of DEV_FOLDERS) add({ name, path: join(home, name), kind: "folder" });
+  for (const p of [...projects].sort((a, b) => b.created_at.localeCompare(a.created_at))) add({ name: basename(dirname(p.path)) || "/", path: dirname(p.path), kind: "recent" });
+  for (const root of VOLUME_ROOTS) for (const v of listDirs(root)) if (real(v) !== "/") add({ name: basename(v), path: v, kind: "volume" });
+  return out.filter((s) => s.kind !== "recent" || withinRoots(s.path, home));
+};
+
+export const listFolders = (requested: string | undefined, opts: { hidden?: boolean; query?: string; home?: string; projects?: Project[] } = {}): FolderListing => {
   const home = opts.home ?? homedir();
-  const roots = browseRoots(home);
+  const projects = opts.projects ?? [];
+  const registered = new Set(projects.flatMap((p) => [p.path, real(p.path)]));
+  const isRegistered = (p: string) => registered.has(p) || registered.has(real(p));
   const path = resolve((requested?.trim() || home).replace(/^~(?=\/|$)/, home));
   if (!withinRoots(path, home)) throw new StoreError(`access denied: ${path} is outside the browsable roots`);
   if (!isDir(path)) throw new StoreError(`${path} is not a directory`);
@@ -52,14 +72,14 @@ export const listFolders = (requested: string | undefined, opts: { hidden?: bool
     .filter((n) => (opts.hidden || !n.startsWith(".")) && (!q || n.toLowerCase().includes(q)))
     .map((n) => join(path, n))
     .filter(isDir)
-    .map((p) => ({ name: basename(p), path: p, git: existsSync(join(p, ".git")), hidden: basename(p).startsWith(".") }))
+    .map((p) => ({ name: basename(p), path: p, git: existsSync(join(p, ".git")), hidden: basename(p).startsWith("."), registered: isRegistered(p) }))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const crumbs: { name: string; path: string }[] = [];
   for (let p = path; ; p = dirname(p)) {
     crumbs.unshift({ name: p === "/" ? "/" : basename(p), path: p });
     if (p === "/" || dirname(p) === p) break;
   }
-  return { path, parent: path === "/" ? null : dirname(path), crumbs, entries, roots };
+  return { path, parent: path === "/" ? null : dirname(path), git: existsSync(join(path, ".git")), registered: isRegistered(path), crumbs, entries, shortcuts: browseShortcuts(projects, home) };
 };
 
 const git = (cwd: string, args: string[]) => run("git", args, { cwd }).then((r) => r.stdout.trim(), () => null);
