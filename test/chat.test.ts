@@ -4,6 +4,7 @@ import { join } from "node:path";
 import * as config from "../src/config.js";
 import { describe, expect, it, vi } from "vitest";
 import { ChatHub, type ChatEvent } from "../src/chat.js";
+import { ACCESS_MODES } from "../src/store.js";
 import { Store } from "../src/store.js";
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -181,7 +182,7 @@ echo '{"type":"thread.started","thread_id":"first"}'
 echo '{"type":"turn.completed"}'
 `, { mode: 0o755 });
   expect(chat.selection().access).toBe("manage");
-  expect(() => chat.select("codex", "model", "invalid")).toThrow("Invalid board access");
+  expect(() => chat.select("codex", "model", "invalid")).toThrow('invalid board access "invalid"; expected default, read, plan, manage, shell');
   chat.select("codex", "model", "plan");
   expect(hub.for(b.id).selection().access).toBe("manage");
   chat.send("plan");
@@ -198,4 +199,35 @@ echo '{"type":"turn.completed"}'
   expect(args()).not.toContain("resume");
   expect(args()).not.toContain("default_tools_approval_mode");
   expect(restored.select("claude", "").access).toBe("read");
+});
+
+it("switches Claude <-> Codex at every board access level and launches Codex with its default model", async () => {
+  const { dir, chat, events } = setup();
+  writeFileSync(join(dir, "codex"), `#!/bin/sh
+echo "$@" > args
+cat > prompt
+echo '{"type":"thread.started","thread_id":"t"}'
+echo '{"type":"item.completed","item":{"type":"mcp_tool_call","tool":"list_tasks","arguments":{}}}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"codex reply"}}'
+echo '{"type":"turn.completed"}'
+`, { mode: 0o755 });
+  for (const access of ACCESS_MODES) {
+    expect(chat.select("codex", "", access)).toMatchObject({ agent: "codex", model: "", access });
+    expect(chat.select("claude", "", access)).toMatchObject({ agent: "claude", model: "", access });
+    expect(chat.select("codex", "gpt-5.5", access)).toMatchObject({ agent: "codex", model: "gpt-5.5", access });
+    expect(chat.select("claude", "claude-opus-5-5", access)).toMatchObject({ agent: "claude", model: "claude-opus-5-5", access });
+  }
+  expect(() => chat.select("gemini", "", "manage")).toThrow('invalid planner agent "gemini"; expected claude or codex');
+  expect(() => chat.select("codex", "bad model", "manage")).toThrow('invalid planner model "bad model"');
+  expect(() => chat.select("codex", 5, "manage")).toThrow("invalid planner model 5");
+  chat.select("codex", "", "shell");
+  chat.send("hello");
+  await until(() => !chat.selection().busy);
+  const args = readFileSync(join(dir, "args"), "utf8");
+  expect(args).not.toContain("-m ");
+  expect(args).toContain('TT_BOARD_ACCESS="shell"');
+  expect(args).toContain('default_tools_approval_mode="approve"');
+  expect(events).toContainEqual({ type: "tool", name: "list_tasks", input: {} });
+  expect(events).toContainEqual({ type: "text", text: "codex reply", planner: { agent: "codex", model: "", access: "shell" } });
+  expect(events.some(e => e.type === "error")).toBe(false);
 });
