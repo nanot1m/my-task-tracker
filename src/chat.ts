@@ -2,8 +2,9 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { StoreError, type ChatSession, type Planner, type Project } from "./store.js";
+import { ACCESS_MODES, AGENTS, StoreError, type AccessMode, type Agent, type ChatSession, type Planner, type Project } from "./store.js";
 import { codexBinary } from "./codex.js";
+import { MODEL_ID } from "./sessions/types.js";
 import { mcpCommand } from "./config.js";
 import { missingToolMessage } from "./tools.js";
 
@@ -133,11 +134,11 @@ export class ChatManager {
 
   select(agent: unknown, model: unknown, access: unknown = this.planner.access) {
     if (this.busy) throw new StoreError("chat is busy");
-    if ((agent !== "claude" && agent !== "codex") || typeof model !== "string" ||
-        (model !== "" && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model)) ||
-        (agent === "codex" && !model)) throw new StoreError("Invalid planner or model");
-    if (access !== "default" && access !== "read" && access !== "plan" && access !== "manage" && access !== "shell")
-      throw new StoreError("Invalid board access");
+    const isAgent = (a: unknown): a is Agent => AGENTS.includes(a as Agent);
+    const isAccess = (a: unknown): a is AccessMode => ACCESS_MODES.includes(a as AccessMode);
+    if (!isAgent(agent)) throw new StoreError(`invalid planner agent ${JSON.stringify(agent)}; expected ${AGENTS.join(" or ")}`);
+    if (typeof model !== "string" || (model !== "" && !MODEL_ID.test(model))) throw new StoreError(`invalid planner model ${JSON.stringify(model)}; expected a model id or "" for the agent's default`);
+    if (!isAccess(access)) throw new StoreError(`invalid board access ${JSON.stringify(access)}; expected ${ACCESS_MODES.join(", ")}`);
     if (agent !== this.planner.agent || model !== this.planner.model || access !== this.planner.access) {
       this.planner = { agent, model, access };
       this.thread = randomUUID();
@@ -235,7 +236,7 @@ export class ChatManager {
     const codex = agent === "codex";
     const args = codex ? [
       "exec", "--sandbox", "read-only", ...(this.started ? ["resume"] : []),
-      "--json", "--skip-git-repo-check", "-m", model,
+      "--json", "--skip-git-repo-check", ...(model ? ["-m", model] : []),
       "-c", `developer_instructions=${JSON.stringify(system)}`,
       "-c", `mcp_servers.tasks.command=${JSON.stringify(tasks.command)}`,
       "-c", `mcp_servers.tasks.args=${JSON.stringify(tasks.args)}`,

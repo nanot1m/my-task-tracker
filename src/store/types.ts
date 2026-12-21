@@ -102,7 +102,9 @@ export interface Canvas {
   updated_at: string | null;
 }
 
-export interface Planner { agent: Agent; model: string; access?: "default" | "read" | "plan" | "manage" | "shell" }
+export const ACCESS_MODES = ["default", "read", "plan", "manage", "shell"] as const;
+export type AccessMode = (typeof ACCESS_MODES)[number];
+export interface Planner { agent: Agent; model: string; access?: AccessMode }
 export interface ChatSession { session_id: string; started: boolean; planner?: Planner & { thread: string } }
 
 export interface Task {
