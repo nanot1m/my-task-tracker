@@ -53,12 +53,16 @@ Agent-created tasks nest under the task that spawned them: an agent that discove
 
 `depends_on` lists sibling tasks that must be done before a task is scheduled. Children run in dependency order, a waiting child says `waiting on #<id>`, and independent children run in parallel up to the per-goal cap. The task detail view numbers subtasks in that order with `after <task>` labels and lets you pick which siblings a task runs after. Set them with the detail view, `POST /api/tasks/:id/dependencies`, or the `set_dependencies` MCP tool.
 
+## GitHub issues
+
+**New task ▾ › Import from GitHub issues** lists the project's issues through `gh` with filters for text, labels, assignee, milestone, state and not-yet-imported, and creates one task per selected issue. An imported task has type `issue`, the issue body plus a Source line as description, the issue as an artifact, and `source_id` (`owner/repo#123`) so re-imports are skipped and the dialog marks what is already on the board. Issue cards carry a GitHub badge linking to the issue and can be filtered by type. Agents get the issue URL in their prompt and the tracker adds `Closes #123` to the PR body when it is missing. The same import is available as `tt import issues` and the `import_issues` MCP tool.
+
 ## Hooks
 
 A task can list actions to run once it finishes. Each hook is `{on, action, target?, args?}`:
 
 - `on`: `done` or `cancelled` when the task closes; `failed` when one of its agent sessions exits with an error or its workflow run fails.
-- `action`: `move_task` (`target` task id, `args.status` `todo` or `in_progress`; In progress starts an agent), `message_agent` (`target` task id, `args.message`), `launch_task` (`target` task id, optional `args.agent`, `args.model`), `run_shell` (`args.command` in the project's main checkout or a `target` directory inside it or the worktrees dir, optional `args.timeout_seconds`, same guard rails as the planner's `run_shell`), `post_chat` (`args.message` into the project chat), `webhook` (`target` URL, optional `args.method`, `args.body`; the default body is JSON with the task and trigger).
+- `action`: `move_task` (`target` task id, `args.status` `todo` or `in_progress`; In progress starts an agent), `message_agent` (`target` task id, `args.message`), `launch_task` (`target` task id, optional `args.agent`, `args.model`), `run_shell` (`args.command` in the project's main checkout or a `target` directory inside it or the worktrees dir, optional `args.timeout_seconds`, same guard rails as the planner's `run_shell`), `post_chat` (`args.message` into the project chat), `webhook` (`target` URL, optional `args.method`, `args.body`; the default body is JSON with the task and trigger), `comment_issue` (comments on the GitHub issue an imported task came from, with the PR link or `args.message`).
 
 Hooks are edited under **When done** in the task detail, `tt create --hook` / `tt hooks`, `POST /api/tasks/:id/hooks`, `hooks` on `create_task` and `set_hooks`. Workflow nodes take the same list in their settings and fire it when the step finishes (`done`, `failed`, or `cancelled` when skipped). The scheduler runs hooks after the completion signal, once per closing: reopening a task and closing it again fires them again, and adding hooks to an already closed task does not fire them for that closing. Every hook is logged as a `hook` event on the task with its result; a failing hook never changes the task's status.
 

@@ -6,7 +6,7 @@ export type { TaskHook };
 
 export const ACTION_LABELS: Record<HookAction, string> = {
   move_task: "Move a task", message_agent: "Message a task's agent", launch_task: "Launch a task",
-  run_shell: "Run a shell command", post_chat: "Post to the project chat", webhook: "Call a webhook",
+  run_shell: "Run a shell command", post_chat: "Post to the project chat", webhook: "Call a webhook", comment_issue: "Comment on the source issue",
 };
 const TRIGGER_LABELS: Record<HookTrigger, string> = { done: "done", cancelled: "cancelled", failed: "failed" };
 const TASK_ACTIONS: HookAction[] = ["move_task", "message_agent", "launch_task"];

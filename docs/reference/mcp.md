@@ -12,6 +12,7 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`get_task`](#get_task)
 - [`task_tree`](#task_tree)
 - [`create_task`](#create_task)
+- [`import_issues`](#import_issues)
 - [`set_hooks`](#set_hooks)
 - [`claim_task`](#claim_task)
 - [`release_task`](#release_task)
@@ -101,6 +102,24 @@ Access level: `plan`
 | `agent` | `claude` \| `codex` | no | Agent that runs this task and, unless they choose their own, its subtasks |
 | `model` | string | no | Model for that agent; omit for its default |
 | `hooks` | object[] | no | Each hook runs once per completion signal and is logged as a task event; failures never block the task. |
+
+### `import_issues`
+
+Create tasks from the project's GitHub issues via gh. Pass ids, or at least one filter to import every matching issue. Each task gets type issue, the issue body plus a Source line as description, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo.
+
+Access level: `plan`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `project` | string | no | Project name or id; required with more than one project |
+| `ids` | integer[] | no | Issue numbers |
+| `text` | string | no | Matched against number, title and body |
+| `labels` | string[] | no | Every label must be present |
+| `assignee` | string | no |  |
+| `milestone` | string | no |  |
+| `state` | `open` \| `closed` \| `all` | no | Defaults to open |
+| `status` | `backlog` \| `todo` | no |  |
+| `comment` | boolean | no | Comment on the issue with the PR link when the task is done |
 
 ### `set_hooks`
 

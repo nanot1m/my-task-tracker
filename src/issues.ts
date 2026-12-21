@@ -42,7 +42,7 @@ const PR_FIELDS = "number,title,body,state,url,author,labels,assignees,milestone
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const name = (v: unknown) => (typeof v === "object" && v !== null ? str((v as { login?: unknown; name?: unknown; title?: unknown }).login ?? (v as { name?: unknown }).name ?? (v as { title?: unknown }).title) : str(v));
 
-// Accepts both `gh issue list --json` and REST (`gh api`) shapes so either source maps the same way.
+// Accepts both `gh issue list --json` and REST shapes.
 export function normalizeIssue(raw: Record<string, unknown>): Issue {
   const labels = Array.isArray(raw.labels) ? raw.labels.map(name).filter(Boolean) : [];
   const assignees = Array.isArray(raw.assignees) ? raw.assignees.map(name).filter(Boolean) : [];
@@ -125,7 +125,6 @@ export function issueTask(issue: Issue, slug: string, opts: ImportOptions = {}):
   };
 }
 
-// Creates one task per issue, skipping those already imported into the project; returns both groups.
 export function importIssues(store: Store, actor: string, project: Project, slug: string, issues: Issue[], opts: ImportOptions = {}): ImportResult {
   const imported = store.bySource(project.id, issues.map((i) => sourceId(slug, i.number)));
   const result: ImportResult = { created: [], skipped: [] };
@@ -145,7 +144,6 @@ export const projectSlug = async (project: Project): Promise<string> => {
   return slug;
 };
 
-// Lists issues for the modal, marking which are already imported.
 export async function listIssues(store: Store, project: Project, state: IssueState = "open"): Promise<{ repo: string; issues: (Issue & { task_id: string | null })[] }> {
   const slug = await projectSlug(project);
   const issues = await fetchIssues(project.path, slug, state);
@@ -155,7 +153,6 @@ export async function listIssues(store: Store, project: Project, state: IssueSta
 
 export interface ImportRequest extends IssueFilter, ImportOptions { ids?: number[] }
 
-// Imports by explicit issue numbers, or by filter over the repository's issues when no ids are given.
 export async function importFromGitHub(store: Store, actor: string, project: Project, req: ImportRequest): Promise<ImportResult & { repo: string }> {
   const slug = await projectSlug(project);
   const ids = [...new Set((req.ids ?? []).filter((n) => Number.isInteger(n) && n > 0))];
@@ -168,7 +165,6 @@ export async function importFromGitHub(store: Store, actor: string, project: Pro
 
 const CLOSES = (number: number) => new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\s*:?\\s+(?:https://github\\.com/[\\w.-]+/[\\w.-]+/issues/|[\\w.-]+/[\\w.-]+)?#?${number}\\b`, "i");
 
-// Appends a closing keyword for the task's issue unless the PR body already references it.
 export function withClosesLine(body: string, number: number): string {
   if (CLOSES(number).test(body)) return body;
   const trimmed = body.trimEnd();
@@ -180,7 +176,6 @@ export const issueNumber = (task: Pick<Task, "source_id">): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-// Rewrites the PR body on GitHub when it does not yet close the task's issue; returns whether it changed.
 export async function linkPrToIssue(cwd: string, prUrl: string, task: Task): Promise<boolean> {
   const number = issueNumber(task);
   if (task.type !== "issue" || number === null) return false;

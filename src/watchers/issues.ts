@@ -18,9 +18,7 @@ export class IssueLinker {
       if (this.store.events(task.id).some((e) => e.kind === "update" && e.body === LINKED(url))) continue;
       try {
         if (await this.link(this.store.getProject(task.project_id).path, url, task)) { this.store.update("system", task.id, LINKED(url)); this.onChange(); }
-      } catch {
-        // Not linked yet; the agent's own PR body or a later import attempt still covers the issue.
-      }
+      } catch { /* gh unavailable or PR gone; the agent is told to add the line itself */ }
     }
   }
 }

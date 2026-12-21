@@ -23,3 +23,29 @@
 .activity button:not([aria-label]) { display: grid; justify-content: stretch; gap: 5px; width: 100%; height: auto; padding: 12px; text-align: left; white-space: normal; overflow-wrap: anywhere; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .update-command { display: flex; flex-direction: column; gap: var(--sp-1); }
 .update-command input { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.import-issues { width: min(760px, 94vw); }
+.import-issues strong { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.import-issues strong small { margin: 0; font-weight: normal; }
+.issue-filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; }
+.issue-filters input[type="search"] { flex: 1 1 180px; }
+.issue-filters select { max-width: 160px; }
+.issue-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1-5); }
+.issue-toggle { display: inline-flex; align-items: center; gap: var(--sp-1-5); font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+.issue-select-all { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
+.issue-list { margin: 0; padding: 0; list-style: none; max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md, 8px); }
+.issue-row + .issue-row { border-top: 1px solid var(--line); }
+.issue-row.imported .issue-title { color: var(--muted); }
+.issue-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1-5); padding: var(--sp-1-5) var(--sp-2); cursor: pointer; }
+.issue-main:hover { background: var(--surface-2); }
+.issue-number { color: var(--muted); font-variant-numeric: tabular-nums; }
+.issue-title { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-label { font-size: var(--fs-xs, 0.75rem); }
+.issue-imported { cursor: pointer; }
+.issue-meta { margin: 0 0 0 auto; white-space: nowrap; }
+.issue-body { padding: 0 var(--sp-2) var(--sp-2) calc(var(--sp-2) + 28px); max-height: 240px; overflow: auto; font-size: var(--fs-sm); }
+.task-type { display: inline-flex; align-items: center; color: var(--muted); flex: none; }
+.task-type:hover { color: var(--text); }
+.new-task-group { display: inline-flex; align-items: stretch; }
+.new-task-group > .primary { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.new-task-group > .menu-button > button { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-inline: var(--sp-1-5); }
+.new-task-group .menu-label { display: none; }

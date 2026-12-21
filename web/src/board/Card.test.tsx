@@ -37,6 +37,7 @@ const states: Record<string, Partial<Task>> = {
   parent_waiting: { id: "parent" },
   done: { status: "done", artifacts: [pr] },
   cancelled: { status: "cancelled" },
+  issue: { type: "issue", source_id: "acme/repo#12", source_url: "https://github.com/acme/repo/issues/12" },
 };
 
 const children = new Map<string, Task>([
@@ -61,6 +62,15 @@ for (const [name, state] of Object.entries(states)) {
   });
 }
 
+test("an imported issue shows a GitHub badge linking to the source", async () => {
+  const { host, unmount } = await render({ ...base, ...states.issue });
+  try {
+    const link = host.querySelector<HTMLAnchorElement>(".card-head > a.task-type")!;
+    expect(link.href).toBe("https://github.com/acme/repo/issues/12");
+    expect(link.getAttribute("aria-label")).toBe("GitHub issue #12");
+  } finally { unmount(); }
+});
+
 const labels = (host: HTMLElement) => [...host.querySelectorAll(".card > .actions > button, .card > .actions > .launch > button")].map(b => b.textContent!.trim());
 
 test("the status row holds Chat and the time; the action row holds Run, the picker and the ready toggle", async () => {
@@ -82,7 +92,7 @@ test("each state shows only its own actions and never a bare Cancel or Unassign"
   const expected: Record<string, string[]> = {
     backlog: ["Run", "Ready"], todo: ["Run", "Back to backlog"], in_progress: ["Stop"], in_progress_stopped: ["Run"], blocked: ["Run"],
     in_review: ["Merge PR", "Done"], in_review_conflicted: ["Retry resolve now", "Merge PR", "Done", "Resolve conflicts"], in_review_no_pr: ["Run", "Done"],
-    lost: ["Resume", "Run", "Ready"], queued: [], parent_waiting: ["Ready"], done: [], cancelled: [],
+    lost: ["Resume", "Run", "Ready"], queued: [], parent_waiting: ["Ready"], done: [], cancelled: [], issue: ["Run", "Ready"],
   };
   for (const [name, state] of Object.entries(states)) {
     const { host, unmount } = await render({ ...base, ...state });

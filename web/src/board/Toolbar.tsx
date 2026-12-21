@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, type Ref, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Ban, Brush, ChevronsDownUp, ChevronsUpDown, Ellipsis, Filter, RotateCcw, Search, SlidersHorizontal, Trash2, TriangleAlert, UserPlus, X, Zap } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, Brush, ChevronDown, ChevronsDownUp, ChevronsUpDown, Ellipsis, Filter, RotateCcw, Search, SlidersHorizontal, Trash2, TriangleAlert, UserPlus, X, Zap } from "lucide-react";
 import { AgentModelPicker, AGENT_NAMES, shortLabel } from "../AgentModelPicker";
 import type { useModels } from "../ModelPicker";
 import { Popover, type Align } from "../popover";
@@ -14,6 +14,8 @@ import { useProjectCleanup } from "./hooks/useProjectCleanup";
 import { OpenInItems, useEditorChoice, useEditors } from "./OpenIn";
 import { backlogCandidates, cancelCandidates, deleteCandidates, readyCandidates, runCandidates, takeCandidates } from "./selection";
 import { TaskComposer, type ComposerHandle } from "./TaskComposer";
+import { GitHubIcon } from "./GitHubIcon";
+import { ImportIssuesDialog } from "./ImportIssuesDialog";
 import "../board.css";
 
 export function MenuButton({ label, icon, badge = 0, align = "end", className = "", children }: {
@@ -165,20 +167,30 @@ export function BulkBar({ tasks, project, board, onMove, onStatus, onCancel, onD
   );
 }
 
-export function Toolbar({ composer, search, active, data, models, view, flagged, focusSearch }: {
+export function Toolbar({ composer, search, active, data, models, view, flagged, focusSearch, openTask }: {
   composer: Ref<ComposerHandle>; search: RefObject<HTMLInputElement | null>; active: Project | undefined; data: BoardData;
-  models: ReturnType<typeof useModels>; view: BoardView; flagged: number; focusSearch: () => void;
+  models: ReturnType<typeof useModels>; view: BoardView; flagged: number; focusSearch: () => void; openTask: (id: string) => void;
 }) {
   const { projects, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath } = data;
-  const { query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, group, setGroup, attention, setAttention, hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetView } = view;
+  const { query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, type, setType, group, setGroup, attention, setAttention, hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetView } = view;
   const cleanup = useProjectCleanup(active);
+  const [importing, setImporting] = useState(false);
   const editors = useEditors();
   const [editor, setEditor] = useEditorChoice();
   return (
     <div className="toolbar">
       <div className="toolbar-row">
-        <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
-          models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} toggleAutoUpdateMain={toggleAutoUpdateMain} setUpdateCommand={setUpdateCommand} setCodexModel={setCodexModel} setPath={setPath} />
+        <div className="new-task-group">
+          <TaskComposer key={`task-composer:${active?.id ?? "all"}`} ref={composer} active={active} projects={projects}
+            models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} toggleAutoUpdateMain={toggleAutoUpdateMain} setUpdateCommand={setUpdateCommand} setCodexModel={setCodexModel} setPath={setPath} />
+          <MenuButton label="More ways to add tasks" icon={<ChevronDown />} align="start" className="primary-menu">
+            {(close) => <div className="group">
+              <button disabled={!active} title={active ? undefined : "Select a project first"} onClick={() => { close(); setImporting(true); }}>
+                <span className="icon"><GitHubIcon /></span><span className="label">Import from GitHub issues…</span>
+              </button>
+            </div>}
+          </MenuButton>
+        </div>
         <div className={`board-search ${searchOpen || query ? "open" : ""}`}>
           <button type="button" className="quiet icon-btn search-toggle" aria-label="Search tasks" title="Search tasks"
             onClick={focusSearch}><Search /></button>
@@ -186,7 +198,7 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
           <input id="board-search" ref={search} className="input" type="search" aria-label="Search tasks"
             placeholder="Search tasks…" value={query} onChange={e => setQuery(e.target.value)} onBlur={() => setSearchOpen(false)} />
         </div>
-        <MenuButton label="Filter" icon={<Filter />} align="start" className="filter-menu" badge={[statusFilter, assignment, group].filter(Boolean).length}>
+        <MenuButton label="Filter" icon={<Filter />} align="start" className="filter-menu" badge={[statusFilter, assignment, type, group].filter(Boolean).length}>
           {() => <>
             <label className="menu-field">Status
               <select className="input" aria-label="Filter by status" value={statusFilter} onChange={e => setStatusFilter(e.target.value)}>
@@ -199,6 +211,13 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
                 <option value="">Any assignment</option>
                 <option value="assigned">Assigned</option>
                 <option value="unassigned">Unassigned</option>
+              </select>
+            </label>
+            <label className="menu-field">Type
+              <select className="input" aria-label="Filter by type" value={type} onChange={e => setType(e.target.value)}>
+                <option value="">All types</option>
+                <option value="task">Tasks</option>
+                <option value="issue">GitHub issues</option>
               </select>
             </label>
             <label className="menu-field">Grouping
@@ -239,6 +258,7 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
         </div>
       </div>
       {cleanup.dialog}
+      {active && <ImportIssuesDialog key={active.id} project={active} open={importing} onClose={() => setImporting(false)} onOpenTask={(id) => { setImporting(false); openTask(id); }} />}
     </div>
   );
 }
