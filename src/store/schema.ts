@@ -220,6 +220,12 @@ export function openDatabase(path: string): DatabaseSync {
   if (!columns("tasks").includes("workflow_id")) db.exec("ALTER TABLE tasks ADD COLUMN workflow_id TEXT REFERENCES workflows(id)");
   if (!columns("tasks").includes("agent")) db.exec("ALTER TABLE tasks ADD COLUMN agent TEXT");
   if (!columns("tasks").includes("model")) db.exec("ALTER TABLE tasks ADD COLUMN model TEXT");
+  if (!columns("tasks").includes("type")) db.exec("ALTER TABLE tasks ADD COLUMN type TEXT NOT NULL DEFAULT 'task'");
+  if (!columns("tasks").includes("source_url")) db.exec("ALTER TABLE tasks ADD COLUMN source_url TEXT");
+  if (!columns("tasks").includes("source_id")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN source_id TEXT");
+    db.exec("CREATE INDEX IF NOT EXISTS tasks_source ON tasks(source_id)");
+  }
   if (!columns("sessions").includes("parent_id")) db.exec("ALTER TABLE sessions ADD COLUMN parent_id TEXT REFERENCES sessions(id)");
   if (!columns("sessions").includes("agent")) db.exec("ALTER TABLE sessions ADD COLUMN agent TEXT NOT NULL DEFAULT 'claude'");
   if (!columns("sessions").includes("model")) db.exec("ALTER TABLE sessions ADD COLUMN model TEXT");

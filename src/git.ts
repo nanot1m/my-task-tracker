@@ -146,6 +146,12 @@ export const gitAction = async (repo: string, action: GitAction, input: GitActio
   }
 };
 
+export const githubSlug = (origin: string): string | null =>
+  /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(origin.trim())?.[1] ?? null;
+
+export const repoSlug = (repo: string): Promise<string | null> =>
+  run('git', ['remote', 'get-url', 'origin'], { cwd: repo, timeout: 10000 }).then((r) => githubSlug(r.stdout), () => null);
+
 // Resolve only the server-owned task ref. Never diff the project's unrelated checkout.
 export async function taskChanges(repo: string, id: string) {
   const branch = 'task/' + id;
@@ -153,7 +159,7 @@ export async function taskChanges(repo: string, id: string) {
   const read = async (...args: string[]) => (await run('git', args, { cwd: repo, timeout: 10000, maxBuffer: 2 << 20 })).stdout.trimEnd();
   if (!await read('rev-parse', '--verify', ref).catch(() => null)) return null;
   const origin = await read('remote', 'get-url', 'origin').catch(() => '');
-  const slug = /^(?:git@github\.com:|https:\/\/github\.com\/)([\w.-]+\/[\w.-]+)$/.exec(origin)?.[1]?.replace(/\.git$/, '');
+  const slug = githubSlug(origin);
   const url = slug ? 'https://github.com/' + slug + '/tree/' + branch : null;
   try {
     const base = await read('symbolic-ref', 'refs/remotes/origin/HEAD').catch(async () =>

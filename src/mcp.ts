@@ -11,6 +11,7 @@ import { ARROWHEADS, FILL_STYLES, FONT_FAMILIES, ROUNDNESS, SHAPE_ROLES, STROKE_
 import { getSkill, listSkills } from "./skills/registry.js";
 import { WORKFLOW_TEMPLATES } from "./workflow.js";
 import { HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks } from "./hooks.js";
+import { importFromGitHub } from "./issues.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -25,6 +26,14 @@ const server = new McpServer({ name: "my-task-tracker", version: "0.1.0" });
 const run = (fn: () => unknown) => {
   try {
     return { content: [{ type: "text" as const, text: JSON.stringify(fn(), null, 2) }] };
+  } catch (e) {
+    if (e instanceof StoreError) return { isError: true, content: [{ type: "text" as const, text: e.message }] };
+    throw e;
+  }
+};
+const runAsync = async (fn: () => Promise<unknown>) => {
+  try {
+    return { content: [{ type: "text" as const, text: JSON.stringify(await fn(), null, 2) }] };
   } catch (e) {
     if (e instanceof StoreError) return { isError: true, content: [{ type: "text" as const, text: e.message }] };
     throw e;
@@ -79,6 +88,26 @@ if (plan) server.registerTool("create_task", {
     hooks: z.array(hookSchema).optional().describe(HOOKS_HELP),
   },
 }, (input) => run(() => store.create(actor, input)));
+
+if (plan) server.registerTool("import_issues", {
+  description: "Create tasks from the project's GitHub issues via gh. Pass ids, or at least one filter to import every matching issue. Each task gets type issue, the issue body plus a Source line as description, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo.",
+  inputSchema: {
+    project: z.string().optional().describe("Project name or id; required with more than one project"),
+    ids: z.array(z.number().int().positive()).optional().describe("Issue numbers"),
+    text: z.string().optional().describe("Matched against number, title and body"),
+    labels: z.array(z.string()).optional().describe("Every label must be present"),
+    assignee: z.string().optional(),
+    milestone: z.string().optional(),
+    state: z.enum(["open", "closed", "all"]).optional().describe("Defaults to open"),
+    status: z.enum(["backlog", "todo"]).optional(),
+    comment: z.boolean().optional().describe("Comment on the issue with the PR link when the task is done"),
+  },
+}, (input) => runAsync(async () => {
+  const all = store.projects();
+  const project = input.project ? store.resolveProject(input.project) : all.length === 1 ? all[0]! : null;
+  if (!project) throw new StoreError(`project is required; known: ${all.map((p) => p.name).join(", ")}`);
+  return importFromGitHub(store, actor, project, input);
+}));
 
 if (plan) server.registerTool("set_hooks", {
   description: `Replace the actions a task runs when it finishes. ${HOOKS_HELP} Pass an empty list to remove them.`,

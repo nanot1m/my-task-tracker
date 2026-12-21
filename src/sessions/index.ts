@@ -10,6 +10,7 @@ import type { FollowUp, Launched, LaunchOptions, SessionConfig } from "./types.j
 import { WorkflowRunner, type StepAction } from "../workflow/runner.js";
 import { runCommand } from "../workflow/command.js";
 import { HookRunner, defaultShell, type HookDeps } from "../hooks/runner.js";
+import { commentOnIssue } from "../issues.js";
 
 export { AGENT_NAMES } from "./prompts.js";
 export type { SessionConfig, LaunchOptions, Launched } from "./types.js";
@@ -46,6 +47,10 @@ export class SessionManager {
       launchTask: (id, opts) => { this.run("system", id, opts); },
       runShell: (task, input) => this.hookEnv.runShell(task, input),
       postChat: (task, text) => this.hookEnv.postChat(task, text),
+      commentIssue: (task, text) => {
+        if (!task.project_id) throw new StoreError(`task ${task.id} has no project checkout`);
+        return commentOnIssue(store.getProject(task.project_id).path, task.source_url!, text);
+      },
       fetch: (...args) => fetch(...args),
     });
     this.runner = new WorkflowRunner(store, {

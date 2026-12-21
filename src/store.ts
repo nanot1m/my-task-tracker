@@ -101,6 +101,7 @@ export class Store {
   agentModel(task: Task): { agent: Agent | null; model: string | null } { return this.tasks.agentModel(task); }
   setAgentModel(actor: string, id: string, agent: Agent | null, model: string | null, subtasks = false): Task { return this.tasks.setAgentModel(actor, id, agent, model, subtasks); }
   list(filter: { status?: Status; assignee?: string; parent_id?: string | null; project_id?: string } = {}): Task[] { return this.tasks.list(filter); }
+  bySource(projectId: string, sourceIds?: string[]): Map<string, Task> { return this.tasks.bySource(projectId, sourceIds); }
   events(taskId: string): Event[] { return this.tasks.events(taskId); }
   eventsAfter(id: number): Event[] { return this.tasks.eventsAfter(id); }
   lastEventId(): number { return this.tasks.lastEventId(); }

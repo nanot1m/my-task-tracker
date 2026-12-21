@@ -1,6 +1,7 @@
 import { gitInit, inspectPath, listFolders } from "../folders.js";
 import { planSweep, runSweep } from "../sessions/cleanup.js";
 import { StoreError } from "../store.js";
+import { importFromGitHub, listIssues, type IssueState } from "../issues.js";
 import { json, notAllowed, readBody, type Resource } from "./context.js";
 
 const TOGGLES = ["auto-merge", "auto-resolve", "reserve-chat-slot", "auto-update-main"] as const;
@@ -17,10 +18,30 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
     const body = await readBody(req);
     return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
   }
-  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|default-workflow|path|cleanup)$/.exec(path);
+  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|default-workflow|path|cleanup|issues|import-issues)$/.exec(path);
   if (!m) return false;
   const project = store.resolveProject(decodeURIComponent(m[1]!));
   const action = m[2]!;
+  if (action === "issues") {
+    if (method !== "GET") return notAllowed(res);
+    const state = url.searchParams.get("state");
+    return json(res, 200, await listIssues(store, project, state === "closed" || state === "all" ? state : "open"));
+  }
+  if (action === "import-issues") {
+    if (method !== "POST") return notAllowed(res);
+    const body = await readBody(req);
+    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
+    const result = await importFromGitHub(store, ctx.actor, project, {
+      ids: Array.isArray(body.ids) ? body.ids.map(Number) : undefined,
+      text: typeof body.text === "string" ? body.text : undefined,
+      labels: strings(body.labels), assignee: typeof body.assignee === "string" ? body.assignee : undefined,
+      milestone: typeof body.milestone === "string" ? body.milestone : undefined,
+      state: body.state as IssueState | undefined,
+      status: body.status === "todo" ? "todo" : "backlog", comment: body.comment === true,
+    });
+    ctx.sessions.requestSchedule(`imported ${result.created.length} issues`);
+    return json(res, 200, result);
+  }
   if (action === "cleanup") {
     if (method === "GET") return json(res, 200, planSweep(store, project));
     if (method !== "POST") return notAllowed(res);

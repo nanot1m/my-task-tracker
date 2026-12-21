@@ -2,7 +2,7 @@ import { AGENTS, StoreError, type Agent } from "./store/types.js";
 
 export const HOOK_TRIGGERS = ["done", "cancelled", "failed"] as const;
 export type HookTrigger = (typeof HOOK_TRIGGERS)[number];
-export const HOOK_ACTIONS = ["move_task", "message_agent", "launch_task", "run_shell", "post_chat", "webhook"] as const;
+export const HOOK_ACTIONS = ["move_task", "message_agent", "launch_task", "run_shell", "post_chat", "webhook", "comment_issue"] as const;
 export type HookAction = (typeof HOOK_ACTIONS)[number];
 
 export interface TaskHook { on: HookTrigger; action: HookAction; target?: string; args?: Record<string, string> }
@@ -43,6 +43,7 @@ export function hookErrors(input: unknown): string[] {
         break;
       case "post_chat": need("args.message", !!args.message?.trim()); break;
       case "webhook": need("an http(s) target URL", /^https?:\/\//.test(target)); break;
+      case "comment_issue": break;
     }
   });
   return errors;
@@ -63,5 +64,6 @@ export const describeHook = (h: TaskHook): string => {
     case "run_shell": return `run \`${a.command}\``;
     case "post_chat": return "post to chat";
     case "webhook": return `call ${h.target}`;
+    case "comment_issue": return "comment on the source issue";
   }
 };

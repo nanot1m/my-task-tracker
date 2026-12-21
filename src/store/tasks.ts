@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { TaskRow, hydrateTask, log, newId, now, transaction } from "./db.js";
-import { MAX_DEPTH, STATUSES, StoreError } from "./types.js";
+import { MAX_DEPTH, STATUSES, StoreError, TASK_TYPES } from "./types.js";
 import type { Agent, CreateInput, Event, InitialStatus, Status, Task } from "./types.js";
 import type { Store } from "../store.js";
 import { validateHooks } from "../hooks.js";
@@ -64,6 +64,14 @@ export class TaskStore {
     return (this.db.prepare(sql).all(...args) as unknown as TaskRow[]).map(hydrateTask);
   }
 
+  // Imported tasks of a project keyed by source_id; pass ids to look up a subset.
+  bySource(projectId: string, sourceIds?: string[]): Map<string, Task> {
+    if (sourceIds && !sourceIds.length) return new Map();
+    const extra = sourceIds ? ` AND source_id IN (${sourceIds.map(() => "?").join(",")})` : "";
+    const rows = this.db.prepare(`SELECT * FROM tasks WHERE project_id = ? AND source_id IS NOT NULL${extra} ORDER BY created_at`).all(projectId, ...(sourceIds ?? [])) as unknown as TaskRow[];
+    return new Map(rows.map((r) => [r.source_id!, hydrateTask(r)]));
+  }
+
   events(taskId: string): Event[] {
     this.get(taskId);
     return this.db.prepare("SELECT * FROM events WHERE task_id = ? ORDER BY id").all(taskId) as unknown as Event[];
@@ -106,11 +114,14 @@ export class TaskStore {
     const ts = now();
     const autoMerge = input.auto_merge ?? (projectId ? this.store.getProject(projectId).auto_merge : null);
     const hooks = input.hooks === undefined ? [] : validateHooks(input.hooks);
+    const type = input.type ?? "task";
+    if (!TASK_TYPES.includes(type)) throw new StoreError(`type must be ${TASK_TYPES.join(" or ")}`);
+    if (input.source_id && projectId && this.bySource(projectId, [input.source_id]).size) throw new StoreError(`${input.source_id} is already imported`);
     transaction(this.db, () => {
       this.db.prepare(
-        `INSERT INTO tasks (id, title, description, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, agent, model, hooks, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?, ?, ?, ?)`,
-      ).run(id, title, input.description ?? "", status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, input.agent ?? null, input.agent ? input.model ?? null : null, JSON.stringify(hooks), ts, ts);
+        `INSERT INTO tasks (id, title, description, type, source_url, source_id, status, project_id, parent_id, depth, created_by, assignee, position, auto_merge, agent, model, hooks, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tasks WHERE status = ?), ?, ?, ?, ?, ?, ?)`,
+      ).run(id, title, input.description ?? "", type, input.source_url ?? null, input.source_id ?? null, status, projectId, input.parent_id ?? null, depth, actor, input.assignee ?? null, status, autoMerge === null ? null : autoMerge ? 1 : 0, input.agent ?? null, input.agent ? input.model ?? null : null, JSON.stringify(hooks), ts, ts);
       for (const dependency of dependencies)
         this.db.prepare("INSERT INTO task_dependencies VALUES (?, ?)").run(id, dependency);
       log(this.db, id, actor, "created", title);

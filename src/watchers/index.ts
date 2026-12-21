@@ -3,6 +3,7 @@ import type { SessionManager } from "../sessions/index.js";
 import { AutoMerger } from "./automerge.js";
 import { Cleaner } from "./cleaner.js";
 import { PrStatusPoller } from "./prstatus.js";
+import { IssueLinker } from "./issues.js";
 import { checkReviews } from "./review.js";
 import { MainUpdater } from "../autoupdate.js";
 
@@ -22,8 +23,9 @@ export const startWatchers = (store: Store, sessions: SessionManager, cfg: Watch
   const onMerged = (taskId: string) => { void mainUpdater.afterMerge(taskId); sessions.requestSchedule(`PR of ${taskId} merged`); };
   const autoMerger = new AutoMerger(store, (taskId) => { broadcast(); void prStatus.refreshTask(taskId); sessions.requestSchedule(`auto-merge of ${taskId} finished`); }, onMerged);
   sessions.onConflictResolved = (taskId) => { void prStatus.refreshTask(taskId); sessions.requestSchedule(`conflict resolution of ${taskId} finished`); };
-  sessions.onPrCheck = (taskId) => void prStatus.refreshTask(taskId);
-  setInterval(() => void prStatus.tick(), cfg.prPollMs).unref();
+  const issues = new IssueLinker(store, broadcast);
+  sessions.onPrCheck = (taskId) => { void prStatus.refreshTask(taskId); void issues.tick(); };
+  setInterval(() => { void prStatus.tick(); void issues.tick(); }, cfg.prPollMs).unref();
   setTimeout(() => void prStatus.tick(), 2000).unref();
   setInterval(() => checkReviews(store, broadcast, onMerged), cfg.reviewPollMs).unref();
   setInterval(() => autoMerger.poll(), cfg.autoMergePollMs).unref();

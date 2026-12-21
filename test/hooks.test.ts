@@ -20,6 +20,7 @@ const setup = () => {
     launchTask: vi.fn<HookDeps["launchTask"]>(),
     runShell: vi.fn<HookDeps["runShell"]>(async () => ({ cwd: "/x", code: 0, signal: null, timedOut: false, stdout: "built\n", stderr: "" })),
     postChat: vi.fn<HookDeps["postChat"]>(),
+    commentIssue: vi.fn<HookDeps["commentIssue"]>(async () => {}),
     fetch: vi.fn<HookDeps["fetch"]>(async () => new Response(null, { status: 204 })),
   };
   const runner = new HookRunner(store, deps);
@@ -32,7 +33,7 @@ describe("hook validation", () => {
   it("rejects malformed hooks with one message per problem", () => {
     expect(hookErrors("x")).toEqual(["hooks must be an array"]);
     expect(hookErrors([{ on: "later", action: "move_task" }])).toEqual(["hooks[0]: on must be one of done, cancelled, failed", "hooks[0]: move_task needs a target task id"]);
-    expect(hookErrors([{ on: "done", action: "dance" }])).toEqual(["hooks[0]: action must be one of move_task, message_agent, launch_task, run_shell, post_chat, webhook"]);
+    expect(hookErrors([{ on: "done", action: "dance" }])).toEqual(["hooks[0]: action must be one of move_task, message_agent, launch_task, run_shell, post_chat, webhook, comment_issue"]);
     expect(hookErrors([{ on: "done", action: "move_task", target: "a1", args: { status: "done" } }])).toEqual(["hooks[0]: move_task status must be todo or in_progress"]);
     expect(hookErrors([{ on: "done", action: "message_agent", target: "a1" }])).toEqual(["hooks[0]: message_agent needs args.message"]);
     expect(hookErrors([{ on: "done", action: "launch_task", target: "a1", args: { agent: "gpt" } }])).toEqual(["hooks[0]: agent must be claude or codex"]);

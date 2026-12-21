@@ -11,6 +11,7 @@ export interface HookDeps {
   launchTask(id: string, opts: { agent?: Agent; model?: string }): void;
   runShell(task: Task, input: ShellInput): Promise<ShellResult>;
   postChat(task: Task, text: string): void;
+  commentIssue(task: Task, text: string): Promise<void>;
   fetch: typeof fetch;
 }
 
@@ -73,6 +74,12 @@ export class HookRunner {
         return `${status}${output ? `\n${output}` : ""}`;
       }
       case "post_chat": this.deps.postChat(task, a.message!); return "posted";
+      case "comment_issue": {
+        if (!task.source_url) throw new StoreError(`task ${task.id} has no source issue`);
+        const pr = this.store.pullRequest(task.id);
+        await this.deps.commentIssue(task, a.message ?? (pr ? `Done in ${pr}` : `Done: ${task.title}`));
+        return `commented on ${task.source_url}`;
+      }
       case "webhook": {
         const method = (a.method ?? "POST").toUpperCase();
         const body = method === "GET" || method === "HEAD" ? undefined : a.body ?? JSON.stringify({ task: { id: task.id, title: task.title, status: task.status, project_id: task.project_id }, trigger });
