@@ -6,7 +6,7 @@ import "./FolderPicker.css";
 
 const SHORTCUT_ICON = { home: House, folder: Folder, recent: History, volume: HardDrive } as const;
 
-export function FolderPicker({ initial, onPick, onClose }: { initial?: string; onPick: (path: string) => void; onClose: () => void }) {
+export function FolderPicker({ initial, onPick, onClose, mode = "repo" }: { initial?: string; onPick: (path: string) => void; onClose: () => void; mode?: "repo" | "folder" }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [path, setPath] = useState<string | null>(initial || null);
@@ -36,7 +36,7 @@ export function FolderPicker({ initial, onPick, onClose }: { initial?: string; o
   const entries = listing?.entries ?? [];
   const current = listing?.path ?? path ?? "";
   const selected: { path: string; git: boolean; registered: boolean } | null = cursor >= 0 && entries[cursor] ? entries[cursor] : listing ? { path: listing.path, git: listing.git, registered: listing.registered } : null;
-  const choosable = !!selected && selected.git && !selected.registered;
+  const choosable = !!selected && (mode === "folder" || (selected.git && !selected.registered));
 
   const init = () => {
     if (!selected) return;
@@ -54,7 +54,7 @@ export function FolderPicker({ initial, onPick, onClose }: { initial?: string; o
 
   return (
     <dialog ref={dialog} className="composer folder-picker" onClose={onClose} onCancel={onClose} aria-label="Choose a folder" onKeyDown={onKeyDown}>
-      <header><h2>Choose a folder</h2></header>
+      <header><h2>{mode === "folder" ? "Clone into" : "Choose a folder"}</h2></header>
       <div className="folder-body">
         <ul className="folder-shortcuts" aria-label="Places">
           {listing?.shortcuts.map((s) => { const Icon = SHORTCUT_ICON[s.kind]; return (
@@ -87,10 +87,10 @@ export function FolderPicker({ initial, onPick, onClose }: { initial?: string; o
       <footer>
         <div className="folder-selected">
           <code title={selected?.path ?? current}>{selected?.path ?? current}</code>
-          {selected && <small className={selected.registered ? "danger" : undefined}>{selected.registered ? "Already added as a project" : selected.git ? "Git repository" : "Not a git repository"}</small>}
+          {selected && mode === "repo" && <small className={selected.registered ? "danger" : undefined}>{selected.registered ? "Already added as a project" : selected.git ? "Git repository" : "Not a git repository"}</small>}
         </div>
         <button type="button" onClick={onClose}>Cancel</button>
-        {selected && !selected.git && <button type="button" disabled={initializing} onClick={init}>Init git & choose</button>}
+        {selected && !selected.git && mode === "repo" && <button type="button" disabled={initializing} onClick={init}>Init git & choose</button>}
         <button type="button" className="primary" disabled={!choosable} onClick={() => selected && onPick(selected.path)}>Choose</button>
       </footer>
     </dialog>

@@ -2,6 +2,7 @@
 import { Command } from "commander";
 import { basename } from "node:path";
 import { gitInit, inspectPath } from "./folders.js";
+import { cloneRepo, defaultDestinationDir, parseRepo } from "./github.js";
 import { Store, StoreError, STATUSES, LIMIT_RANGE, type Limits, type Status, type Task } from "./store.js";
 import { dataDir, defaultActor, defaultDbPath, serverUrl } from "./config.js";
 import { deleteTask } from "./delete.js";
@@ -64,6 +65,33 @@ project.command("add <path> [name]").description("register a repository as a pro
     } catch (e) {
       if (!(e instanceof StoreError)) throw e;
       console.error(`error: ${e.message}`);
+      process.exitCode = 1;
+    } finally {
+      store.close();
+    }
+  });
+project.command("import <repo>").description("clone a GitHub repository with gh and register it as a project (URL or owner/name)")
+  .option("--dir <path>", "parent folder to clone into (default: the parent of the last project, else ~/dev)")
+  .option("--name <name>", "project name (default: the repository name)")
+  .option("--install", "install dependencies after cloning")
+  .action(async (repo: string, o: { dir?: string; name?: string; install?: boolean }) => {
+    const opts = program.opts<Opts>();
+    const store = new Store(opts.db);
+    try {
+      const name = o.name ?? parseRepo(repo).name;
+      if (store.findProject(name)) throw new StoreError(`project ${name} already exists`);
+      const r = await cloneRepo(repo, { dir: o.dir ?? defaultDestinationDir(store.projects()), install: o.install, projects: store.projects(), onEvent: (e) => {
+        if (opts.json) return;
+        if (e.type === "status") console.error(e.message);
+        else if (e.type === "output") console.error(`  ${e.line}`);
+        else if (e.type === "install") console.error(e.result.ok ? `dependencies installed with ${e.result.command} in ${e.result.seconds}s` : `dependency install failed: ${e.result.detail}`);
+      } });
+      const p = store.addProject(name, r.path);
+      out(opts, { ...p, ...r }, () => `${p.id}  ${p.name}  ${p.path}\nbranch: ${r.branch ?? "-"}  remote: ${r.remote ?? "-"}  package manager: ${r.manager ?? "-"}`);
+    } catch (e) {
+      if (!(e instanceof StoreError)) throw e;
+      const fix = (e as { fix?: string | null }).fix;
+      console.error(`error: ${e.message}${fix ? `\nfix: ${fix}` : ""}`);
       process.exitCode = 1;
     } finally {
       store.close();

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { notFound, type AppContext, type Resource } from "./context.js";
 import { system } from "./system.js";
+import { github } from "./github.js";
 import { projects } from "./projects.js";
 import { git } from "./git.js";
 import { shell } from "./shell.js";
@@ -13,7 +14,7 @@ import { workflows } from "./workflows.js";
 import { skills } from "./skills.js";
 import { open } from "./open.js";
 
-const resources: Resource[] = [system, projects, skills, git, shell, open, canvas, chat, polls, sessions, tasks, workflows];
+const resources: Resource[] = [system, github, projects, skills, git, shell, open, canvas, chat, polls, sessions, tasks, workflows];
 
 export const handleApi = async (ctx: AppContext, req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");

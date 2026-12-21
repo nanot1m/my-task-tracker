@@ -2,7 +2,7 @@
 
 ## Projects
 
-A project is a repository on disk. Every root task belongs to one, subtasks inherit it, and agents run inside a worktree of that repository. Register one with `tt project add <path> [name]` or the **+** in the board sidebar, which opens a folder picker. Per-project settings (planner agent and model, board access, auto-merge, auto-resolve, master auto-update, Codex model, default workflow) are described in [Configuration](configuration.md#project-settings).
+A project is a repository on disk. Every root task belongs to one, subtasks inherit it, and agents run inside a worktree of that repository. Register one with `tt project add <path> [name]` or the **+** in the board sidebar, which opens a folder picker. **Import from GitHub** in the same form (or `tt project import <repo>`) clones a repository with `gh repo clone` and registers it. Per-project settings (planner agent and model, board access, auto-merge, auto-resolve, master auto-update, Codex model, default workflow) are described in [Configuration](configuration.md#project-settings).
 
 ## Tasks and actors
 
