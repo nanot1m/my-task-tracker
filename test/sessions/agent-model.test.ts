@@ -1,9 +1,12 @@
 import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { Store } from "../../src/store.js";
 import { SessionManager } from "../../src/sessions/index.js";
+import { handleApi } from "../../src/routes/index.js";
+import type { AppContext } from "../../src/routes/context.js";
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -77,4 +80,36 @@ describe("per-task agent and model", () => {
     expect(s).toMatchObject({ agent: "claude", model: null });
     await until(() => store.activeSessions().length === 0);
   });
+});
+
+it("accepts Codex with the default model over the API and launches the Codex CLI without -m", async () => {
+  const { dir, store, mgr } = setup();
+  const ctx = { store, sessions: mgr, actor: "human:a", prStatus: { refreshTask: () => {} } } as unknown as AppContext;
+  const server = createServer((req, res) => handleApi(ctx, req, res, new URL(req.url!, "http://x").pathname).catch((e) => { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: e.message })); }));
+  const url = await new Promise<string>((ok) => server.listen(0, "127.0.0.1", () => ok(`http://127.0.0.1:${(server.address() as { port: number }).port}`)));
+  const post = (path: string, body: object) => fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    const t = store.create("human:a", { title: "backlog" });
+    for (const model of ["", null, undefined]) {
+      const r = await post(`/api/tasks/${t.id}/agent-model`, { agent: "codex", model, subtasks: false });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ agent: "codex", model: null, agent_effective: "codex", model_effective: null });
+    }
+    const bad = await post(`/api/tasks/${t.id}/agent-model`, { agent: "codex", model: "bad model" });
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toBe('invalid model id "bad model"');
+    expect(store.get(t.id)).toMatchObject({ agent: "codex", model: null });
+
+    store.setStatus("human:a", t.id, "todo");
+    expect(mgr.schedule().map((s) => s.task_id)).toEqual([t.id]);
+    expect(store.sessionsForTask(t.id)[0]).toMatchObject({ agent: "codex", model: null });
+    await until(() => store.activeSessions().length === 0);
+    expect(readFileSync(join(dir, "codex.args"), "utf8")).not.toContain("-m\n");
+
+    const other = store.create("human:a", { title: "run", agent: "codex" });
+    expect((await post(`/api/tasks/${other.id}/launch`, {})).status).toBe(200);
+    await until(() => store.sessionsForTask(other.id).length > 0);
+    expect(store.sessionsForTask(other.id)[0]).toMatchObject({ agent: "codex", model: null });
+    await until(() => store.activeSessions().length === 0);
+  } finally { server.close(); }
 });

@@ -372,7 +372,7 @@ Access level: `manage`
 
 ### `launch_agent`
 
-Start an agent session on a task: Claude Code (default) or OpenAI Codex CLI. The agent claims the task, works in a branch, and reports back on the board. When every agent slot is busy the task is queued instead (result has queued: true and its position) and starts as soon as a slot frees.
+Start an agent session on a task: Claude Code or OpenAI Codex CLI, defaulting to the agent and model set on the task or its parent, then Claude Code. The agent claims the task, works in a branch, and reports back on the board. When every agent slot is busy the task is queued instead (result has queued: true and its position) and starts as soon as a slot frees.
 
 Access level: `manage` · needs the board server
 

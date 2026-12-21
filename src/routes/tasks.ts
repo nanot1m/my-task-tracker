@@ -84,8 +84,9 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
     case "agent-model": {
       const agent = body.agent === null ? null : body.agent as Agent;
       if (agent !== null && !AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
-      assertModel(typeof body.model === "string" ? body.model : undefined);
-      store.setAgentModel(actor, id, agent, typeof body.model === "string" && body.model ? body.model : null, body.subtasks === true);
+      const model = body.model == null || body.model === "" ? null : body.model;
+      assertModel(model ?? undefined);
+      store.setAgentModel(actor, id, agent, model as string | null, body.subtasks === true);
       return json(res, 200, current());
     }
     case "hooks": return json(res, 200, store.setHooks(actor, id, validateHooks(body.hooks)));
@@ -105,8 +106,8 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
     case "launch": {
       const by = typeof body.actor === "string" && body.actor.startsWith("agent:") ? body.actor.slice("agent:".length) : null;
       const parent = by && store.findSession(by) ? by : null;
-      const agent = (body.agent ?? "claude") as Agent;
-      if (!AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
+      const agent = body.agent == null ? undefined : body.agent as Agent;
+      if (agent !== undefined && !AGENTS.includes(agent)) throw new StoreError(`invalid agent ${String(agent)}; expected ${AGENTS.join(" or ")}`);
       return json(res, 200, sessions.run(actor, id, { parent, agent, onResolved: action === "resolve" ? () => void prStatus.refreshTask(id) : undefined, model: body.model as string | undefined }));
     }
     case "cancel-queue": return json(res, 200, sessions.cancelQueued(actor, id));

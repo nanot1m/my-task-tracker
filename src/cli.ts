@@ -241,7 +241,7 @@ program.command("inbox").description("open questions from agents")
     })());
 
 program.command("launch <id>").description("start an agent via the board server")
-  .option("--agent <agent>", "claude or codex", "claude")
+  .option("--agent <agent>", "claude or codex; defaults to the task's selection")
   .option("--model <model>", "model ID")
   .action(async (id, { agent, model }) => {
     const opts = program.opts<Opts>();
