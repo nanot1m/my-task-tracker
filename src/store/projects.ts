@@ -87,6 +87,16 @@ export class ProjectStore {
     return { max_sessions: stored.max_sessions ?? defaults.max_sessions, max_per_goal: stored.max_per_goal ?? defaults.max_per_goal, max_resolvers: stored.max_resolvers ?? defaults.max_resolvers };
   }
 
+  setting(key: string): string | null {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key = ?").get(key) as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string | null) {
+    if (value === null) this.db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    else this.db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, value);
+  }
+
   setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits {
     for (const key of LIMIT_KEYS) {
       if (patch[key] === undefined) continue;

@@ -32,6 +32,8 @@ The server, CLI, MCP server and desktop app all read the same database. Pointing
 | `TT_DESKTOP_STATE` | `~/.my-task-tracker/desktop.json` | all | desktop state file |
 | `TT_DEV` | | server, desktop | `1` enables dev mode (Vite dev server, dev menu items) |
 | `TT_RESTART_REASON_FILE` | | server | file read at startup to record why the previous server exited |
+| `TT_JIRA_CLIENT_ID`, `TT_JIRA_CLIENT_SECRET` | | server | Atlassian OAuth app; see [Jira](integrations/jira.md) |
+| `TT_JIRA_CALLBACK_PORT`, `TT_JIRA_REDIRECT_URI` | `4748`, `http://localhost:4748/jira/callback` | server | OAuth callback listener and registered redirect URL |
 | `TT_UPDATE_URL` | GitHub Releases | desktop | alternative electron-updater feed |
 | `NO_COLOR` | | `tt ui` | disable colors |
 
