@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
-import type { JiraFilters } from "../../../src/jira";
+import type { JiraFilters } from "../../../src/jira-import";
 import { fetchJiraIssues, fetchJiraStatus, importJiraIssues, type JiraStatus } from "../api/jira";
 import { ago } from "../format";
 import { Markdown } from "../markdown/Markdown";
@@ -71,12 +71,12 @@ export function ImportJiraDialog({ project, open, onClose, onOpenTask }: { proje
     if (!el) return;
     if (open && !el.open) {
       el.showModal(); setPicked(new Set());
-      void fetchJiraStatus().then((s) => { setStatus(s); if (s.configured) void load(filters, null); }, (e) => setError(e instanceof Error ? e.message : String(e)));
+      void fetchJiraStatus(project.id).then((s) => { setStatus(s); if (s.connected) void load(filters, null); }, (e) => setError(e instanceof Error ? e.message : String(e)));
     }
     if (!open && el.open) el.close();
   }, [open]);
   useEffect(() => {
-    if (!open || !status?.configured) return;
+    if (!open || !status?.connected) return;
     const t = setTimeout(() => void load(filters, null), 400);
     return () => clearTimeout(t);
   }, [filters.jql, filters.project, filters.type, filters.status_category, filters.assignee, filters.sprint, filters.labels?.join(","), filters.text]);
@@ -103,9 +103,9 @@ export function ImportJiraDialog({ project, open, onClose, onOpenTask }: { proje
   };
   return <dialog className="composer import-issues import-jira" ref={dialog} aria-labelledby="import-jira-heading" onCancel={(e) => { if (busy) e.preventDefault(); }} onClose={onClose}>
     <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-      <strong id="import-jira-heading"><JiraIcon /> Import from Jira{status?.site && <small> · {status.site.replace(/^https?:\/\//, "")}</small>}</strong>
-      {status && !status.configured && <div role="alert">Jira is not configured: {status.setup}.</div>}
-      {status?.configured && <>
+      <strong id="import-jira-heading"><JiraIcon /> Import from Jira{status?.site_name && <small> · {status.site_name}</small>}</strong>
+      {status && !status.connected && <div role="alert">Jira is not connected for {project.name}. Connect it under project settings in the New task dialog.</div>}
+      {status?.connected && <>
         <div className="issue-filters">
           <input className="input jql" placeholder="JQL, e.g. project = APP AND sprint in openSprints()" aria-label="JQL" value={filters.jql} onChange={(e) => patch({ jql: e.target.value })} />
           <input className="input" type="search" placeholder="Search text" aria-label="Search text" value={filters.text} onChange={(e) => patch({ text: e.target.value })} />
@@ -134,7 +134,7 @@ export function ImportJiraDialog({ project, open, onClose, onOpenTask }: { proje
       </>}
       {error && <div role="alert">{error}</div>}
       {!error && status === null && <small>Checking the Jira connection…</small>}
-      {!error && status?.configured && issues === null && <small>Loading issues from Jira…</small>}
+      {!error && status?.connected && issues === null && <small>Loading issues from Jira…</small>}
       {issues && <>
         <label className="issue-select-all">
           <input type="checkbox" checked={allPicked} disabled={!selectable.length} onChange={toggleAll} aria-label="Select all shown issues" />

@@ -13,8 +13,9 @@ import { tasks } from "./tasks.js";
 import { workflows } from "./workflows.js";
 import { skills } from "./skills.js";
 import { open } from "./open.js";
+import { jira } from "./jira.js";
 
-const resources: Resource[] = [system, github, projects, skills, git, shell, open, canvas, chat, polls, sessions, tasks, workflows];
+const resources: Resource[] = [system, github, jira, projects, skills, git, shell, open, canvas, chat, polls, sessions, tasks, workflows];
 
 export const handleApi = async (ctx: AppContext, req: IncomingMessage, res: ServerResponse, path: string) => {
   const url = new URL(req.url ?? "/", "http://x");

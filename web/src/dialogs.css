@@ -23,6 +23,10 @@
 .activity button:not([aria-label]) { display: grid; justify-content: stretch; gap: 5px; width: 100%; height: auto; padding: 12px; text-align: left; white-space: normal; overflow-wrap: anywhere; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
 .update-command { display: flex; flex-direction: column; gap: var(--sp-1); }
 .update-command input { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.jira-status, .jira-app { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.jira-app { margin-top: var(--sp-1); }
+.jira-app > small { flex-basis: 100%; }
+.jira-app input { flex: 1 1 12rem; }
 .import-issues { width: min(760px, 94vw); }
 .import-issues strong { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .import-issues strong small { margin: 0; font-weight: normal; }

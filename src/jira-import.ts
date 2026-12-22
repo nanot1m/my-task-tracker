@@ -1,23 +1,8 @@
 import { StoreError, type CreateInput, type InitialStatus, type Project, type Task } from "./store.js";
 import type { Store } from "./store.js";
 import type { TaskHook } from "./hooks.js";
-
-export interface JiraConfig { url: string; email: string | null; token: string }
-
-// Read from the environment on every call so the token is never persisted or echoed.
-export const jiraConfig = (env: NodeJS.ProcessEnv = process.env): JiraConfig | null => {
-  const url = env.TT_JIRA_URL?.trim().replace(/\/+$/, "");
-  const token = env.TT_JIRA_TOKEN?.trim();
-  if (!url || !token) return null;
-  return { url, email: env.TT_JIRA_EMAIL?.trim() || null, token };
-};
-
-export const JIRA_SETUP = "set TT_JIRA_URL, TT_JIRA_TOKEN and, for Jira Cloud, TT_JIRA_EMAIL in the server environment";
-
-export const jiraStatus = (env: NodeJS.ProcessEnv = process.env) => {
-  const cfg = jiraConfig(env);
-  return { configured: cfg !== null, site: cfg?.url ?? null, setup: cfg ? null : JIRA_SETUP };
-};
+import type { JiraClient } from "./jira/client.js";
+import type { JiraConnector } from "./jira/connector.js";
 
 export type StatusCategory = "new" | "indeterminate" | "done";
 
@@ -172,73 +157,39 @@ export function normalizeJiraIssue(raw: Record<string, unknown>, site: string): 
 const FIELDS = ["summary", "description", "issuetype", "status", "priority", "assignee", "reporter", "labels", "created", "updated", "sprint", "customfield_10020"];
 export const PAGE = 50;
 
-export class JiraClient {
-  private legacy = false;
+export interface JiraPage { issues: JiraIssue[]; next: string | null }
 
-  constructor(private cfg: JiraConfig, private fetchFn: typeof fetch = fetch) {}
+export const searchIssues = async (client: JiraClient, site: string, jql: string, next: string | null = null, max = PAGE): Promise<JiraPage> => {
+  const r = await client.search(jql, { fields: FIELDS, maxResults: max, nextPageToken: next ?? undefined });
+  return { issues: r.issues.map((i) => normalizeJiraIssue(i as unknown as Record<string, unknown>, site)), next: r.isLast ? null : r.nextPageToken };
+};
 
-  private async call<T>(method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
-    const auth = this.cfg.email ? `Basic ${Buffer.from(`${this.cfg.email}:${this.cfg.token}`).toString("base64")}` : `Bearer ${this.cfg.token}`;
-    let r: Response;
-    try {
-      r = await this.fetchFn(`${this.cfg.url}${path}`, { method, headers: { authorization: auth, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30_000) });
-    } catch (e) { throw new StoreError(`Jira at ${this.cfg.url} is unreachable: ${e instanceof Error ? e.message : String(e)}`); }
-    const text = await r.text();
-    const data = (text ? JSON.parse(text) : {}) as T;
-    if (r.status === 401 || r.status === 403) throw new StoreError(`Jira rejected the credentials (HTTP ${r.status}); ${JIRA_SETUP}`);
-    if (!r.ok && r.status !== 404) {
-      const err = data as { errorMessages?: string[]; errors?: Record<string, string> };
-      throw new StoreError([...(err.errorMessages ?? []), ...Object.values(err.errors ?? {})].join("; ") || `Jira HTTP ${r.status}`);
-    }
-    return { status: r.status, data };
-  }
+export const searchAllIssues = async (client: JiraClient, site: string, jql: string, limit = 500): Promise<JiraIssue[]> => {
+  const out: JiraIssue[] = [];
+  let next: string | null = null;
+  do {
+    const page: JiraPage = await searchIssues(client, site, jql, next);
+    out.push(...page.issues);
+    next = page.next;
+  } while (next && out.length < limit);
+  return out;
+};
 
-  // Cloud pages with nextPageToken; Data Center lacks /search/jql and pages with startAt, encoded as "offset:N".
-  async search(jql: string, next: string | null = null, max = PAGE): Promise<{ issues: JiraIssue[]; next: string | null }> {
-    if (!this.legacy && !next?.startsWith("offset:")) {
-      const r = await this.call<{ issues?: Record<string, unknown>[]; nextPageToken?: string; isLast?: boolean }>("POST", "/rest/api/3/search/jql", { jql, maxResults: max, fields: FIELDS, ...(next ? { nextPageToken: next } : {}) });
-      if (r.status !== 404) return { issues: (r.data.issues ?? []).map((i) => normalizeJiraIssue(i, this.cfg.url)), next: r.data.isLast === false && r.data.nextPageToken ? r.data.nextPageToken : null };
-      this.legacy = true;
-    }
-    const startAt = Number(next?.slice("offset:".length) ?? 0) || 0;
-    const r = await this.call<{ issues?: Record<string, unknown>[]; total?: number }>("POST", "/rest/api/2/search", { jql, startAt, maxResults: max, fields: FIELDS });
-    if (r.status === 404) throw new StoreError(`Jira search is not available at ${this.cfg.url}`);
-    const issues = (r.data.issues ?? []).map((i) => normalizeJiraIssue(i, this.cfg.url));
-    const end = startAt + issues.length;
-    return { issues, next: issues.length && end < (r.data.total ?? end) ? `offset:${end}` : null };
-  }
+export const transitionByName = async (client: JiraClient, key: string, to: string): Promise<string> => {
+  const want = to.trim().toLowerCase();
+  const all = await client.transitions(key);
+  const t = all.find((x) => x.name.toLowerCase() === want || x.to.name.toLowerCase() === want);
+  if (!t) throw new StoreError(`no transition to "${to}" from the current status of ${key}; available: ${all.map((x) => x.to.name).join(", ") || "none"}`);
+  await client.transition(key, t.id);
+  return t.to.name;
+};
 
-  async searchAll(jql: string, limit = 500): Promise<JiraIssue[]> {
-    const out: JiraIssue[] = [];
-    let next: string | null = null;
-    do {
-      const page: { issues: JiraIssue[]; next: string | null } = await this.search(jql, next);
-      out.push(...page.issues);
-      next = page.next;
-    } while (next && out.length < limit);
-    return out;
-  }
+export interface JiraSession { client: JiraClient; site: string }
 
-  async comment(key: string, text: string): Promise<void> {
-    const r = await this.call("POST", `/rest/api/2/issue/${encodeURIComponent(key)}/comment`, { body: text });
-    if (r.status === 404) throw new StoreError(`Jira issue ${key} not found`);
-  }
-
-  async transition(key: string, to: string): Promise<string> {
-    const r = await this.call<{ transitions?: { id: string; name: string; to?: { name?: string } }[] }>("GET", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`);
-    if (r.status === 404) throw new StoreError(`Jira issue ${key} not found`);
-    const want = to.trim().toLowerCase();
-    const t = (r.data.transitions ?? []).find((x) => x.name.toLowerCase() === want || x.to?.name?.toLowerCase() === want);
-    if (!t) throw new StoreError(`no transition to "${to}" from the current status of ${key}; available: ${(r.data.transitions ?? []).map((x) => x.to?.name ?? x.name).join(", ") || "none"}`);
-    await this.call("POST", `/rest/api/2/issue/${encodeURIComponent(key)}/transitions`, { transition: { id: t.id } });
-    return t.to?.name ?? t.name;
-  }
-}
-
-export const jiraClient = (): JiraClient => {
-  const cfg = jiraConfig();
-  if (!cfg) throw new StoreError(`Jira is not configured; ${JIRA_SETUP}`);
-  return new JiraClient(cfg);
+export const jiraSession = async (connector: JiraConnector, project: Project): Promise<JiraSession> => {
+  const status = await connector.status(project.id);
+  if (!status.connected || !status.site_url) throw new StoreError(`Jira is not connected for ${project.name}; connect it under project settings`);
+  return { client: await connector.client(project.id), site: status.site_url };
 };
 
 export function jiraTask(issue: JiraIssue, opts: JiraImportOptions = {}): CreateInput {
@@ -271,26 +222,27 @@ export function importJiraIssues(store: Store, actor: string, project: Project, 
 
 export interface JiraListResult { site: string; jql: string; issues: (JiraIssue & { task_id: string | null })[]; next: string | null }
 
-export async function listJiraIssues(store: Store, project: Project, filters: JiraFilters, jql: string, next: string | null, client = jiraClient()): Promise<JiraListResult> {
+export async function listJiraIssues(store: Store, project: Project, filters: JiraFilters, jql: string, next: string | null, session: JiraSession): Promise<JiraListResult> {
   const query = buildJql(filters, jql);
-  const page = await client.search(query, next);
+  const page = await searchIssues(session.client, session.site, query, next);
   const imported = store.bySource(project.id);
-  return { site: jiraConfig()?.url ?? "", jql: query, issues: page.issues.map((i) => ({ ...i, task_id: imported.get(i.key)?.id ?? null })), next: page.next };
+  return { site: session.site, jql: query, issues: page.issues.map((i) => ({ ...i, task_id: imported.get(i.key)?.id ?? null })), next: page.next };
 }
 
 export interface JiraImportRequest extends JiraFilters, JiraImportOptions { keys?: string[]; jql?: string }
 
 const KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 
-export async function importFromJira(store: Store, actor: string, project: Project, req: JiraImportRequest, client = jiraClient()): Promise<JiraImportResult & { site: string; jql: string }> {
+export async function importFromJira(store: Store, actor: string, project: Project, req: JiraImportRequest, session: () => Promise<JiraSession>): Promise<JiraImportResult & { site: string; jql: string }> {
   const keys = [...new Set((req.keys ?? []).map((k) => k.trim().toUpperCase()).filter(Boolean))];
   const bad = keys.filter((k) => !KEY.test(k));
   if (bad.length) throw new StoreError(`not Jira issue keys: ${bad.join(", ")}`);
   const hasFilter = Boolean(req.jql?.trim() || req.project || req.type || req.status_category || req.assignee || req.sprint || req.labels?.length || req.text);
   if (!keys.length && !hasFilter) throw new StoreError("pass issue keys, a JQL query or at least one filter");
   const jql = keys.length ? `issue in (${keys.join(", ")}) ORDER BY updated DESC` : buildJql(req, req.jql);
-  const issues = await client.searchAll(jql);
-  return { site: jiraConfig()?.url ?? "", jql, ...importJiraIssues(store, actor, project, issues, req) };
+  const { client, site } = await session();
+  const issues = await searchAllIssues(client, site, jql);
+  return { site, jql, ...importJiraIssues(store, actor, project, issues, req) };
 }
 
 export const jiraKey = (task: Pick<Task, "type" | "source_id">): string | null => (task.type === "jira" && task.source_id && KEY.test(task.source_id) ? task.source_id : null);
@@ -302,11 +254,13 @@ export function withIssueKey(body: string, key: string): string {
   return `${trimmed}${trimmed ? "\n\n" : ""}Jira: ${key}`;
 }
 
-export async function commentOnJira(task: Task, text: string, transition?: string, client = jiraClient()): Promise<string> {
+export async function commentOnJira(store: Store, connector: JiraConnector, task: Task, text: string, transition?: string): Promise<string> {
   const key = jiraKey(task);
   if (!key) throw new StoreError(`task ${task.id} has no source Jira issue`);
-  await client.comment(key, text);
+  if (!task.project_id) throw new StoreError(`task ${task.id} has no project`);
+  const { client } = await jiraSession(connector, store.getProject(task.project_id));
+  await client.addComment(key, text);
   if (!transition?.trim()) return `commented on ${task.source_url}`;
-  const to = await client.transition(key, transition);
+  const to = await transitionByName(client, key, transition);
   return `commented on ${task.source_url} and moved it to ${to}`;
 }

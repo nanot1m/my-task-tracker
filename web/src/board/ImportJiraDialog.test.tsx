@@ -34,7 +34,7 @@ test("lists issues with key, status and priority, marks imported ones, selects a
   const calls: { url: string; body?: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-    if (url === "/api/jira/status") return new Response(JSON.stringify({ configured: true, site: "https://acme.atlassian.net", setup: null }), { status: 200 });
+    if (url === "/api/projects/p1/jira") return new Response(JSON.stringify({ connected: true, site_url: "https://acme.atlassian.net", site_name: "Acme" }), { status: 200 });
     if (url.startsWith("/api/projects/p1/jira-issues")) return new Response(JSON.stringify({ site: "https://acme.atlassian.net", jql: "ORDER BY updated DESC", issues: [issue("A-1", { labels: ["ui"] }), issue("A-2", { task_id: "ab12" }), issue("A-3", { status: "Done", status_category: "done" })], next: "p2" }), { status: 200 });
     return new Response(JSON.stringify({ site: "https://acme.atlassian.net", jql: "", created: [{ id: "n1" }, { id: "n3" }], skipped: [] }), { status: 200 });
   }));
@@ -47,7 +47,7 @@ test("lists issues with key, status and priority, marks imported ones, selects a
   await act(async () => root.render(<ImportJiraDialog project={project} open onClose={onClose} onOpenTask={onOpenTask} />));
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   try {
-    expect(calls[0]!.url).toBe("/api/jira/status");
+    expect(calls[0]!.url).toBe("/api/projects/p1/jira");
     expect(calls[1]!.url).toBe("/api/projects/p1/jira-issues?");
     const rows = () => [...host.querySelectorAll<HTMLLIElement>(".issue-row")];
     expect(rows().map((r) => r.querySelector(".jira-key")!.textContent)).toEqual(["A-1", "A-3"]);
@@ -79,7 +79,7 @@ test("sends quick filters and the JQL box as query parameters", async () => {
   const urls: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     urls.push(url);
-    if (url === "/api/jira/status") return new Response(JSON.stringify({ configured: true, site: "https://acme.atlassian.net", setup: null }), { status: 200 });
+    if (url === "/api/projects/p1/jira") return new Response(JSON.stringify({ connected: true, site_url: "https://acme.atlassian.net", site_name: "Acme" }), { status: 200 });
     return new Response(JSON.stringify({ site: "", jql: "", issues: [], next: null }), { status: 200 });
   }));
   const { ImportJiraDialog } = await import("./ImportJiraDialog");
@@ -99,8 +99,8 @@ test("sends quick filters and the JQL box as query parameters", async () => {
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); }
 });
 
-test("explains how to configure Jira when the server has no credentials", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ configured: false, site: null, setup: "set TT_JIRA_URL, TT_JIRA_TOKEN and, for Jira Cloud, TT_JIRA_EMAIL in the server environment" }), { status: 200 })));
+test("points at project settings when the project is not connected to Jira", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ connected: false, pending: false, site_url: null, site_name: null, account: null }), { status: 200 })));
   const { ImportJiraDialog } = await import("./ImportJiraDialog");
   const host = document.createElement("div");
   document.body.append(host);
@@ -108,7 +108,7 @@ test("explains how to configure Jira when the server has no credentials", async 
   await act(async () => root.render(<ImportJiraDialog project={project} open onClose={() => {}} onOpenTask={() => {}} />));
   await act(async () => { await Promise.resolve(); });
   try {
-    expect(host.querySelector("[role=alert]")!.textContent).toContain("Jira is not configured: set TT_JIRA_URL");
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("Jira is not connected for app. Connect it under project settings");
     expect(host.querySelector(".issue-filters")).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); }
 });

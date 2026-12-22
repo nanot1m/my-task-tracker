@@ -4,7 +4,7 @@ import { repoSlug } from "./git.js";
 import { StoreError, type CreateInput, type InitialStatus, type Project, type Task } from "./store.js";
 import type { Store } from "./store.js";
 import type { TaskHook } from "./hooks.js";
-import { jiraKey, withIssueKey } from "./jira.js";
+import { jiraKey, withIssueKey } from "./jira-import.js";
 
 const run = promisify(execFile);
 

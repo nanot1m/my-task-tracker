@@ -8,6 +8,7 @@ import { usePersistedState } from "../persist";
 import type { Project } from "../Sidebar";
 import type { Limits } from "../types";
 import { useProjectAgent } from "./hooks/useLaunch";
+import { JiraConnect } from "./JiraConnect";
 import "../dialogs.css";
 
 function LimitInput({ label, title, value, onSave }: { label: string; title: string; value: number; onSave: (n: number) => Promise<void> }) {
@@ -126,6 +127,7 @@ export function TaskComposer({ ref, active, projects, models, limits, saveLimits
           )}
           {project && <UpdateCommandInput key={`cmd-${project.id}`} project={project} save={setUpdateCommand} />}
           {project && <ProjectPathInput key={`path-${project.id}`} project={project} save={setPath} />}
+          {project && <JiraConnect key={`jira-${project.id}`} project={project} />}
           {!active && projects.length > 1 && project &&
             <ModelPicker key={project.id} project={project} models={models} save={setCodexModel} />}
         </div>

@@ -27,12 +27,13 @@ The server, CLI, MCP server and desktop app all read the same database. Pointing
 | `TT_CLAUDE_BIN`, `TT_CLAUDE_ARGS` | `claude` on `PATH` | server | Claude Code executable and extra flags |
 | `TT_CODEX_BIN`, `TT_CODEX_ARGS` | ChatGPT app's CLI on macOS, else `codex` | server | Codex executable and extra flags |
 | `TT_CODEX_MODEL` | | server | global Codex model when a project sets none |
-| `TT_JIRA_URL`, `TT_JIRA_TOKEN`, `TT_JIRA_EMAIL` | | server, CLI, MCP | Jira site (`https://acme.atlassian.net`), API token and, for Jira Cloud, the account email for basic auth; without an email the token is sent as a bearer token (Data Center). Read at call time, never stored; keep the token in a secrets manager and export it into the environment |
 | `TT_BOARD_ACCESS` | `manage` | MCP | which tools the MCP server registers (`read`, `plan`, `manage`, `shell`); set by the planner chat |
 | `TT_AGENT_REFRESH_MS` | `5000` | server | how often the agent graph is re-broadcast while sessions run |
 | `TT_DESKTOP_STATE` | `~/.my-task-tracker/desktop.json` | all | desktop state file |
 | `TT_DEV` | | server, desktop | `1` enables dev mode (Vite dev server, dev menu items) |
 | `TT_RESTART_REASON_FILE` | | server | file read at startup to record why the previous server exited |
+| `TT_JIRA_CLIENT_ID`, `TT_JIRA_CLIENT_SECRET` | | server | Atlassian OAuth app; see [Jira](integrations/jira.md) |
+| `TT_JIRA_CALLBACK_PORT`, `TT_JIRA_REDIRECT_URI` | `4748`, `http://localhost:4748/jira/callback` | server | OAuth callback listener and registered redirect URL |
 | `TT_UPDATE_URL` | GitHub Releases | desktop | alternative electron-updater feed |
 | `NO_COLOR` | | `tt ui` | disable colors |
 

@@ -2,7 +2,7 @@ import { gitInit, inspectPath, listFolders } from "../folders.js";
 import { planSweep, runSweep } from "../sessions/cleanup.js";
 import { StoreError } from "../store.js";
 import { importFromGitHub, listIssues, type IssueState } from "../issues.js";
-import { importFromJira, jiraStatus, listJiraIssues, type JiraFilters, type StatusCategory } from "../jira.js";
+import { importFromJira, jiraSession, listJiraIssues, type JiraFilters, type StatusCategory } from "../jira-import.js";
 import { json, notAllowed, readBody, type Resource } from "./context.js";
 
 const TOGGLES = ["auto-merge", "auto-resolve", "reserve-chat-slot", "auto-update-main"] as const;
@@ -10,7 +10,6 @@ const TOGGLES = ["auto-merge", "auto-resolve", "reserve-chat-slot", "auto-update
 export const projects: Resource = async ({ req, res, method, path, url, ctx }) => {
   const { store } = ctx;
   if (method === "GET" && path === "/api/projects") return json(res, 200, store.projects());
-  if (path === "/api/jira/status") return method === "GET" ? json(res, 200, jiraStatus()) : notAllowed(res);
   if (method === "GET" && path === "/api/folders") {
     return json(res, 200, listFolders(url.searchParams.get("path") ?? undefined, { hidden: url.searchParams.get("hidden") === "1", query: url.searchParams.get("q") ?? undefined, projects: store.projects() }));
   }
@@ -52,8 +51,8 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
     const category = text("status_category");
     const filters: JiraFilters = { project: text("project"), type: text("type"), assignee: text("assignee"), sprint: text("sprint"), labels: list("labels"), text: text("text"),
       status_category: category === "new" || category === "indeterminate" || category === "done" ? category as StatusCategory : undefined };
-    if (action === "jira-issues") return json(res, 200, await listJiraIssues(store, project, filters, text("jql") ?? "", text("next") ?? null));
-    const result = await importFromJira(store, ctx.actor, project, { ...filters, keys: list("keys"), jql: text("jql"), status: body.status === "todo" ? "todo" : "backlog", comment: body.comment === true, transition: text("transition") });
+    if (action === "jira-issues") return json(res, 200, await listJiraIssues(store, project, filters, text("jql") ?? "", text("next") ?? null, await jiraSession(ctx.jira, project)));
+    const result = await importFromJira(store, ctx.actor, project, { ...filters, keys: list("keys"), jql: text("jql"), status: body.status === "todo" ? "todo" : "backlog", comment: body.comment === true, transition: text("transition") }, () => jiraSession(ctx.jira, project));
     ctx.sessions.requestSchedule(`imported ${result.created.length} Jira issues`);
     return json(res, 200, result);
   }

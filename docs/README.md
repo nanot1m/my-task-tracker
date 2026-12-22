@@ -9,6 +9,7 @@ my-task-tracker is a local task board shared by people and coding agents (Claude
 - [Agents](agents.md): Claude Code and Codex, models, concurrency slots, worktrees and dependency reuse, sessions surviving restarts.
 - [Planner chat and polls](planner-chat.md): one conversation per project, board access levels, questions and polls from agents.
 - [Pull request flow](pull-requests.md): review, auto-merge, conflict auto-resolve, Done without merging, updating master after a merge.
+- [Jira Cloud connector](integrations/jira.md): Atlassian OAuth setup, keychain storage, the Jira API endpoints.
 - [Pages](pages.md): the board, Agents page and graph, Canvas, Git, workflows.
 - [Terminal board](tui.md): `tt ui` keys and actions.
 

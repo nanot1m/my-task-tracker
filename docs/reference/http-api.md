@@ -30,9 +30,9 @@ The board server listens on `PORT` (4747). All bodies are JSON; `actor` may be p
 | `POST /api/projects/:id/cleanup` | sweep finished tasks' worktrees and branches |
 | `GET /api/projects/:id/issues?state=open\|closed\|all` | the repository's GitHub issues via `gh`, each with the `task_id` it was imported as or `null` |
 | `POST /api/projects/:id/import-issues {ids?, text?, labels?, assignee?, milestone?, state?, status?, comment?}` | import issues as tasks; returns `{repo, created, skipped}` |
-| `GET /api/jira/status` | `{configured, site, setup}`: whether the server has Jira credentials |
 | `GET /api/projects/:id/jira-issues?jql&project&type&status_category&assignee&sprint&labels&text&next` | one page of Jira issues matching the filters, each with the `task_id` it was imported as or `null`; `next` is the cursor for the following page |
 | `POST /api/projects/:id/import-jira {keys?, jql?, project?, type?, status_category?, assignee?, sprint?, labels?, text?, status?, comment?, transition?}` | import Jira issues as tasks; returns `{site, jql, created, skipped}` |
+| `GET /api/projects/:ref/jira`, `POST …/jira/connect\|disconnect`, `GET …/jira/search?jql`, `GET …/jira/issues/:key`, `POST …/jira/issues/:key/comments`, `GET\|POST …/jira/issues/:key/transitions` | Jira connector, see [Jira](../integrations/jira.md) |
 | `GET /api/projects/:ref/git[?refresh]`, `GET …/git/log?skip&limit`, `GET …/git/events` | checkout status, commits, tracker git actions |
 | `POST /api/projects/:ref/git/fetch\|pull\|checkout\|branch\|stash\|stash-pop\|discard\|update-main` | Git page actions |
 | `GET /api/projects/:ref/canvas`, `GET …/canvas/summary`, `PATCH …/canvas {ops}`, `GET …/canvas/stream` | canvas document, summary, drawing ops, live updates |

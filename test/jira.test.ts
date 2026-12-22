@@ -1,222 +1,164 @@
-import { tmpdir } from "node:os";
-import { describe, expect, it, vi } from "vitest";
-import { JiraClient, adfToMarkdown, buildJql, commentOnJira, importFromJira, importJiraIssues, jiraConfig, jiraKey, jiraTask, normalizeJiraIssue, withIssueKey, type JiraIssue } from "../src/jira.js";
-import { linkPrToIssue } from "../src/issues.js";
+import { describe, expect, it } from "vitest";
+import { JiraConnector, ME_URL } from "../src/jira/connector.js";
+import { API_BASE, JiraClient, adfText } from "../src/jira/client.js";
+import { RESOURCES_URL, TOKEN_URL, authorizeUrl, pkce } from "../src/jira/oauth.js";
+import { memorySecrets } from "../src/secrets.js";
 import { Store } from "../src/store.js";
-import { taskPrompt } from "../src/sessions/prompts.js";
-import { IssueLinker } from "../src/watchers/issues.js";
-import { HookRunner, type HookDeps } from "../src/hooks/runner.js";
 
-const issue = (key: string, fields: Partial<JiraIssue> = {}): JiraIssue => ({
-  key, summary: `Summary ${key}`, description: `Body of ${key}`, type: "Bug", type_icon: null, status: "To Do", status_category: "new", priority: "High",
-  assignee: "Ann", reporter: "Bob", labels: [], sprint: null, url: `https://acme.atlassian.net/browse/${key}`, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-02T00:00:00Z", ...fields,
-});
-const cfg = { url: "https://acme.atlassian.net", email: "me@acme.test", token: "t0k" };
-const fetchJson = (handler: (url: string, init: RequestInit) => unknown) => vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-  const r = handler(String(url), init ?? {});
-  return r instanceof Response ? r : new Response(JSON.stringify(r), { status: 200 });
-}) as unknown as typeof fetch;
+type Call = { url: string; init?: RequestInit };
+const jsonRes = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 
-describe("config", () => {
-  it("reads the connection from the environment and never from the store", () => {
-    expect(jiraConfig({})).toBeNull();
-    expect(jiraConfig({ TT_JIRA_URL: "https://acme.atlassian.net/", TT_JIRA_TOKEN: "x" })).toEqual({ url: "https://acme.atlassian.net", email: null, token: "x" });
-    expect(jiraConfig({ TT_JIRA_URL: "https://j.example", TT_JIRA_TOKEN: "x", TT_JIRA_EMAIL: "a@b" })?.email).toBe("a@b");
+// A fake Atlassian: token endpoint, accessible-resources, /me and a Jira site that first rejects a stale token.
+const atlassian = (o: { sites?: unknown[]; rateLimit?: boolean } = {}) => {
+  const calls: Call[] = [];
+  let issued = 0;
+  let valid = "";
+  let busy = o.rateLimit ?? false;
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    calls.push({ url, init });
+    if (url === TOKEN_URL) {
+      const body = JSON.parse(String(init?.body)) as Record<string, string>;
+      if (body.client_secret !== "s3cret") return jsonRes({ error: "invalid_client" }, 401);
+      if (body.grant_type === "authorization_code" && (body.code !== "good-code" || !body.code_verifier)) return jsonRes({ error: "invalid_grant" }, 403);
+      if (body.grant_type === "refresh_token" && body.refresh_token !== `r${issued}`) return jsonRes({ error: "invalid_grant" }, 403);
+      issued++;
+      valid = `a${issued}`;
+      return jsonRes({ access_token: valid, refresh_token: `r${issued}`, expires_in: 3600, scope: "read:jira-work" });
+    }
+    if (url === RESOURCES_URL) return jsonRes(o.sites ?? [{ id: "cloud-1", name: "Acme", url: "https://acme.atlassian.net", scopes: ["read:jira-work"] }]);
+    if (url === ME_URL) return jsonRes({ account_id: "acc", name: "Ann", email: "ann@example.com" });
+    const auth = new Headers(init?.headers).get("authorization");
+    if (auth !== `Bearer ${valid}`) return jsonRes({ errorMessages: ["Unauthorized"] }, 401);
+    if (busy) { busy = false; return jsonRes({}, 429, { "retry-after": "1" }); }
+    const path = url.slice(`${API_BASE}/cloud-1/rest/api/3`.length);
+    if (path === "/search/jql") return jsonRes({ issues: [{ id: "1", key: "ACME-1", self: "", fields: { summary: "Hello" } }], isLast: true });
+    if (path === "/issue/ACME-1") return jsonRes({ id: "1", key: "ACME-1", self: "", fields: { summary: "Hello" } });
+    if (path === "/issue/ACME-1/comment") return jsonRes({ id: "c1" }, 201);
+    if (path === "/issue/ACME-1/transitions") return init?.method === "POST" ? new Response(null, { status: 204 }) : jsonRes({ transitions: [{ id: "31", name: "Done", to: { id: "3", name: "Done" } }] });
+    return jsonRes({ errorMessages: ["no such thing"] }, 404);
+  }) as typeof fetch;
+  return { f, calls, expire: () => { valid = ""; } };
+};
+
+const setup = (o: { sites?: unknown[]; rateLimit?: boolean; env?: NodeJS.ProcessEnv } = {}) => {
+  const store = new Store(":memory:");
+  const project = store.addProject("app", "/tmp/app");
+  const secrets = memorySecrets();
+  const api = atlassian(o);
+  const waits: number[] = [];
+  const connector = new JiraConnector({ secrets, store, fetch: api.f, env: o.env ?? {}, callbackPort: 0, client: { sleep: async (ms) => { waits.push(ms); } } });
+  return { store, project, secrets, api, connector, waits };
+};
+
+describe("jira oauth", () => {
+  it("builds a PKCE authorize url with the required scopes", () => {
+    const { verifier, challenge } = pkce();
+    expect(verifier).not.toBe(challenge);
+    const u = new URL(authorizeUrl({ clientId: "cid", redirectUri: "http://localhost:4748/jira/callback", state: "st", challenge }));
+    expect(u.origin + u.pathname).toBe("https://auth.atlassian.com/authorize");
+    expect(u.searchParams.get("scope")!.split(" ").sort()).toEqual(["offline_access", "read:jira-work", "read:me", "write:jira-work"]);
+    expect(u.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(u.searchParams.get("state")).toBe("st");
+  });
+
+  it("refuses to start without app credentials and reports where they come from", async () => {
+    const { connector, project, secrets } = setup();
+    await expect(connector.startConnect(project.id, "https://example.test/cb")).rejects.toThrow(/not configured/);
+    expect(await connector.app()).toMatchObject({ client_id: null, has_secret: false, source: "none", secrets_backend: "memory" });
+    await connector.setApp({ client_id: "cid", client_secret: "s3cret" });
+    expect(await connector.app()).toMatchObject({ client_id: "cid", has_secret: true, source: "settings" });
+    expect(await secrets.get("jira/client_secret")).toBe("s3cret");
+    expect(JSON.stringify(await connector.app())).not.toContain("s3cret");
+  });
+
+  it("exchanges the code, picks the single site and stores everything in the secret store only", async () => {
+    const { connector, project, secrets, store, api } = setup({ env: { TT_JIRA_CLIENT_ID: "cid", TT_JIRA_CLIENT_SECRET: "s3cret" } });
+    const { url, state } = await connector.startConnect(project.id, "https://example.test/cb");
+    expect(url).toContain(`state=${state}`);
+    expect(await connector.status(project.id)).toMatchObject({ connected: false, pending: true });
+    expect(await connector.handleCallback(new URLSearchParams({ code: "bad", state }))).toMatchObject({ kind: "error", message: expect.stringMatching(/403 \(invalid_grant\)/) });
+    const again = await connector.startConnect(project.id, "https://example.test/cb");
+    const result = await connector.handleCallback(new URLSearchParams({ code: "good-code", state: again.state }));
+    expect(result).toMatchObject({ kind: "connected", site: { id: "cloud-1", url: "https://acme.atlassian.net" } });
+    const exchange = api.calls.find((c) => c.url === TOKEN_URL && String(c.init?.body).includes("authorization_code"))!;
+    expect(JSON.parse(String(exchange.init?.body))).toMatchObject({ redirect_uri: "https://example.test/cb", code_verifier: expect.any(String) });
+    expect(await connector.status(project.id)).toMatchObject({ connected: true, pending: false, cloud_id: "cloud-1", site_url: "https://acme.atlassian.net", account: { name: "Ann" } });
+    expect(await secrets.get(`jira/connection/${project.id}`)).toContain('"access_token":"a1"');
+    const rows = (store as unknown as { db: { prepare(sql: string): { all(): unknown[] } } }).db.prepare("SELECT key, value FROM settings").all();
+    expect(JSON.stringify(rows)).not.toMatch(/a1|r1|s3cret/);
+    expect(await connector.handleCallback(new URLSearchParams({ code: "good-code", state: again.state }))).toMatchObject({ kind: "error", message: expect.stringMatching(/expired/) });
+    await connector.disconnect(project.id);
+    expect(await connector.status(project.id)).toMatchObject({ connected: false });
+    expect(await secrets.get(`jira/connection/${project.id}`)).toBeNull();
+  });
+
+  it("asks to choose when several sites are accessible", async () => {
+    const sites = [{ id: "c1", name: "One", url: "https://one.atlassian.net", scopes: ["read:jira-work"] }, { id: "c2", name: "Two", url: "https://two.atlassian.net", scopes: ["read:jira-work"] }];
+    const { connector, project } = setup({ sites, env: { TT_JIRA_CLIENT_ID: "cid", TT_JIRA_CLIENT_SECRET: "s3cret" } });
+    const { state } = await connector.startConnect(project.id, "https://example.test/cb");
+    const r = await connector.handleCallback(new URLSearchParams({ code: "good-code", state }));
+    expect(r).toMatchObject({ kind: "choose", state, sites: [{ id: "c1" }, { id: "c2" }] });
+    await expect(connector.selectSite(state, "nope")).rejects.toThrow(/unknown Jira site/);
+    expect(await connector.selectSite(state, "c2")).toMatchObject({ id: "c2" });
+    expect(await connector.status(project.id)).toMatchObject({ connected: true, cloud_id: "c2", site_name: "Two" });
   });
 });
 
-describe("JQL", () => {
-  it("turns quick filters into clauses and keeps the free query's own ordering", () => {
-    expect(buildJql()).toBe("ORDER BY updated DESC");
-    expect(buildJql({ project: "APP", type: "Bug", status_category: "indeterminate", assignee: "me", sprint: "open", labels: ["ui", 'a"b'], text: "login" }))
-      .toBe('project = "APP" AND issuetype = "Bug" AND statusCategory = "In Progress" AND assignee = currentUser() AND sprint in openSprints() AND labels = "ui" AND labels = "a\\"b" AND text ~ "login" ORDER BY updated DESC');
-    expect(buildJql({ assignee: "none", sprint: "none" })).toBe("assignee is EMPTY AND sprint is EMPTY ORDER BY updated DESC");
-    expect(buildJql({ assignee: "ann", sprint: "Sprint 4" }, "priority = High order by created asc")).toBe('assignee = "ann" AND sprint = "Sprint 4" AND (priority = High) order by created asc');
-    expect(buildJql({}, "project = APP")).toBe("project = APP ORDER BY updated DESC");
-  });
-});
+describe("jira client", () => {
+  const connected = async (o: { rateLimit?: boolean } = {}) => {
+    const s = setup({ ...o, env: { TT_JIRA_CLIENT_ID: "cid", TT_JIRA_CLIENT_SECRET: "s3cret" } });
+    const { state } = await s.connector.startConnect(s.project.id, "https://example.test/cb");
+    await s.connector.handleCallback(new URLSearchParams({ code: "good-code", state }));
+    return s;
+  };
 
-describe("mapping", () => {
-  it("renders Atlassian Document Format as markdown and keeps wiki text", () => {
-    const adf = { type: "doc", content: [
-      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Steps" }] },
-      { type: "paragraph", content: [{ type: "text", text: "Open ", marks: [{ type: "strong" }] }, { type: "text", text: "settings", marks: [{ type: "link", attrs: { href: "https://x" } }] }, { type: "mention", attrs: { text: "@ann" } }] },
-      { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "one" }] }] }, { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "two" }] }, { type: "bulletList", content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "nested" }] }] }] }] }] },
-      { type: "orderedList", attrs: { order: 3 }, content: [{ type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "third" }] }] }] },
-      { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "let x = 1;" }] },
-      { type: "panel", content: [{ type: "paragraph", content: [{ type: "text", text: "note", marks: [{ type: "code" }] }] }] },
-      { type: "table", content: [{ type: "tableRow", content: [{ type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "a" }] }] }, { type: "tableHeader", content: [{ type: "paragraph", content: [{ type: "text", text: "b" }] }] }] }, { type: "tableRow", content: [{ type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "1" }] }] }, { type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text: "2" }] }] }] }] },
-      { type: "rule" },
-      { type: "mediaSingle", content: [{ type: "media", attrs: { alt: "shot.png" } }] },
-    ] };
-    expect(adfToMarkdown(adf)).toBe([
-      "## Steps", "", "**Open **[settings](https://x)@ann", "", "- one\n- two\n  - nested", "", "3. third", "", "```ts\nlet x = 1;\n```", "", "> `note`", "",
-      "| a | b |\n| --- | --- |\n| 1 | 2 |", "", "---", "", "[attachment: shot.png]",
-    ].join("\n"));
-    expect(adfToMarkdown("h1. Wiki\n")).toBe("h1. Wiki");
-    expect(adfToMarkdown(null)).toBe("");
+  it("searches, reads, comments and transitions issues", async () => {
+    const { connector, project, api } = await connected();
+    const client = await connector.client(project.id);
+    expect(await client.search("project = ACME")).toMatchObject({ issues: [{ key: "ACME-1" }], isLast: true, nextPageToken: null });
+    expect(JSON.parse(String(api.calls.at(-1)!.init?.body))).toMatchObject({ jql: "project = ACME", maxResults: 50 });
+    expect(await client.getIssue("ACME-1")).toMatchObject({ key: "ACME-1" });
+    expect(await client.addComment("ACME-1", "hi\n\nthere")).toEqual({ id: "c1" });
+    expect(JSON.parse(String(api.calls.at(-1)!.init?.body))).toEqual({ body: adfText("hi\n\nthere") });
+    expect(adfText("hi\n\nthere").content).toHaveLength(2);
+    expect(await client.transitions("ACME-1")).toEqual([{ id: "31", name: "Done", to: { id: "3", name: "Done" } }]);
+    await client.transition("ACME-1", "31");
+    expect(api.calls.at(-1)).toMatchObject({ url: `${API_BASE}/cloud-1/rest/api/3/issue/ACME-1/transitions`, init: { method: "POST" } });
+    await expect(client.getIssue("NOPE-1")).rejects.toThrow(/404: no such thing/);
   });
 
-  it("normalizes a search hit including the sprint custom field", () => {
-    const raw = { key: "APP-7", fields: {
-      summary: "Crash", description: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "boom" }] }] },
-      issuetype: { name: "Bug", iconUrl: "https://i/bug.svg" }, status: { name: "In Review", statusCategory: { key: "indeterminate" } }, priority: { name: "High" },
-      assignee: { displayName: "Ann" }, reporter: null, labels: ["ui"], created: "c", updated: "u",
-      customfield_10020: [{ id: 1, name: "Sprint 3", state: "closed" }, { id: 2, name: "Sprint 4", state: "active" }],
-    } };
-    expect(normalizeJiraIssue(raw, "https://acme.atlassian.net")).toEqual({
-      key: "APP-7", summary: "Crash", description: "boom", type: "Bug", type_icon: "https://i/bug.svg", status: "In Review", status_category: "indeterminate", priority: "High",
-      assignee: "Ann", reporter: null, labels: ["ui"], sprint: "Sprint 4", url: "https://acme.atlassian.net/browse/APP-7", created_at: "c", updated_at: "u",
-    });
-    expect(normalizeJiraIssue({ key: "X-1", fields: {} }, "https://j").status_category).toBe("new");
+  it("refreshes the token once on 401 and persists the rotated refresh token", async () => {
+    const { connector, project, api, secrets } = await connected();
+    const client = await connector.client(project.id);
+    api.expire();
+    expect(await client.getIssue("ACME-1")).toMatchObject({ key: "ACME-1" });
+    const refresh = api.calls.filter((c) => c.url === TOKEN_URL && String(c.init?.body).includes("refresh_token"));
+    expect(refresh).toHaveLength(1);
+    expect(JSON.parse(String(refresh[0]!.init?.body))).toMatchObject({ refresh_token: "r1" });
+    expect(await secrets.get(`jira/connection/${project.id}`)).toContain('"refresh_token":"r2"');
+    api.expire();
+    await expect(client.getIssue("ACME-1")).resolves.toMatchObject({ key: "ACME-1" });
   });
 
-  it("maps an issue to a jira-typed task keeping priority and labels in the description", () => {
-    const input = jiraTask(issue("APP-12", { summary: " Crash on save ", description: "Steps\n\n1. save", labels: ["ui", "p1"], sprint: "Sprint 4" }), { comment: true, transition: "Done", status: "todo" });
-    expect(input).toEqual({
-      title: "APP-12 Crash on save", type: "jira", source_id: "APP-12", source_url: "https://acme.atlassian.net/browse/APP-12", status: "todo",
-      description: "Steps\n\n1. save\n\nType: Bug · Priority: High · Labels: ui, p1 · Sprint: Sprint 4 · Status at import: To Do\nSource: [APP-12](https://acme.atlassian.net/browse/APP-12)",
-      hooks: [{ on: "done", action: "comment_jira", args: { transition: "Done" } }],
-    });
-    expect(jiraTask(issue("APP-3", { summary: "", description: "", priority: null })).description).toBe("Type: Bug · Status at import: To Do\nSource: [APP-3](https://acme.atlassian.net/browse/APP-3)");
-    expect(jiraTask(issue("APP-3"), { comment: true }).hooks).toEqual([{ on: "done", action: "comment_jira" }]);
-    expect(jiraTask(issue("APP-3")).hooks).toBeUndefined();
-    expect(jiraKey({ type: "jira", source_id: "APP-3" })).toBe("APP-3");
-    expect(jiraKey({ type: "issue", source_id: "o/r#3" })).toBeNull();
-  });
-});
-
-describe("client", () => {
-  it("searches Jira Cloud with basic auth and follows page tokens", async () => {
-    const calls: { url: string; auth: string; body: Record<string, unknown> }[] = [];
-    const fetchFn = fetchJson((url, init) => {
-      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-      calls.push({ url, auth: String((init.headers as Record<string, string>).authorization), body });
-      return body.nextPageToken ? { issues: [{ key: "APP-2", fields: {} }], isLast: true } : { issues: [{ key: "APP-1", fields: {} }], nextPageToken: "p2", isLast: false };
-    });
-    const all = await new JiraClient(cfg, fetchFn).searchAll("project = APP");
-    expect(all.map((i) => i.key)).toEqual(["APP-1", "APP-2"]);
-    expect(calls[0]!.url).toBe("https://acme.atlassian.net/rest/api/3/search/jql");
-    expect(calls[0]!.auth).toBe(`Basic ${Buffer.from("me@acme.test:t0k").toString("base64")}`);
-    expect(calls[1]!.body.nextPageToken).toBe("p2");
+  it("refreshes proactively when the stored token is about to expire", async () => {
+    const { connector, project, secrets, api } = await connected();
+    const key = `jira/connection/${project.id}`;
+    await secrets.set(key, JSON.stringify({ ...JSON.parse((await secrets.get(key))!), expires_at: Date.now() + 1000 }));
+    const client = await connector.client(project.id);
+    await client.getIssue("ACME-1");
+    expect(api.calls.filter((c) => c.url === TOKEN_URL)).toHaveLength(2);
   });
 
-  it("falls back to the v2 search on Data Center and pages by offset", async () => {
-    const fetchFn = fetchJson((url, init) => {
-      if (url.includes("/rest/api/3/")) return new Response("{}", { status: 404 });
-      const { startAt } = JSON.parse(String(init.body)) as { startAt: number };
-      return { issues: [{ key: `DC-${startAt + 1}`, fields: {} }], total: 2, startAt };
-    });
-    const client = new JiraClient({ ...cfg, email: null }, fetchFn);
-    const first = await client.search("x", null, 1);
-    expect(first).toMatchObject({ issues: [{ key: "DC-1" }], next: "offset:1" });
-    expect((await client.search("x", first.next, 1)).next).toBeNull();
-    expect((fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls.map((c) => (c[1] as RequestInit).headers)).toContainEqual(expect.objectContaining({ authorization: "Bearer t0k" }));
-  });
-
-  it("surfaces Jira's error messages and bad credentials", async () => {
-    await expect(new JiraClient(cfg, fetchJson(() => new Response(JSON.stringify({ errorMessages: ["Field 'foo' does not exist"] }), { status: 400 }))).search("foo = 1")).rejects.toThrow("Field 'foo' does not exist");
-    await expect(new JiraClient(cfg, fetchJson(() => new Response("{}", { status: 401 }))).search("x")).rejects.toThrow(/rejected the credentials/);
-  });
-
-  it("comments and transitions by status name", async () => {
-    const posts: { url: string; body: unknown }[] = [];
-    const fetchFn = fetchJson((url, init) => {
-      if (init.method === "POST") { posts.push({ url, body: JSON.parse(String(init.body)) }); return {}; }
-      return { transitions: [{ id: "31", name: "Start", to: { name: "In Progress" } }, { id: "41", name: "Finish", to: { name: "Done" } }] };
-    });
-    const client = new JiraClient(cfg, fetchFn);
-    await client.comment("APP-1", "hi");
-    expect(await client.transition("APP-1", "done")).toBe("Done");
-    expect(posts).toEqual([
-      { url: "https://acme.atlassian.net/rest/api/2/issue/APP-1/comment", body: { body: "hi" } },
-      { url: "https://acme.atlassian.net/rest/api/2/issue/APP-1/transitions", body: { transition: { id: "41" } } },
-    ]);
-    await expect(client.transition("APP-1", "Archived")).rejects.toThrow(/no transition to "Archived".*available: In Progress, Done/);
-  });
-});
-
-describe("import", () => {
-  it("creates tasks once and reports re-imports as skipped", () => {
-    const s = new Store(":memory:");
-    const p = s.addProject("app", tmpdir());
-    const first = importJiraIssues(s, "human:a", p, [issue("APP-1"), issue("APP-2")], { comment: true });
-    expect(first.created.map((t) => [t.type, t.source_id, t.title, t.status, t.assignee])).toEqual([["jira", "APP-1", "APP-1 Summary APP-1", "backlog", null], ["jira", "APP-2", "APP-2 Summary APP-2", "backlog", null]]);
-    expect(s.artifacts(first.created[0]!.id)).toMatchObject([{ label: "APP-1", url: "https://acme.atlassian.net/browse/APP-1" }]);
-    const again = importJiraIssues(s, "human:a", p, [issue("APP-2"), issue("APP-3")], { status: "todo" });
-    expect(again.skipped).toEqual([{ key: "APP-2", task_id: first.created[1]!.id }]);
-    expect(again.created.map((t) => [t.source_id, t.status])).toEqual([["APP-3", "todo"]]);
-    expect(() => s.create("human:a", { title: "dup", project: p.id, type: "jira", source_id: "APP-1" })).toThrow(/already imported/);
-    s.close();
-  });
-
-  it("imports by keys or by query and refuses an unbounded import", async () => {
-    const s = new Store(":memory:");
-    const p = s.addProject("app", tmpdir());
-    const seen: string[] = [];
-    const client = { searchAll: vi.fn(async (jql: string) => { seen.push(jql); return [issue("APP-5")]; }) } as unknown as JiraClient;
-    await expect(importFromJira(s, "human:a", p, {}, client)).rejects.toThrow(/keys, a JQL query or at least one filter/);
-    await expect(importFromJira(s, "human:a", p, { keys: ["nope"] }, client)).rejects.toThrow(/not Jira issue keys: NOPE/);
-    expect((await importFromJira(s, "human:a", p, { keys: ["app-5", "APP-5"] }, client)).created).toHaveLength(1);
-    expect((await importFromJira(s, "human:a", p, { project: "APP", jql: "labels = ui" }, client)).skipped).toEqual([{ key: "APP-5", task_id: expect.any(String) }]);
-    expect(seen).toEqual(["issue in (APP-5) ORDER BY updated DESC", 'project = "APP" AND (labels = ui) ORDER BY updated DESC']);
-    s.close();
-  });
-
-  it("tells the agent about the Jira issue and the key for the PR", () => {
-    const s = new Store(":memory:");
-    const p = s.addProject("app", tmpdir());
-    const [t] = importJiraIssues(s, "human:a", p, [issue("APP-9")]).created;
-    const prompt = taskPrompt(t!, "agent:x", "task/abc", false);
-    expect(prompt).toContain("imported from Jira issue APP-9 (https://acme.atlassian.net/browse/APP-9)");
-    expect(prompt).toContain("Put the key APP-9 in the PR title and the PR body");
-    s.close();
-  });
-});
-
-describe("PR linking", () => {
-  it("adds the key to a PR body once", () => {
-    expect(withIssueKey("", "APP-12")).toBe("Jira: APP-12");
-    expect(withIssueKey("Summary\n", "APP-12")).toBe("Summary\n\nJira: APP-12");
-    for (const body of ["Fixes APP-12", "[APP-12] thing", "https://acme.atlassian.net/browse/APP-12", "APP-12: title"]) expect(withIssueKey(body, "APP-12")).toBe(body);
-    expect(withIssueKey("See APP-120 and XAPP-12", "APP-12")).toBe("See APP-120 and XAPP-12\n\nJira: APP-12");
-  });
-
-  it("the linker handles jira tasks through the same path as issues", async () => {
-    const s = new Store(":memory:");
-    const p = s.addProject("app", tmpdir());
-    const [t] = importJiraIssues(s, "human:a", p, [issue("APP-5")]).created;
-    s.addArtifact("agent:x", t!.id, "https://github.com/o/r/pull/50");
-    const link = vi.fn(async () => true);
-    await new IssueLinker(s, () => {}, link).tick();
-    expect(link).toHaveBeenCalledWith(tmpdir(), "https://github.com/o/r/pull/50", expect.objectContaining({ id: t!.id, type: "jira" }));
-    expect(await linkPrToIssue("/nowhere", "https://github.com/o/r/pull/1", s.create("human:a", { title: "plain" }))).toBe(false);
-    s.close();
-  });
-});
-
-describe("comment_jira hook", () => {
-  it("comments with the PR link and transitions when asked", async () => {
-    const s = new Store(":memory:");
-    const p = s.addProject("app", tmpdir());
-    const [t] = importJiraIssues(s, "human:a", p, [issue("APP-5")], { comment: true, transition: "Done" }).created;
-    const comment = vi.fn(async () => {});
-    const transition = vi.fn(async () => "Done");
-    const client = { comment, transition } as unknown as JiraClient;
-    const commentJira = vi.fn<HookDeps["commentJira"]>((task, text, to) => commentOnJira(task, text, to, client));
-    const deps: HookDeps = { moveTask: vi.fn(), messageAgent: vi.fn(), launchTask: vi.fn(), runShell: vi.fn(), postChat: vi.fn(), commentIssue: vi.fn(), commentJira, fetch: vi.fn() };
-    const runner = new HookRunner(s, deps);
-    s.addArtifact("agent:x", t!.id, "https://github.com/o/r/pull/50");
-    s.setStatus("human:a", t!.id, "done");
-    await Promise.all(runner.tick());
-    expect(comment).toHaveBeenCalledWith("APP-5", "Done in https://github.com/o/r/pull/50");
-    expect(transition).toHaveBeenCalledWith("APP-5", "Done");
-    expect(s.events(t!.id).filter((e) => e.kind === "hook").map((e) => e.body)).toEqual(["on done: comment on the Jira issue and move it to Done · commented on https://acme.atlassian.net/browse/APP-5 and moved it to Done"]);
-    const plain = s.create("human:a", { title: "plain", project: p.id, hooks: [{ on: "done", action: "comment_jira", args: { message: "custom" } }] });
-    s.setStatus("human:a", plain.id, "done");
-    await Promise.all(runner.tick());
-    expect(s.events(plain.id).filter((e) => e.kind === "hook").map((e) => e.body)).toEqual([`on done: comment on the Jira issue · failed: task ${plain.id} has no source Jira issue`]);
-    expect(comment).toHaveBeenCalledTimes(1);
-    s.close();
+  it("waits for Retry-After on 429 and gives up after the retry budget", async () => {
+    const { connector, project, waits } = await connected({ rateLimit: true });
+    const client = await connector.client(project.id);
+    expect(await client.getIssue("ACME-1")).toMatchObject({ key: "ACME-1" });
+    expect(waits).toEqual([1000]);
+    let n = 0;
+    const flaky = new JiraClient({ cloudId: "x", token: async () => "t", refresh: async () => "t" }, { maxRetries: 2, sleep: async (ms) => { waits.push(ms); }, fetch: (async () => { n++; return jsonRes({}, 503, { "retry-after": "90" }); }) as typeof fetch });
+    await expect(flaky.getIssue("A-1")).rejects.toThrow(/503/);
+    expect(n).toBe(3);
+    expect(waits.slice(1)).toEqual([30_000, 30_000]);
   });
 });

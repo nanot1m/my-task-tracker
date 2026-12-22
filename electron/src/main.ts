@@ -107,6 +107,21 @@ const createWindow = () => {
 };
 
 const send = (channel: string, ...args: unknown[]) => win?.webContents.send(channel, ...args);
+
+// my-task-tracker://jira/callback?code=…&state=… is forwarded to the server, whose result page opens in the browser.
+const PROTOCOL = "my-task-tracker";
+const handleDeepLink = (raw: string) => {
+  let url: URL;
+  try { url = new URL(raw); } catch { return; }
+  if (url.protocol !== `${PROTOCOL}:` || !port) return;
+  if (url.host === "jira" && url.pathname === "/callback") void shell.openExternal(`http://127.0.0.1:${port}/api/jira/callback${url.search}`);
+};
+const registerProtocol = () => {
+  if (!app.isPackaged) return;
+  app.setAsDefaultProtocolClient(PROTOCOL);
+  app.on("open-url", (e, url) => { e.preventDefault(); handleDeepLink(url); });
+  app.on("second-instance", (_e, argv) => { argv.filter((a) => a.startsWith(`${PROTOCOL}://`)).forEach(handleDeepLink); win?.focus(); });
+};
 const buildMenu = () => {
   const mac = process.platform === "darwin";
   const checkItem: MenuItemConstructorOptions = { label: "Check for Updates…", click: () => void checkForUpdates() };
@@ -196,6 +211,7 @@ const smokeLaunch = async (repo: string) => {
 app.whenReady().then(async () => {
   try {
     await startServer();
+    registerProtocol();
     checkForUpdates = setupUpdater(() => win);
     buildMenu();
     createWindow();

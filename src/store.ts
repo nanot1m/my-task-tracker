@@ -79,6 +79,8 @@ export class Store {
   setCodexModel(id: string, model: string | null): Project { return this.projectStore.setCodexModel(id, model); }
   limits(defaults: Limits): Limits { return this.projectStore.limits(defaults); }
   setLimits(patch: Partial<Record<keyof Limits, unknown>>, defaults: Limits): Limits { return this.projectStore.setLimits(patch, defaults); }
+  setting(key: string): string | null { return this.projectStore.setting(key); }
+  setSetting(key: string, value: string | null) { this.projectStore.setSetting(key, value); }
   resolveProject(ref: string): Project { return this.projectStore.resolveProject(ref); }
   logGitAction(projectId: string, actor: string, action: string, body: string, ok: boolean): void { return this.projectStore.logGitAction(projectId, actor, action, body, ok); }
   gitEvents(projectId: string, limit = 50): GitEvent[] { return this.projectStore.gitEvents(projectId, limit); }

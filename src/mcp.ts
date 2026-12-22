@@ -13,7 +13,9 @@ import { getSkill, listSkills } from "./skills/registry.js";
 import { WORKFLOW_TEMPLATES } from "./workflow.js";
 import { HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks } from "./hooks.js";
 import { importFromGitHub } from "./issues.js";
-import { importFromJira } from "./jira.js";
+import { importFromJira, jiraSession } from "./jira-import.js";
+import { JiraConnector } from "./jira/connector.js";
+import { defaultSecrets } from "./secrets.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -113,7 +115,7 @@ if (plan) server.registerTool("import_issues", {
 
 if (plan) server.registerTool("import_jira_issues", {
   annotations: { openWorldHint: true },
-  description: "Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title \"<KEY> <summary>\", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. Needs TT_JIRA_URL, TT_JIRA_TOKEN and, for Jira Cloud, TT_JIRA_EMAIL in the server environment.",
+  description: "Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title \"<KEY> <summary>\", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. The project must be connected to Jira under project settings.",
   inputSchema: {
     project: z.string().optional().describe("Tracker project name or id; required with more than one project"),
     keys: z.array(z.string()).optional().describe("Issue keys such as ABC-123"),
@@ -133,7 +135,7 @@ if (plan) server.registerTool("import_jira_issues", {
   const all = store.projects();
   const project = ref ? store.resolveProject(ref) : all.length === 1 ? all[0]! : null;
   if (!project) throw new StoreError(`project is required; known: ${all.map((p) => p.name).join(", ")}`);
-  return importFromJira(store, actor, project, { ...input, project: jira_project });
+  return importFromJira(store, actor, project, { ...input, project: jira_project }, () => jiraSession(new JiraConnector({ secrets: defaultSecrets(), store }), project));
 }));
 
 if (plan) server.registerTool("set_hooks", {

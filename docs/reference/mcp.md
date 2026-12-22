@@ -125,7 +125,7 @@ Access level: `plan`
 
 ### `import_jira_issues`
 
-Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title "<KEY> <summary>", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. Needs TT_JIRA_URL, TT_JIRA_TOKEN and, for Jira Cloud, TT_JIRA_EMAIL in the server environment.
+Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title "<KEY> <summary>", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. The project must be connected to Jira under project settings.
 
 Access level: `plan`
 
