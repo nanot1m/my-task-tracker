@@ -5,6 +5,7 @@ import type { ChatHub } from "../chat.js";
 import type { GitCache } from "../gitcache.js";
 import type { PrStatusPoller } from "../watchers/prstatus.js";
 import type { MainUpdater } from "../autoupdate.js";
+import type { JiraConnector } from "../jira/connector.js";
 
 export interface AppContext {
   store: Store;
@@ -13,6 +14,7 @@ export interface AppContext {
   gitCache: GitCache;
   prStatus: PrStatusPoller;
   mainUpdater: MainUpdater;
+  jira: JiraConnector;
   onMerged(taskId: string): void;
   actor: string;
   codexBin: string;

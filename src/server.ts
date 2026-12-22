@@ -16,6 +16,8 @@ import { serveStatic } from "./routes/static.js";
 import { fixPath } from "./tools.js";
 import { shutdown } from "./shutdown.js";
 import { runShell } from "./shell.js";
+import { defaultSecrets } from "./secrets.js";
+import { JiraConnector } from "./jira/connector.js";
 
 fixPath();
 
@@ -115,7 +117,8 @@ sessions.hookEnv = {
   },
 };
 
-const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
+const jira = new JiraConnector({ secrets: defaultSecrets(), store });
+const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, jira, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
 
 const vite = DEV
   ? await (await import("vite")).createServer({ root: WEB_ROOT, configFile: join(WEB_ROOT, "vite.config.ts"), server: { middlewareMode: true, hmr: { port: PORT + 1 } } })
