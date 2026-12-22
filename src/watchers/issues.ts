@@ -3,7 +3,7 @@ import { Store, normalizeUrl } from "../store.js";
 
 export const LINKED = (url: string) => `PR ${url} closes the source issue`;
 
-// Adds "Closes #N" to the PR of an imported issue once; each PR is tried a single time per process.
+// Adds "Closes #N" (GitHub) or the issue key (Jira) to the PR of an imported task once; each PR is tried a single time per process.
 export class IssueLinker {
   private tried = new Set<string>();
 
@@ -11,7 +11,7 @@ export class IssueLinker {
 
   async tick(): Promise<void> {
     for (const { url, task } of this.store.pullRequests()) {
-      if (task.type !== "issue" || !task.project_id) continue;
+      if ((task.type !== "issue" && task.type !== "jira") || !task.project_id) continue;
       const key = normalizeUrl(url);
       if (this.tried.has(key)) continue;
       this.tried.add(key);

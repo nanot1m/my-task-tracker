@@ -11,6 +11,7 @@ import { WorkflowRunner, type StepAction } from "../workflow/runner.js";
 import { runCommand } from "../workflow/command.js";
 import { HookRunner, defaultShell, type HookDeps } from "../hooks/runner.js";
 import { commentOnIssue } from "../issues.js";
+import { commentOnJira } from "../jira.js";
 
 export { AGENT_NAMES } from "./prompts.js";
 export type { SessionConfig, LaunchOptions, Launched } from "./types.js";
@@ -51,6 +52,7 @@ export class SessionManager {
         if (!task.project_id) throw new StoreError(`task ${task.id} has no project checkout`);
         return commentOnIssue(store.getProject(task.project_id).path, task.source_url!, text);
       },
+      commentJira: (task, text, transition) => commentOnJira(task, text, transition),
       fetch: (...args) => fetch(...args),
     });
     this.runner = new WorkflowRunner(store, {

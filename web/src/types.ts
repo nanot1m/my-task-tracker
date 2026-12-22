@@ -2,7 +2,7 @@ import type { Agent } from "./AgentModelPicker";
 import type { TaskHook } from "../../src/hooks";
 
 export type Status = "backlog" | "todo" | "in_progress" | "in_review" | "blocked" | "done" | "cancelled";
-export type TaskType = "task" | "issue";
+export type TaskType = "task" | "issue" | "jira";
 export interface Task {
   id: string;
   title: string;
@@ -83,4 +83,9 @@ export interface Issue {
   labels: string[]; assignees: string[]; milestone: string | null; created_at: string; updated_at: string; task_id: string | null;
 }
 export interface ImportResult { repo: string; created: { id: string }[]; skipped: { number: number; task_id: string }[] }
+export interface JiraIssue {
+  key: string; summary: string; description: string; type: string; type_icon: string | null; status: string; status_category: "new" | "indeterminate" | "done";
+  priority: string | null; assignee: string | null; reporter: string | null; labels: string[]; sprint: string | null; url: string; created_at: string; updated_at: string; task_id: string | null;
+}
+export interface JiraImportResult { site: string; jql: string; created: { id: string }[]; skipped: { key: string; task_id: string }[] }
 export interface SweepResult { removed: string[]; patches: string[]; errors: string[]; summary: string }

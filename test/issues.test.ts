@@ -141,7 +141,7 @@ describe("comment_issue hook", () => {
     const p = s.addProject("app", tmpdir());
     const [t] = importIssues(s, "human:a", p, "o/r", [issue(5)], { comment: true }).created;
     const commentIssue = vi.fn<HookDeps["commentIssue"]>(async () => {});
-    const deps: HookDeps = { moveTask: vi.fn(), messageAgent: vi.fn(), launchTask: vi.fn(), runShell: vi.fn(), postChat: vi.fn(), commentIssue, fetch: vi.fn() };
+    const deps: HookDeps = { moveTask: vi.fn(), messageAgent: vi.fn(), launchTask: vi.fn(), runShell: vi.fn(), postChat: vi.fn(), commentIssue, commentJira: vi.fn(), fetch: vi.fn() };
     const runner = new HookRunner(s, deps);
     s.addArtifact("agent:x", t!.id, "https://github.com/o/r/pull/50");
     s.setStatus("human:a", t!.id, "done");

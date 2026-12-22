@@ -7,6 +7,8 @@ export const mergeRule = "Never push directly to the default branch. Leave PRs i
 
 export const issueSection = (task: Task) => task.type === "issue" && task.source_url
   ? `\n# Source issue\nThis task was imported from GitHub issue ${task.source_url}. Read it with \`gh issue view ${task.source_url} --comments\` before starting. Put "Closes #${/#(\d+)$/.exec(task.source_id ?? "")?.[1] ?? "<issue number>"}" on its own line in the PR body so the issue closes on merge.\n`
+  : task.type === "jira" && task.source_url
+  ? `\n# Source issue\nThis task was imported from Jira issue ${task.source_id} (${task.source_url}); the description above is its rendered body. Put the key ${task.source_id} in the PR title and the PR body so Jira links the pull request to the issue.\n`
   : "";
 
 export const taskPrompt = (task: Task, actor: string, branch: string | null, resumed: boolean) => `You are an agent working a task from the team task tracker. Your task id is ${task.id}, your actor id is ${actor}.

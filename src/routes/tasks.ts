@@ -16,7 +16,7 @@ export const tasks: Resource = async ({ req, res, method, path, url, ctx }) => {
     return json(res, 200, store.create(actor, {
       title: String(body.title ?? ""),
       description: typeof body.description === "string" ? body.description : undefined,
-      type: body.type === "issue" ? "issue" : undefined,
+      type: body.type === "issue" || body.type === "jira" ? body.type : undefined,
       source_url: typeof body.source_url === "string" ? body.source_url : undefined,
       source_id: typeof body.source_id === "string" ? body.source_id : undefined,
       project: typeof body.project === "string" ? body.project : undefined,

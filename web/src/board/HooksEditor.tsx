@@ -6,7 +6,7 @@ export type { TaskHook };
 
 export const ACTION_LABELS: Record<HookAction, string> = {
   move_task: "Move a task", message_agent: "Message a task's agent", launch_task: "Launch a task",
-  run_shell: "Run a shell command", post_chat: "Post to the project chat", webhook: "Call a webhook", comment_issue: "Comment on the source issue",
+  run_shell: "Run a shell command", post_chat: "Post to the project chat", webhook: "Call a webhook", comment_issue: "Comment on the source issue", comment_jira: "Comment on the Jira issue",
 };
 const TRIGGER_LABELS: Record<HookTrigger, string> = { done: "done", cancelled: "cancelled", failed: "failed" };
 const TASK_ACTIONS: HookAction[] = ["move_task", "message_agent", "launch_task"];
@@ -58,6 +58,10 @@ export function HooksEditor({ hooks, onChange, tasks = [], compact }: Props) {
       </div>
       {targetInput && <label>{draft.action === "webhook" ? "URL" : draft.action === "run_shell" ? "Directory" : "Task"} {targetInput}</label>}
       {draft.action === "move_task" && <label>To <select className="input" value={arg("status") || "todo"} onChange={(e) => setArg("status", e.target.value)}><option value="todo">Todo</option><option value="in_progress">In progress (starts an agent)</option></select></label>}
+      {draft.action === "comment_jira" && <div className="hook-row">
+        <label>Message <input className="input" value={arg("message")} placeholder="Done in <PR link>" onChange={(e) => setArg("message", e.target.value)} /></label>
+        <label>Transition to <input className="input" value={arg("transition")} placeholder="leave the status" onChange={(e) => setArg("transition", e.target.value)} /></label>
+      </div>}
       {(draft.action === "message_agent" || draft.action === "post_chat") && <label>Message <textarea rows={2} value={arg("message")} onChange={(e) => setArg("message", e.target.value)} /></label>}
       {draft.action === "launch_task" && <div className="hook-row">
         <label>Agent <select className="input" value={arg("agent")} onChange={(e) => setArg("agent", e.target.value)}><option value="">default</option><option value="claude">Claude Code</option><option value="codex">Codex</option></select></label>
