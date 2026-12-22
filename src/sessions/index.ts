@@ -27,7 +27,7 @@ export class SessionManager {
   private runner: WorkflowRunner;
   readonly hooks: HookRunner;
   // The server swaps these for versions that echo into the project chat and refresh its git view.
-  hookEnv: Pick<HookDeps, "runShell" | "postChat">;
+  hookEnv: Pick<HookDeps, "runShell" | "postChat" | "commentJira">;
   onPrCheck: (taskId: string) => void = () => {};
   private reasons: string[] = [];
   private scheduled = false;
@@ -40,7 +40,7 @@ export class SessionManager {
       onChange,
       onExit: (taskId) => { onChange(); this.runner.tick(); this.flushPending(taskId); this.requestSchedule(`session of ${taskId} exited`); },
     });
-    this.hookEnv = { runShell: defaultShell(store, cfg.worktreeDir), postChat: () => { throw new StoreError("chat is not available"); } };
+    this.hookEnv = { runShell: defaultShell(store, cfg.worktreeDir), postChat: () => { throw new StoreError("chat is not available"); }, commentJira: () => { throw new StoreError("Jira is not available"); } };
     this.hooks = new HookRunner(store, {
       moveTask: (id, status, why) => { store.setStatus("system", id, status, `hook: ${why}`); },
       messageAgent: (id, message) => { this.message(id, message, "system"); },
@@ -51,6 +51,7 @@ export class SessionManager {
         if (!task.project_id) throw new StoreError(`task ${task.id} has no project checkout`);
         return commentOnIssue(store.getProject(task.project_id).path, task.source_url!, text);
       },
+      commentJira: (task, text, transition) => this.hookEnv.commentJira(task, text, transition),
       fetch: (...args) => fetch(...args),
     });
     this.runner = new WorkflowRunner(store, {

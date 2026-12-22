@@ -4,6 +4,7 @@ import { repoSlug } from "./git.js";
 import { StoreError, type CreateInput, type InitialStatus, type Project, type Task } from "./store.js";
 import type { Store } from "./store.js";
 import type { TaskHook } from "./hooks.js";
+import { jiraKey, withIssueKey } from "./jira-import.js";
 
 const run = promisify(execFile);
 
@@ -176,11 +177,13 @@ export const issueNumber = (task: Pick<Task, "source_id">): number | null => {
   return m ? Number(m[1]) : null;
 };
 
+// Adds the line an imported task's tracker needs in the PR body: "Closes #N" for GitHub issues, the issue key for Jira.
 export async function linkPrToIssue(cwd: string, prUrl: string, task: Task): Promise<boolean> {
-  const number = issueNumber(task);
-  if (task.type !== "issue" || number === null) return false;
+  const number = task.type === "issue" ? issueNumber(task) : null;
+  const key = jiraKey(task);
+  if (number === null && key === null) return false;
   const { body } = JSON.parse(await gh(["pr", "view", prUrl, "--json", "body"], cwd)) as { body: string };
-  const next = withClosesLine(body ?? "", number);
+  const next = number !== null ? withClosesLine(body ?? "", number) : withIssueKey(body ?? "", key!);
   if (next === body) return false;
   await gh(["pr", "edit", prUrl, "--body", next], cwd);
   return true;

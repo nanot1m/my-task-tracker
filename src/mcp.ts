@@ -13,6 +13,9 @@ import { getSkill, listSkills } from "./skills/registry.js";
 import { WORKFLOW_TEMPLATES } from "./workflow.js";
 import { HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks } from "./hooks.js";
 import { importFromGitHub } from "./issues.js";
+import { importFromJira, jiraSession } from "./jira-import.js";
+import { JiraConnector } from "./jira/connector.js";
+import { defaultSecrets } from "./secrets.js";
 
 const store = new Store(defaultDbPath());
 const actor = defaultActor();
@@ -108,6 +111,31 @@ if (plan) server.registerTool("import_issues", {
   const project = input.project ? store.resolveProject(input.project) : all.length === 1 ? all[0]! : null;
   if (!project) throw new StoreError(`project is required; known: ${all.map((p) => p.name).join(", ")}`);
   return importFromGitHub(store, actor, project, input);
+}));
+
+if (plan) server.registerTool("import_jira_issues", {
+  annotations: { openWorldHint: true },
+  description: "Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title \"<KEY> <summary>\", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. The project must be connected to Jira under project settings.",
+  inputSchema: {
+    project: z.string().optional().describe("Tracker project name or id; required with more than one project"),
+    keys: z.array(z.string()).optional().describe("Issue keys such as ABC-123"),
+    jql: z.string().optional().describe("Free-form JQL; ordered by updated desc unless it orders itself"),
+    jira_project: z.string().optional().describe("Jira project key or name"),
+    type: z.string().optional().describe("Issue type name"),
+    status_category: z.enum(["new", "indeterminate", "done"]).optional().describe("To Do, In Progress or Done"),
+    assignee: z.string().optional().describe("Account id, name, me or none"),
+    sprint: z.string().optional().describe("Sprint name, or open, future or none"),
+    labels: z.array(z.string()).optional().describe("Every label must be present"),
+    text: z.string().optional().describe("Full-text search"),
+    status: z.enum(["backlog", "todo"]).optional(),
+    comment: z.boolean().optional().describe("Comment on the issue with the PR link when the task is done"),
+    transition: z.string().optional().describe("With comment: Jira status to transition the issue to when the task is done"),
+  },
+}, ({ project: ref, jira_project, ...input }) => runAsync(async () => {
+  const all = store.projects();
+  const project = ref ? store.resolveProject(ref) : all.length === 1 ? all[0]! : null;
+  if (!project) throw new StoreError(`project is required; known: ${all.map((p) => p.name).join(", ")}`);
+  return importFromJira(store, actor, project, { ...input, project: jira_project }, () => jiraSession(new JiraConnector({ secrets: defaultSecrets(), store }), project));
 }));
 
 if (plan) server.registerTool("set_hooks", {

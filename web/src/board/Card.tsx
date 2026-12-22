@@ -18,6 +18,7 @@ import { TaskChat, Question } from "./TaskChat";
 import { WorkflowProgress } from "./WorkflowProgress";
 import { pickupHint, readyToggle } from "./tasks";
 import { GitHubIcon, issueNumber } from "./GitHubIcon";
+import { JiraIcon } from "./JiraIcon";
 import "../card.css";
 
 export const INTERACTIVE = "button, a, input, select, textarea, [role=dialog], .nested-child, .log, .task-chat";
@@ -70,6 +71,7 @@ export function Card({ task: t, parents, project, selected, onSelect, onReorder,
       {(project || parent) && <div className="parent">{[project?.name, parent?.title].filter(Boolean).join(" › ")}</div>}
       <div className="card-head">
         {t.type === "issue" && t.source_url && <a className="task-type" href={t.source_url} target="_blank" rel="noreferrer" title={`GitHub issue ${t.source_id ?? ""}`.trim()} aria-label={`GitHub issue #${issueNumber(t.source_id) ?? ""}`}><GitHubIcon /></a>}
+        {t.type === "jira" && t.source_url && <a className="task-type" href={t.source_url} target="_blank" rel="noreferrer" title={`Jira issue ${t.source_id ?? ""}`.trim()} aria-label={`Jira issue ${t.source_id ?? ""}`.trim()}><JiraIcon /></a>}
         <button ref={titleEl} className="title" onClick={(e) => { if (onPick && (e.shiftKey || e.metaKey || e.ctrlKey)) onPick(t.id, e); else onSelect(t.id); }} {...titleTip.handlers}><CardTitle title={t.title} /></button>
         {titleTip.shown && <Tooltip anchor={titleEl}>Open details</Tooltip>}
         <Avatar id={t.assignee} />

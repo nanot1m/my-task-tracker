@@ -11,6 +11,9 @@ import { createInterface } from "node:readline/promises";
 import { join } from "node:path";
 import { describeHook, HOOK_ACTIONS, HOOK_TRIGGERS, validateHooks, type TaskHook } from "./hooks.js";
 import { importFromGitHub, type IssueState } from "./issues.js";
+import { importFromJira, jiraSession, type StatusCategory } from "./jira-import.js";
+import { JiraConnector } from "./jira/connector.js";
+import { defaultSecrets } from "./secrets.js";
 
 const program = new Command()
   .name("tt")
@@ -183,6 +186,35 @@ importCmd.command("issues").description("create tasks from the project's GitHub 
       const ids = o.ids?.split(",").map((n) => Number(n.trim())).filter(Boolean);
       const r = await importFromGitHub(store, opts.as, project, { ids, text: o.filter, labels: o.label, assignee: o.assignee, milestone: o.milestone, state: o.state as IssueState, status: o.ready ? "todo" : "backlog", comment: o.comment });
       out(opts, r, () => [...r.created.map(fmt), ...r.skipped.map((x) => `skipped ${r.repo}#${x.number}: already imported as ${x.task_id}`)].join("\n") || "nothing to import");
+    } catch (e) {
+      if (e instanceof StoreError) { console.error(`error: ${e.message}`); process.exitCode = 1; } else throw e;
+    } finally { store.close(); }
+  });
+
+importCmd.command("jira").description("create tasks from Jira issues; pass --key, --jql or at least one filter; the project must be connected to Jira in the board")
+  .option("-P, --project <name>", "tracker project (required when more than one exists)")
+  .option("--key <key>", "issue key, repeatable", (v: string, all: string[]) => [...all, v], [] as string[])
+  .option("--jql <query>", "free-form JQL, ANDed with the filters")
+  .option("--jira-project <key>", "Jira project key or name")
+  .option("--type <name>", "issue type")
+  .option("--status-category <category>", "new, indeterminate or done")
+  .option("--assignee <who>", "account id, name, me or none")
+  .option("--sprint <name>", "sprint name, or open, future or none")
+  .option("--label <name>", "require a label, repeatable", (v: string, all: string[]) => [...all, v], [] as string[])
+  .option("--text <text>", "full-text search")
+  .option("--ready", "start in todo instead of backlog")
+  .option("--comment", "comment on the issue with the PR link when the task is done")
+  .option("--transition <status>", "with --comment: move the issue to this status when the task is done")
+  .action(async (o: { project?: string; key: string[]; jql?: string; jiraProject?: string; type?: string; statusCategory?: string; assignee?: string; sprint?: string; label: string[]; text?: string; ready?: boolean; comment?: boolean; transition?: string }) => {
+    const opts = program.opts<Opts>();
+    const store = new Store(opts.db);
+    try {
+      const all = store.projects();
+      const project = o.project ? store.resolveProject(o.project) : all.length === 1 ? all[0]! : null;
+      if (!project) throw new StoreError(`--project is required; known: ${all.map((p) => p.name).join(", ")}`);
+      if (o.statusCategory && !["new", "indeterminate", "done"].includes(o.statusCategory)) throw new StoreError("--status-category must be new, indeterminate or done");
+      const r = await importFromJira(store, opts.as, project, { keys: o.key, jql: o.jql, project: o.jiraProject, type: o.type, status_category: o.statusCategory as StatusCategory | undefined, assignee: o.assignee, sprint: o.sprint, labels: o.label, text: o.text, status: o.ready ? "todo" : "backlog", comment: o.comment, transition: o.transition }, () => jiraSession(new JiraConnector({ secrets: defaultSecrets(), store }), project));
+      out(opts, r, () => [...r.created.map(fmt), ...r.skipped.map((x) => `skipped ${x.key}: already imported as ${x.task_id}`)].join("\n") || "nothing to import");
     } catch (e) {
       if (e instanceof StoreError) { console.error(`error: ${e.message}`); process.exitCode = 1; } else throw e;
     } finally { store.close(); }

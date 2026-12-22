@@ -13,6 +13,7 @@ The `tasks` MCP server (`tt-mcp`, `dist/mcp.js`) exposes the tools below to Clau
 - [`task_tree`](#task_tree)
 - [`create_task`](#create_task)
 - [`import_issues`](#import_issues)
+- [`import_jira_issues`](#import_jira_issues)
 - [`set_hooks`](#set_hooks)
 - [`claim_task`](#claim_task)
 - [`release_task`](#release_task)
@@ -121,6 +122,28 @@ Access level: `plan`
 | `state` | `open` \| `closed` \| `all` | no | Defaults to open |
 | `status` | `backlog` \| `todo` | no |  |
 | `comment` | boolean | no | Comment on the issue with the PR link when the task is done |
+
+### `import_jira_issues`
+
+Create tasks from Jira issues. Pass keys, a JQL query, or at least one filter; filters are ANDed with the query. Each task gets type jira, title "<KEY> <summary>", the rendered description plus type, priority, labels and a Source line, and a source link; issues already imported are skipped and listed under skipped. Tasks start in backlog unless status is todo. The project must be connected to Jira under project settings.
+
+Access level: `plan`
+
+| Argument | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `project` | string | no | Tracker project name or id; required with more than one project |
+| `keys` | string[] | no | Issue keys such as ABC-123 |
+| `jql` | string | no | Free-form JQL; ordered by updated desc unless it orders itself |
+| `jira_project` | string | no | Jira project key or name |
+| `type` | string | no | Issue type name |
+| `status_category` | `new` \| `indeterminate` \| `done` | no | To Do, In Progress or Done |
+| `assignee` | string | no | Account id, name, me or none |
+| `sprint` | string | no | Sprint name, or open, future or none |
+| `labels` | string[] | no | Every label must be present |
+| `text` | string | no | Full-text search |
+| `status` | `backlog` \| `todo` | no |  |
+| `comment` | boolean | no | Comment on the issue with the PR link when the task is done |
+| `transition` | string | no | With comment: Jira status to transition the issue to when the task is done |
 
 ### `set_hooks`
 

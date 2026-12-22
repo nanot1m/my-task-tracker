@@ -2,6 +2,7 @@ import { gitInit, inspectPath, listFolders } from "../folders.js";
 import { planSweep, runSweep } from "../sessions/cleanup.js";
 import { StoreError } from "../store.js";
 import { importFromGitHub, listIssues, type IssueState } from "../issues.js";
+import { importFromJira, jiraSession, listJiraIssues, type JiraFilters, type StatusCategory } from "../jira-import.js";
 import { json, notAllowed, readBody, type Resource } from "./context.js";
 
 const TOGGLES = ["auto-merge", "auto-resolve", "reserve-chat-slot", "auto-update-main"] as const;
@@ -18,7 +19,7 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
     const body = await readBody(req);
     return json(res, 200, store.addProject(String(body.name ?? ""), String(body.path ?? "")));
   }
-  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|default-workflow|path|cleanup|issues|import-issues)$/.exec(path);
+  const m = /^\/api\/projects\/([^/]+)\/(auto-merge|auto-resolve|reserve-chat-slot|auto-update-main|update-command|codex-model|default-workflow|path|cleanup|issues|import-issues|jira-issues|import-jira)$/.exec(path);
   if (!m) return false;
   const project = store.resolveProject(decodeURIComponent(m[1]!));
   const action = m[2]!;
@@ -40,6 +41,19 @@ export const projects: Resource = async ({ req, res, method, path, url, ctx }) =
       status: body.status === "todo" ? "todo" : "backlog", comment: body.comment === true,
     });
     ctx.sessions.requestSchedule(`imported ${result.created.length} issues`);
+    return json(res, 200, result);
+  }
+  if (action === "jira-issues" || action === "import-jira") {
+    if (method !== (action === "jira-issues" ? "GET" : "POST")) return notAllowed(res);
+    const body = action === "jira-issues" ? Object.fromEntries(url.searchParams) as Record<string, unknown> : await readBody(req);
+    const text = (k: string) => (typeof body[k] === "string" && (body[k] as string).trim() ? (body[k] as string).trim() : undefined);
+    const list = (k: string) => (Array.isArray(body[k]) ? (body[k] as unknown[]).filter((x): x is string => typeof x === "string") : text(k)?.split(",").map((s) => s.trim()).filter(Boolean));
+    const category = text("status_category");
+    const filters: JiraFilters = { project: text("project"), type: text("type"), assignee: text("assignee"), sprint: text("sprint"), labels: list("labels"), text: text("text"),
+      status_category: category === "new" || category === "indeterminate" || category === "done" ? category as StatusCategory : undefined };
+    if (action === "jira-issues") return json(res, 200, await listJiraIssues(store, project, filters, text("jql") ?? "", text("next") ?? null, await jiraSession(ctx.jira, project)));
+    const result = await importFromJira(store, ctx.actor, project, { ...filters, keys: list("keys"), jql: text("jql"), status: body.status === "todo" ? "todo" : "backlog", comment: body.comment === true, transition: text("transition") }, () => jiraSession(ctx.jira, project));
+    ctx.sessions.requestSchedule(`imported ${result.created.length} Jira issues`);
     return json(res, 200, result);
   }
   if (action === "cleanup") {

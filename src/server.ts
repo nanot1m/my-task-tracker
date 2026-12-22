@@ -18,6 +18,7 @@ import { shutdown } from "./shutdown.js";
 import { runShell } from "./shell.js";
 import { defaultSecrets } from "./secrets.js";
 import { JiraConnector } from "./jira/connector.js";
+import { commentOnJira } from "./jira-import.js";
 
 fixPath();
 
@@ -101,7 +102,9 @@ sessions.requestSchedule("server start");
 setInterval(() => sessions.requestSchedule("periodic check"), ms("TT_SCHEDULE_MS", 30_000)).unref();
 
 // Hooks run outside any request, so their shell commands and chat notes are surfaced the same way the planner's are.
+const jira = new JiraConnector({ secrets: defaultSecrets(), store });
 sessions.hookEnv = {
+  commentJira: (task, text, transition) => commentOnJira(store, jira, task, text, transition),
   runShell: async (task, input) => {
     if (!task.project_id) throw new StoreError(`task ${task.id} has no project checkout`);
     const project = store.getProject(task.project_id);
@@ -117,7 +120,6 @@ sessions.hookEnv = {
   },
 };
 
-const jira = new JiraConnector({ secrets: defaultSecrets(), store });
 const ctx: AppContext = { store, sessions, chats, gitCache, prStatus, mainUpdater, jira, onMerged, actor, codexBin, worktreeDir: WORKTREE_DIR, patchDir: PATCH_DIR, board, boardClients, agentClients, canvasPool, chatPool };
 
 const vite = DEV

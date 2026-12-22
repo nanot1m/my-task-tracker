@@ -12,6 +12,7 @@ export interface HookDeps {
   runShell(task: Task, input: ShellInput): Promise<ShellResult>;
   postChat(task: Task, text: string): void;
   commentIssue(task: Task, text: string): Promise<void>;
+  commentJira(task: Task, text: string, transition?: string): Promise<string>;
   fetch: typeof fetch;
 }
 
@@ -79,6 +80,10 @@ export class HookRunner {
         const pr = this.store.pullRequest(task.id);
         await this.deps.commentIssue(task, a.message ?? (pr ? `Done in ${pr}` : `Done: ${task.title}`));
         return `commented on ${task.source_url}`;
+      }
+      case "comment_jira": {
+        const pr = this.store.pullRequest(task.id);
+        return this.deps.commentJira(task, a.message ?? (pr ? `Done in ${pr}` : `Done: ${task.title}`), a.transition);
       }
       case "webhook": {
         const method = (a.method ?? "POST").toUpperCase();

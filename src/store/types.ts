@@ -9,7 +9,7 @@ export type EventKind = (typeof EVENT_KINDS)[number];
 
 export const MAX_DEPTH = 4;
 
-export const TASK_TYPES = ["task", "issue"] as const;
+export const TASK_TYPES = ["task", "issue", "jira"] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 
 export interface Project {

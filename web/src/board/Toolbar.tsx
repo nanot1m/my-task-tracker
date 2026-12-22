@@ -16,6 +16,8 @@ import { backlogCandidates, cancelCandidates, deleteCandidates, readyCandidates,
 import { TaskComposer, type ComposerHandle } from "./TaskComposer";
 import { GitHubIcon } from "./GitHubIcon";
 import { ImportIssuesDialog } from "./ImportIssuesDialog";
+import { JiraIcon } from "./JiraIcon";
+import { ImportJiraDialog } from "./ImportJiraDialog";
 import "../board.css";
 
 export function MenuButton({ label, icon, badge = 0, align = "end", className = "", children }: {
@@ -174,7 +176,7 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
   const { projects, limits, saveLimits, toggleAutoMerge, toggleAutoResolve, toggleReserveChatSlot, toggleAutoUpdateMain, setUpdateCommand, setCodexModel, setPath } = data;
   const { query, setQuery, statusFilter, setStatusFilter, assignment, setAssignment, type, setType, group, setGroup, attention, setAttention, hideEmpty, setHideEmpty, collapsed, setCollapsed, searchOpen, setSearchOpen, filtered, resetView } = view;
   const cleanup = useProjectCleanup(active);
-  const [importing, setImporting] = useState(false);
+  const [importing, setImporting] = useState<"github" | "jira" | null>(null);
   const editors = useEditors();
   const [editor, setEditor] = useEditorChoice();
   return (
@@ -185,8 +187,11 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
             models={models} limits={limits} saveLimits={saveLimits} toggleAutoMerge={toggleAutoMerge} toggleAutoResolve={toggleAutoResolve} toggleReserveChatSlot={toggleReserveChatSlot} toggleAutoUpdateMain={toggleAutoUpdateMain} setUpdateCommand={setUpdateCommand} setCodexModel={setCodexModel} setPath={setPath} />
           <MenuButton label="More ways to add tasks" icon={<ChevronDown />} align="start" className="primary-menu">
             {(close) => <div className="group">
-              <button disabled={!active} title={active ? undefined : "Select a project first"} onClick={() => { close(); setImporting(true); }}>
+              <button disabled={!active} title={active ? undefined : "Select a project first"} onClick={() => { close(); setImporting("github"); }}>
                 <span className="icon"><GitHubIcon /></span><span className="label">Import from GitHub issues…</span>
+              </button>
+              <button disabled={!active} title={active ? undefined : "Select a project first"} onClick={() => { close(); setImporting("jira"); }}>
+                <span className="icon"><JiraIcon /></span><span className="label">Import from Jira…</span>
               </button>
             </div>}
           </MenuButton>
@@ -218,6 +223,7 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
                 <option value="">All types</option>
                 <option value="task">Tasks</option>
                 <option value="issue">GitHub issues</option>
+                <option value="jira">Jira issues</option>
               </select>
             </label>
             <label className="menu-field">Grouping
@@ -258,7 +264,8 @@ export function Toolbar({ composer, search, active, data, models, view, flagged,
         </div>
       </div>
       {cleanup.dialog}
-      {active && <ImportIssuesDialog key={active.id} project={active} open={importing} onClose={() => setImporting(false)} onOpenTask={(id) => { setImporting(false); openTask(id); }} />}
+      {active && <ImportIssuesDialog key={active.id} project={active} open={importing === "github"} onClose={() => setImporting(null)} onOpenTask={(id) => { setImporting(null); openTask(id); }} />}
+      {active && <ImportJiraDialog key={`jira:${active.id}`} project={active} open={importing === "jira"} onClose={() => setImporting(null)} onOpenTask={(id) => { setImporting(null); openTask(id); }} />}
     </div>
   );
 }

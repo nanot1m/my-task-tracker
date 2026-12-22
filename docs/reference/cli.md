@@ -32,6 +32,7 @@
 | --- | --- |
 | `tt create <title> [-d <text>] [-P <project>] [-p <parent id>] [-a <actor>] [--ready] [--auto-merge\|--no-auto-merge] [--hook <json>]...` | create a task; `--ready` starts it in Todo instead of Backlog; `--hook` adds a completion hook |
 | `tt import issues [-P <project>] [--ids 1,2] [--filter <text>] [--label <name>]... [--assignee <login>] [--milestone <title>] [--state open\|closed\|all] [--ready] [--comment]` | create issue-typed tasks from the project's GitHub issues via `gh`; already imported issues are skipped; `--comment` posts the PR link on the issue when the task is done |
+| `tt import jira [-P <project>] [--key <KEY>]... [--jql <query>] [--jira-project <key>] [--type <name>] [--status-category new\|indeterminate\|done] [--assignee <who>\|me\|none] [--sprint <name>\|open\|future\|none] [--label <name>]... [--text <text>] [--ready] [--comment] [--transition <status>]` | create jira-typed tasks from Jira issues; filters are ANDed with `--jql`; already imported keys are skipped; `--comment` posts the PR link on the issue when the task is done and `--transition` then moves it; the project must be connected to Jira in the board |
 | `tt list [-s <status>] [-a <actor>] [-P <project>] [--mine]` | list tasks in board order |
 | `tt tree [id]` | tasks as a tree, optionally under one root |
 | `tt show <id>` | a task with its event log |

@@ -47,6 +47,15 @@
 .issue-imported { cursor: pointer; }
 .issue-meta { margin: 0 0 0 auto; white-space: nowrap; }
 .issue-body { padding: 0 var(--sp-2) var(--sp-2) calc(var(--sp-2) + 28px); max-height: 240px; overflow: auto; font-size: var(--fs-sm); }
+.jira-row .issue-title { flex-basis: 240px; }
+.jira-key { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.jira-type { width: 16px; height: 16px; flex: none; }
+.jira-status.done { color: var(--ok, #2e7d32); }
+.jira-status.indeterminate { color: var(--accent); }
+.jira-more { display: flex; justify-content: center; padding: var(--sp-2); }
+.import-jira .jql { font-family: var(--font-mono); font-size: var(--fs-sm); }
+.import-jira .issue-filters .input { max-width: 150px; }
+.import-jira .issue-filters input[type="search"], .import-jira .issue-filters .jql { flex: 1 1 100%; max-width: none; }
 .task-type { display: inline-flex; align-items: center; color: var(--muted); flex: none; }
 .task-type:hover { color: var(--text); }
 .new-task-group { display: inline-flex; align-items: stretch; }

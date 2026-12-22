@@ -26,6 +26,10 @@ or paste them into the Jira panel in project settings (New task dialog, project 
 
 Access tokens are refreshed before expiry and once more on a `401`. Requests hitting `429` or `5xx` wait for `Retry-After` (bounded) and retry up to three times.
 
+## Importing issues
+
+**New task ▾ › Import from Jira**, `tt import jira` and the `import_jira_issues` MCP tool create tasks from issues of the connected site; see [Jira issues](../concepts.md#jira-issues). The `comment_jira` hook comments on the issue, and optionally transitions it, when the task is done.
+
 ## HTTP API
 
 | Method and path | Meaning |
@@ -38,5 +42,7 @@ Access tokens are refreshed before expiry and once more on a `401`. Requests hit
 | `GET /api/projects/:ref/jira/issues/:key` | one issue |
 | `POST /api/projects/:ref/jira/issues/:key/comments {text}` | add a comment |
 | `GET\|POST /api/projects/:ref/jira/issues/:key/transitions {transition_id}` | list or apply transitions |
+| `GET /api/projects/:ref/jira-issues?jql&project&type&status_category&assignee&sprint&labels&text&next` | one page of normalized issues for the import dialog, each with the `task_id` it was imported as or `null` |
+| `POST /api/projects/:ref/import-jira {keys?, jql?, project?, type?, status_category?, assignee?, sprint?, labels?, text?, status?, comment?, transition?}` | import issues as tasks; returns `{site, jql, created, skipped}` |
 
 `GET /api/jira/callback` and `POST /api/jira/select` serve the same callback pages as the fixed-port listener, for the desktop deep link.
